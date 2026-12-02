@@ -2995,14 +2995,14 @@ export function CloudDashboard({
                                         className={`p-1 rounded-md transition-opacity ${
                                           file.starred
                                             ? "text-amber-400 opacity-100"
-                                            : "opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:text-[#F1F5F9]"
+                                            : "opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto focus-visible:opacity-100 focus-visible:pointer-events-auto hover:text-[#F1F5F9]"
                                         }`}
                                       />
                                       <button
                                         type="button"
                                         onClick={() => handleDownloadFile(file)}
                                         aria-label="Descargar descifrado"
-                                        className="cf-press cf-btn p-1 rounded-md opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:text-[#F1F5F9] transition-opacity cursor-pointer"
+                                        className="cf-press cf-btn p-1 rounded-md opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto focus-visible:opacity-100 focus-visible:pointer-events-auto hover:text-[#F1F5F9] transition-opacity cursor-pointer"
                                       >
                                         <Download className="w-3.5 h-3.5 cf-icon-motion cf-icon-down" />
                                       </button>
@@ -3019,7 +3019,7 @@ export function CloudDashboard({
                                           });
                                         }}
                                         aria-label="Renombrar"
-                                        className="cf-press cf-btn p-1 rounded-md opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:text-[#F1F5F9] transition-opacity cursor-pointer"
+                                        className="cf-press cf-btn p-1 rounded-md opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto focus-visible:opacity-100 focus-visible:pointer-events-auto hover:text-[#F1F5F9] transition-opacity cursor-pointer"
                                       >
                                         <Pencil className="w-3.5 h-3.5 cf-icon-motion cf-icon-tilt" />
                                       </button>
@@ -3264,14 +3264,14 @@ export function CloudDashboard({
                                     className={`p-1.5 rounded-lg transition-opacity ${
                                       file.starred
                                         ? "text-amber-400 opacity-100"
-                                        : "text-[#64748B] opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:text-[#F1F5F9]"
+                                        : "text-[#64748B] opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto focus-visible:opacity-100 focus-visible:pointer-events-auto hover:text-[#F1F5F9]"
                                     }`}
                                   />
                                   <button
                                     type="button"
                                     onClick={() => handleDownloadFile(file)}
                                     aria-label="Descargar descifrado"
-                                    className="cf-press cf-btn p-1.5 rounded-lg text-[#64748B] opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:text-[#F1F5F9] transition-opacity cursor-pointer"
+                                    className="cf-press cf-btn p-1.5 rounded-lg text-[#64748B] opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto focus-visible:opacity-100 focus-visible:pointer-events-auto hover:text-[#F1F5F9] transition-opacity cursor-pointer"
                                   >
                                     <Download className="w-4 h-4 cf-icon-motion cf-icon-down" />
                                   </button>
@@ -3288,7 +3288,7 @@ export function CloudDashboard({
                                       });
                                     }}
                                     aria-label="Renombrar"
-                                    className="cf-press cf-btn p-1.5 rounded-lg text-[#64748B] opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:text-[#F1F5F9] transition-opacity cursor-pointer"
+                                    className="cf-press cf-btn p-1.5 rounded-lg text-[#64748B] opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto focus-visible:opacity-100 focus-visible:pointer-events-auto hover:text-[#F1F5F9] transition-opacity cursor-pointer"
                                   >
                                     <Pencil className="w-4 h-4 cf-icon-motion cf-icon-tilt" />
                                   </button>
