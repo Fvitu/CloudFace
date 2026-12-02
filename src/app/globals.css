@@ -117,7 +117,7 @@ body {
     transform: translateY(-1px) scale(1.08) rotate(-3deg);
   }
   .cf-file-card:hover .cf-file-icon {
-    transform: scale(1.14);
+    transform: translateY(-1px) scale(1.08) rotate(-3deg);
   }
   .cf-card-lift {
     transition:

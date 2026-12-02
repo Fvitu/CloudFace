@@ -691,6 +691,41 @@ export function CloudDashboard({
     }
 
     const additive = e.shiftKey || e.metaKey || e.ctrlKey;
+    if (e.pointerType === "touch") {
+      const startX = e.clientX;
+      const startY = e.clientY;
+      const startScrollTop = mainEl.scrollTop;
+      const startScrollLeft = mainEl.scrollLeft;
+      let moved = false;
+
+      function onTouchMove(moveEvent: PointerEvent) {
+        if (Math.hypot(moveEvent.clientX - startX, moveEvent.clientY - startY) > 7) {
+          moved = true;
+        }
+      }
+
+      function onTouchEnd(endEvent: PointerEvent) {
+        window.removeEventListener("pointermove", onTouchMove);
+        window.removeEventListener("pointerup", onTouchEnd);
+        window.removeEventListener("pointercancel", onTouchEnd);
+        if (
+          endEvent.type === "pointerup" &&
+          !moved &&
+          mainEl &&
+          mainEl.scrollTop === startScrollTop &&
+          mainEl.scrollLeft === startScrollLeft &&
+          !additive
+        ) {
+          setSelectedIds(new Set());
+        }
+      }
+
+      window.addEventListener("pointermove", onTouchMove);
+      window.addEventListener("pointerup", onTouchEnd);
+      window.addEventListener("pointercancel", onTouchEnd);
+      return;
+    }
+
     const initialSelection = additive
       ? new Set(selectedIds)
       : new Set<string>();
@@ -1387,6 +1422,7 @@ export function CloudDashboard({
     kind: "file" | "folder",
     id: string
   ) {
+    if (e.pointerType === "touch") return;
     if (e.button !== 0 || modal.type !== "none" || section === "trash") return;
     const target = e.target as HTMLElement;
     if (target.closest("button, a, input, textarea")) return;
@@ -2259,7 +2295,7 @@ export function CloudDashboard({
 
   return (
     <div
-      className="flex h-screen bg-[#090B10] text-[#F1F5F9] overflow-hidden"
+      className="relative flex h-screen bg-[#090B10] text-[#F1F5F9] overflow-hidden"
       onDragEnter={onDragEnter}
       onDragOver={(e) => e.preventDefault()}
       onDragLeave={onDragLeave}
@@ -2596,129 +2632,6 @@ export function CloudDashboard({
             </div>
           </div>
         </div>
-
-        {/* Floating Bulk Selection Bar (no layout shift) */}
-        <AnimatePresence>
-          {selectedItems.length > 0 && (
-            <motion.div
-              key="bulk-selection-bar"
-              initial={{ opacity: 0, transform: "translateY(12px) scale(0.96)" }}
-              animate={{ opacity: 1, transform: "translateY(0px) scale(1)" }}
-              exit={{ opacity: 0, transform: "translateY(12px) scale(0.96)" }}
-              transition={{ duration: 0.18, ease: [0.23, 1, 0.32, 1] }}
-              className="pointer-events-auto absolute bottom-5 left-1/2 -translate-x-1/2 z-30 max-w-[calc(100%-1.5rem)] rounded-2xl border border-blue-500/40 bg-[#10131C]/95 backdrop-blur-md px-3 sm:px-4 py-2 sm:py-2.5 flex flex-wrap items-center justify-between gap-2 sm:gap-3 shadow-2xl"
-            >
-              <span className="text-xs font-medium text-blue-200 whitespace-nowrap">
-                {selectedItems.length} seleccionado(s)
-              </span>
-              <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
-                {section !== "trash" ? (
-                  <>
-                    {selectedFilesList.length === 1 && (
-                      <button
-                        type="button"
-                        onClick={() => handleDownloadFile(selectedFilesList[0])}
-                        aria-label="Descargar"
-                        title={`Descargar (${formatShortcut("download", isMac)})`}
-                        className="cf-press cf-btn inline-flex items-center gap-1.5 rounded-lg bg-[#151926] hover:bg-[#1C2233] border border-[#23293B] p-2 sm:px-2.5 sm:py-1.5 text-xs text-[#F1F5F9] cursor-pointer"
-                      >
-                        <Download className="w-3.5 h-3.5 cf-icon-motion cf-icon-down" />
-                        <span className="hidden sm:inline">Descargar</span>
-                      </button>
-                    )}
-                    {selectedItems.length === 1 && (
-                      <button
-                        type="button"
-                        onClick={() => openRenameModalForItem(selectedItems[0])}
-                        aria-label="Renombrar"
-                        title={`Renombrar (${formatShortcut("rename", isMac)})`}
-                        className="cf-press cf-btn inline-flex items-center gap-1.5 rounded-lg bg-[#151926] hover:bg-[#1C2233] border border-[#23293B] p-2 sm:px-2.5 sm:py-1.5 text-xs text-[#F1F5F9] cursor-pointer"
-                      >
-                        <Pencil className="w-3.5 h-3.5 cf-icon-motion cf-icon-tilt" />
-                        <span className="hidden sm:inline">Renombrar</span>
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => handleCopyItems(selectedItems)}
-                      aria-label="Copiar"
-                      title={`Copiar (${formatShortcut("copy", isMac)})`}
-                      className="cf-press cf-btn inline-flex items-center gap-1.5 rounded-lg bg-[#151926] hover:bg-[#1C2233] border border-[#23293B] p-2 sm:px-2.5 sm:py-1.5 text-xs text-[#F1F5F9] cursor-pointer"
-                    >
-                      <Copy className="w-3.5 h-3.5" />
-                      <span className="hidden sm:inline">Copiar</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleCutItems(selectedItems)}
-                      aria-label="Cortar"
-                      title={`Cortar (${formatShortcut("cut", isMac)})`}
-                      className="cf-press cf-btn inline-flex items-center gap-1.5 rounded-lg bg-[#151926] hover:bg-[#1C2233] border border-[#23293B] p-2 sm:px-2.5 sm:py-1.5 text-xs text-[#F1F5F9] cursor-pointer"
-                    >
-                      <Scissors className="w-3.5 h-3.5" />
-                      <span className="hidden sm:inline">Cortar</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setMoveTargetId(currentFolderId);
-                        setModal({ type: "move", items: selectedItems });
-                      }}
-                      aria-label="Mover"
-                      title={`Mover (${formatShortcut("move", isMac)})`}
-                      className="cf-press cf-btn inline-flex items-center gap-1.5 rounded-lg bg-[#151926] hover:bg-[#1C2233] border border-[#23293B] p-2 sm:px-2.5 sm:py-1.5 text-xs text-[#F1F5F9] cursor-pointer"
-                    >
-                      <FolderInput className="w-3.5 h-3.5 cf-icon-motion cf-icon-right" />
-                      <span className="hidden sm:inline">Mover</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleTrashItems(selectedItems, true)}
-                      aria-label="Mover a papelera"
-                      title={`Mover a papelera (${formatShortcut("delete", isMac)})`}
-                      className="cf-press cf-btn inline-flex items-center gap-1.5 rounded-lg bg-red-500/15 hover:bg-red-500/25 border border-red-500/30 p-2 sm:px-2.5 sm:py-1.5 text-xs text-red-300 cursor-pointer"
-                    >
-                      <Trash2 className="w-3.5 h-3.5 cf-icon-motion cf-icon-tilt" />
-                      <span className="hidden sm:inline">Papelera</span>
-                    </button>
-                  </>
-                ) : (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() => handleTrashItems(selectedItems, false)}
-                      aria-label="Restaurar"
-                      title={`Restaurar (${formatShortcut("restore", isMac)})`}
-                      className="cf-press cf-btn inline-flex items-center gap-1.5 rounded-lg bg-[#151926] hover:bg-[#1C2233] border border-[#23293B] p-2 sm:px-2.5 sm:py-1.5 text-xs text-[#F1F5F9] cursor-pointer"
-                    >
-                      <RotateCcw className="w-3.5 h-3.5 cf-icon-motion cf-icon-spin" />
-                      <span className="hidden sm:inline">Restaurar</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => requestPermanentDelete(selectedItems)}
-                      aria-label="Eliminar definitivo"
-                      title={`Eliminar definitivo (${formatShortcut("delete", isMac)})`}
-                      className="cf-press cf-btn inline-flex items-center gap-1.5 rounded-lg bg-red-500/15 hover:bg-red-500/25 border border-red-500/30 p-2 sm:px-2.5 sm:py-1.5 text-xs text-red-300 cursor-pointer"
-                    >
-                      <Trash2 className="w-3.5 h-3.5 cf-icon-motion cf-icon-tilt" />
-                      <span className="hidden sm:inline">Eliminar definitivo</span>
-                    </button>
-                  </>
-                )}
-                <button
-                  type="button"
-                  onClick={() => setSelectedIds(new Set())}
-                  aria-label="Deseleccionar todo"
-                  title="Deseleccionar (Esc)"
-                  className="cf-press cf-btn p-1 text-[#94A3B8] hover:text-[#F1F5F9] cursor-pointer"
-                >
-                  <X className="w-4 h-4 cf-icon-motion cf-icon-pop" />
-                </button>
-              </div>
-            </motion.div>
-          )}
-        </AnimatePresence>
 
         {/* Scrollable Explorer Area with Rubber-Band Marquee Selection */}
         <main
@@ -3079,17 +2992,17 @@ export function CloudDashboard({
                                           handleToggleStar("file", file.id)
                                         }
                                         ariaLabel="Favorito"
-                                        className={`p-1 rounded-md ${
+                                        className={`p-1 rounded-md transition-opacity ${
                                           file.starred
-                                            ? "text-amber-400"
-                                            : "hover:text-[#F1F5F9]"
+                                            ? "text-amber-400 opacity-100"
+                                            : "opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:text-[#F1F5F9]"
                                         }`}
                                       />
                                       <button
                                         type="button"
                                         onClick={() => handleDownloadFile(file)}
                                         aria-label="Descargar descifrado"
-                                        className="cf-press cf-btn p-1 rounded-md hover:text-[#F1F5F9] cursor-pointer"
+                                        className="cf-press cf-btn p-1 rounded-md opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:text-[#F1F5F9] transition-opacity cursor-pointer"
                                       >
                                         <Download className="w-3.5 h-3.5 cf-icon-motion cf-icon-down" />
                                       </button>
@@ -3106,7 +3019,7 @@ export function CloudDashboard({
                                           });
                                         }}
                                         aria-label="Renombrar"
-                                        className="cf-press cf-btn p-1 rounded-md hover:text-[#F1F5F9] cursor-pointer"
+                                        className="cf-press cf-btn p-1 rounded-md opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:text-[#F1F5F9] transition-opacity cursor-pointer"
                                       >
                                         <Pencil className="w-3.5 h-3.5 cf-icon-motion cf-icon-tilt" />
                                       </button>
@@ -3289,7 +3202,7 @@ export function CloudDashboard({
                               onContextMenu={(e) =>
                                 openItemContextMenu(e, "file", file.id)
                               }
-                              className={`cf-file-card hover:bg-[#151926] transition-colors cursor-pointer select-none ${
+                              className={`group cf-file-card hover:bg-[#151926] transition-colors cursor-pointer select-none ${
                                 isDragging
                                   ? "opacity-45"
                                   : isCut
@@ -3348,17 +3261,17 @@ export function CloudDashboard({
                                     }
                                     ariaLabel="Favorito"
                                     iconClassName="w-4 h-4"
-                                    className={`p-1.5 rounded-lg ${
+                                    className={`p-1.5 rounded-lg transition-opacity ${
                                       file.starred
-                                        ? "text-amber-400"
-                                        : "text-[#64748B] hover:text-[#F1F5F9]"
+                                        ? "text-amber-400 opacity-100"
+                                        : "text-[#64748B] opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:text-[#F1F5F9]"
                                     }`}
                                   />
                                   <button
                                     type="button"
                                     onClick={() => handleDownloadFile(file)}
                                     aria-label="Descargar descifrado"
-                                    className="cf-press cf-btn p-1.5 rounded-lg text-[#64748B] hover:text-[#F1F5F9] cursor-pointer"
+                                    className="cf-press cf-btn p-1.5 rounded-lg text-[#64748B] opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:text-[#F1F5F9] transition-opacity cursor-pointer"
                                   >
                                     <Download className="w-4 h-4 cf-icon-motion cf-icon-down" />
                                   </button>
@@ -3375,7 +3288,7 @@ export function CloudDashboard({
                                       });
                                     }}
                                     aria-label="Renombrar"
-                                    className="cf-press cf-btn p-1.5 rounded-lg text-[#64748B] hover:text-[#F1F5F9] cursor-pointer"
+                                    className="cf-press cf-btn p-1.5 rounded-lg text-[#64748B] opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:text-[#F1F5F9] transition-opacity cursor-pointer"
                                   >
                                     <Pencil className="w-4 h-4 cf-icon-motion cf-icon-tilt" />
                                   </button>
@@ -4259,55 +4172,57 @@ export function CloudDashboard({
             }}
             className="fixed top-0 left-0 z-50 pointer-events-none select-none"
           >
-            <div className="relative">
-              {dragMoveState.items.length > 1 && (
-                <div className="absolute inset-0 translate-x-1.5 translate-y-1.5 -rotate-3 rounded-xl border border-blue-500/35 bg-[#151926]/85 shadow-lg" />
-              )}
-              <div className="relative flex items-center gap-2.5 rounded-xl border border-blue-500/60 bg-[#10131C]/95 backdrop-blur-md px-3 py-2 shadow-2xl min-w-[160px] max-w-[240px]">
-                {(() => {
-                  const first = dragMoveState.items[0];
-                  if (first?.kind === "folder") {
-                    const folder = manifest.folders.find(
-                      (f) => f.id === first.id
-                    );
+            <div>
+              <div className="relative">
+                {dragMoveState.items.length > 1 && (
+                  <div className="absolute inset-0 translate-x-1.5 translate-y-1.5 -rotate-3 rounded-xl border border-blue-500/35 bg-[#151926]/85 shadow-lg" />
+                )}
+                <div className="relative flex items-center gap-2.5 rounded-xl border border-blue-500/60 bg-[#10131C]/95 backdrop-blur-md px-3 py-2 shadow-2xl min-w-[160px] max-w-[240px]">
+                  {(() => {
+                    const first = dragMoveState.items[0];
+                    if (first?.kind === "folder") {
+                      const folder = manifest.folders.find(
+                        (f) => f.id === first.id
+                      );
+                      return (
+                        <>
+                          <Folder
+                            className="w-4 h-4 shrink-0"
+                            style={{
+                              color: folder?.color ?? "#3B82F6",
+                              fill: `${folder?.color ?? "#3B82F6"}28`,
+                            }}
+                          />
+                          <span className="text-xs font-medium text-[#F1F5F9] truncate">
+                            {dragMoveState.items.length === 1
+                              ? folder?.name ?? "Carpeta"
+                              : `${dragMoveState.items.length} elementos`}
+                          </span>
+                        </>
+                      );
+                    }
+                    const file = manifest.files.find((f) => f.id === first?.id);
                     return (
                       <>
-                        <Folder
+                        <FileIcon
+                          extension={file?.extension ?? ""}
+                          mimeType={file?.mimeType ?? "application/octet-stream"}
                           className="w-4 h-4 shrink-0"
-                          style={{
-                            color: folder?.color ?? "#3B82F6",
-                            fill: `${folder?.color ?? "#3B82F6"}28`,
-                          }}
                         />
                         <span className="text-xs font-medium text-[#F1F5F9] truncate">
                           {dragMoveState.items.length === 1
-                            ? folder?.name ?? "Carpeta"
+                            ? file?.name ?? "Archivo"
                             : `${dragMoveState.items.length} elementos`}
                         </span>
                       </>
                     );
-                  }
-                  const file = manifest.files.find((f) => f.id === first?.id);
-                  return (
-                    <>
-                      <FileIcon
-                        extension={file?.extension ?? ""}
-                        mimeType={file?.mimeType ?? "application/octet-stream"}
-                        className="w-4 h-4 shrink-0"
-                      />
-                      <span className="text-xs font-medium text-[#F1F5F9] truncate">
-                        {dragMoveState.items.length === 1
-                          ? file?.name ?? "Archivo"
-                          : `${dragMoveState.items.length} elementos`}
-                      </span>
-                    </>
-                  );
-                })()}
-                {dragMoveState.items.length > 1 && (
-                  <span className="ml-auto rounded-full bg-blue-600 px-1.5 py-0.5 text-[10px] font-semibold text-white tabular-nums">
-                    {dragMoveState.items.length}
-                  </span>
-                )}
+                  })()}
+                  {dragMoveState.items.length > 1 && (
+                    <span className="ml-auto rounded-full bg-blue-600 px-1.5 py-0.5 text-[10px] font-semibold text-white tabular-nums">
+                      {dragMoveState.items.length}
+                    </span>
+                  )}
+                </div>
               </div>
               {dragMoveState.targetLabel && (
                 <div className="mt-1.5 inline-flex items-center gap-1.5 rounded-lg border border-blue-400/50 bg-blue-600/90 px-2.5 py-1 text-[11px] font-medium text-white shadow-lg">
@@ -4317,6 +4232,129 @@ export function CloudDashboard({
                   </span>
                 </div>
               )}
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Floating Bulk Selection Bar (centered across full page) */}
+      <AnimatePresence>
+        {selectedItems.length > 0 && (
+          <motion.div
+            key="bulk-selection-bar"
+            initial={{ opacity: 0, transform: "translateY(12px) scale(0.96)" }}
+            animate={{ opacity: 1, transform: "translateY(0px) scale(1)" }}
+            exit={{ opacity: 0, transform: "translateY(12px) scale(0.96)" }}
+            transition={{ duration: 0.18, ease: [0.23, 1, 0.32, 1] }}
+            className="pointer-events-auto absolute bottom-5 left-1/2 -translate-x-1/2 z-30 w-[calc(100%-1rem)] sm:w-auto sm:max-w-[calc(100%-2rem)] rounded-2xl border border-blue-500/40 bg-[#10131C]/95 backdrop-blur-md px-2.5 sm:px-4 py-2 sm:py-2.5 flex flex-nowrap items-center justify-between gap-1.5 sm:gap-3 shadow-2xl"
+          >
+            <span className="text-[11px] sm:text-xs font-medium text-blue-200 whitespace-nowrap truncate">
+              {selectedItems.length} seleccionado(s)
+            </span>
+            <div className="flex flex-nowrap items-center gap-1 sm:gap-2 shrink-0">
+              {section !== "trash" ? (
+                <>
+                  {selectedFilesList.length === 1 && (
+                    <button
+                      type="button"
+                      onClick={() => handleDownloadFile(selectedFilesList[0])}
+                      aria-label="Descargar"
+                      title={`Descargar (${formatShortcut("download", isMac)})`}
+                      className="cf-press cf-btn inline-flex items-center gap-1.5 rounded-lg bg-[#151926] hover:bg-[#1C2233] border border-[#23293B] p-1.5 sm:px-2.5 sm:py-1.5 text-xs text-[#F1F5F9] cursor-pointer"
+                    >
+                      <Download className="w-3.5 h-3.5 cf-icon-motion cf-icon-down" />
+                      <span className="hidden sm:inline">Descargar</span>
+                    </button>
+                  )}
+                  {selectedItems.length === 1 && (
+                    <button
+                      type="button"
+                      onClick={() => openRenameModalForItem(selectedItems[0])}
+                      aria-label="Renombrar"
+                      title={`Renombrar (${formatShortcut("rename", isMac)})`}
+                      className="cf-press cf-btn inline-flex items-center gap-1.5 rounded-lg bg-[#151926] hover:bg-[#1C2233] border border-[#23293B] p-1.5 sm:px-2.5 sm:py-1.5 text-xs text-[#F1F5F9] cursor-pointer"
+                    >
+                      <Pencil className="w-3.5 h-3.5 cf-icon-motion cf-icon-tilt" />
+                      <span className="hidden sm:inline">Renombrar</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => handleCopyItems(selectedItems)}
+                    aria-label="Copiar"
+                    title={`Copiar (${formatShortcut("copy", isMac)})`}
+                    className="cf-press cf-btn inline-flex items-center gap-1.5 rounded-lg bg-[#151926] hover:bg-[#1C2233] border border-[#23293B] p-1.5 sm:px-2.5 sm:py-1.5 text-xs text-[#F1F5F9] cursor-pointer"
+                  >
+                    <Copy className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">Copiar</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleCutItems(selectedItems)}
+                    aria-label="Cortar"
+                    title={`Cortar (${formatShortcut("cut", isMac)})`}
+                    className="cf-press cf-btn inline-flex items-center gap-1.5 rounded-lg bg-[#151926] hover:bg-[#1C2233] border border-[#23293B] p-1.5 sm:px-2.5 sm:py-1.5 text-xs text-[#F1F5F9] cursor-pointer"
+                  >
+                    <Scissors className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">Cortar</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMoveTargetId(currentFolderId);
+                      setModal({ type: "move", items: selectedItems });
+                    }}
+                    aria-label="Mover"
+                    title={`Mover (${formatShortcut("move", isMac)})`}
+                    className="cf-press cf-btn inline-flex items-center gap-1.5 rounded-lg bg-[#151926] hover:bg-[#1C2233] border border-[#23293B] p-1.5 sm:px-2.5 sm:py-1.5 text-xs text-[#F1F5F9] cursor-pointer"
+                  >
+                    <FolderInput className="w-3.5 h-3.5 cf-icon-motion cf-icon-right" />
+                    <span className="hidden sm:inline">Mover</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleTrashItems(selectedItems, true)}
+                    aria-label="Mover a papelera"
+                    title={`Mover a papelera (${formatShortcut("delete", isMac)})`}
+                    className="cf-press cf-btn inline-flex items-center gap-1.5 rounded-lg bg-red-500/15 hover:bg-red-500/25 border border-red-500/30 p-1.5 sm:px-2.5 sm:py-1.5 text-xs text-red-300 cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5 cf-icon-motion cf-icon-tilt" />
+                    <span className="hidden sm:inline">Papelera</span>
+                  </button>
+                </>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => handleTrashItems(selectedItems, false)}
+                    aria-label="Restaurar"
+                    title={`Restaurar (${formatShortcut("restore", isMac)})`}
+                    className="cf-press cf-btn inline-flex items-center gap-1.5 rounded-lg bg-[#151926] hover:bg-[#1C2233] border border-[#23293B] p-1.5 sm:px-2.5 sm:py-1.5 text-xs text-[#F1F5F9] cursor-pointer"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5 cf-icon-motion cf-icon-spin" />
+                    <span className="hidden sm:inline">Restaurar</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => requestPermanentDelete(selectedItems)}
+                    aria-label="Eliminar definitivo"
+                    title={`Eliminar definitivo (${formatShortcut("delete", isMac)})`}
+                    className="cf-press cf-btn inline-flex items-center gap-1.5 rounded-lg bg-red-500/15 hover:bg-red-500/25 border border-red-500/30 p-1.5 sm:px-2.5 sm:py-1.5 text-xs text-red-300 cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5 cf-icon-motion cf-icon-tilt" />
+                    <span className="hidden sm:inline">Eliminar definitivo</span>
+                  </button>
+                </>
+              )}
+              <button
+                type="button"
+                onClick={() => setSelectedIds(new Set())}
+                aria-label="Deseleccionar todo"
+                title="Deseleccionar (Esc)"
+                className="cf-press cf-btn p-1 text-[#94A3B8] hover:text-[#F1F5F9] cursor-pointer"
+              >
+                <X className="w-4 h-4 cf-icon-motion cf-icon-pop" />
+              </button>
             </div>
           </motion.div>
         )}

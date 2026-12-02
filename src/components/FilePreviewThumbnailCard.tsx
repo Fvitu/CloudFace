@@ -341,7 +341,7 @@ export function FilePreviewThumbnailCard({
               <FileIcon
                 extension={file.extension}
                 mimeType={file.mimeType}
-                className="w-9 h-9"
+                className="w-9 h-9 cf-icon-motion cf-file-icon"
               />
               <span className="text-[10px] font-mono uppercase text-[#64748B]">
                 {failed
@@ -409,17 +409,17 @@ export function FilePreviewThumbnailCard({
             starred={file.starred}
             onToggle={() => onToggleStar(file.id)}
             ariaLabel="Favorito"
-            className={`p-1 rounded-lg ${
+            className={`p-1 rounded-lg transition-opacity ${
               file.starred
-                ? "text-amber-400"
-                : "hover:text-[#F1F5F9] hover:bg-[#1C2233]"
+                ? "text-amber-400 opacity-100"
+                : "opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:text-[#F1F5F9] hover:bg-[#1C2233]"
             }`}
           />
           <button
             type="button"
             onClick={() => onDownload(file)}
             aria-label="Descargar descifrado"
-            className="cf-press cf-btn p-1 rounded-lg hover:text-[#F1F5F9] hover:bg-[#1C2233] cursor-pointer"
+            className="cf-press cf-btn p-1 rounded-lg opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:text-[#F1F5F9] hover:bg-[#1C2233] transition-opacity cursor-pointer"
           >
             <Download className="w-3.5 h-3.5 cf-icon-motion cf-icon-down" />
           </button>
@@ -427,7 +427,7 @@ export function FilePreviewThumbnailCard({
             type="button"
             onClick={() => onRename(file)}
             aria-label="Renombrar"
-            className="cf-press cf-btn p-1 rounded-lg hover:text-[#F1F5F9] hover:bg-[#1C2233] cursor-pointer"
+            className="cf-press cf-btn p-1 rounded-lg opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:text-[#F1F5F9] hover:bg-[#1C2233] transition-opacity cursor-pointer"
           >
             <Pencil className="w-3.5 h-3.5 cf-icon-motion cf-icon-tilt" />
           </button>
