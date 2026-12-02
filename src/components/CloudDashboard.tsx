@@ -2119,45 +2119,8 @@ export function CloudDashboard({
         </span>
       </div>
 
-      {/* Primary Actions */}
-      <div className="p-4 space-y-2">
-        <button
-          type="button"
-          onClick={() => fileInputRef.current?.click()}
-          title={`Subir archivos (${formatShortcut("upload", isMac)})`}
-          className="cf-press cf-btn w-full flex items-center justify-between gap-2 rounded-xl bg-blue-600 hover:bg-blue-500 px-3.5 py-2.5 text-sm font-medium text-white cursor-pointer shadow-sm"
-        >
-          <span className="flex items-center gap-2">
-            <Upload className="w-4 h-4 cf-icon-motion cf-icon-lift" />
-            <span>Subir archivos</span>
-          </span>
-          <kbd className="hidden sm:inline-flex rounded bg-blue-700/70 px-1.5 py-0.5 font-mono text-[10px] text-blue-100">
-            {formatShortcut("upload", isMac)}
-          </kbd>
-        </button>
-        <button
-          type="button"
-          onClick={() => {
-            setFolderNameInput("");
-            setFolderColorInput(FOLDER_COLORS[0].value);
-            setModalError(null);
-            setModal({ type: "new-folder" });
-          }}
-          title={`Nueva carpeta (${formatShortcut("newFolder", isMac)})`}
-          className="cf-press cf-btn w-full flex items-center justify-between gap-2 rounded-xl border border-[#23293B] bg-[#151926] hover:bg-[#1C2233] px-3.5 py-2 text-sm font-medium text-[#CBD5E1] cursor-pointer"
-        >
-          <span className="flex items-center gap-2">
-            <FolderPlus className="w-4 h-4 text-blue-400 cf-icon-motion cf-icon-tilt" />
-            <span>Nueva carpeta</span>
-          </span>
-          <kbd className="hidden sm:inline-flex rounded border border-[#23293B] bg-[#0D1017] px-1.5 py-0.5 font-mono text-[10px] text-[#64748B]">
-            {formatShortcut("newFolder", isMac)}
-          </kbd>
-        </button>
-      </div>
-
       {/* Navigation */}
-      <nav className="flex-1 px-3 space-y-1 overflow-y-auto">
+      <nav className="flex-1 px-3 pt-3 space-y-1 overflow-y-auto">
         {[
           { id: "drive" as const, label: "Mi Nube", icon: HardDrive, shortcut: "1" },
           { id: "recent" as const, label: "Recientes", icon: Clock, shortcut: "2" },
@@ -2551,7 +2514,7 @@ export function CloudDashboard({
             )}
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap">
             {clipboard && section === "drive" && (
               <div className="inline-flex items-center gap-1.5 rounded-lg border border-blue-500/30 bg-blue-500/10 px-2.5 py-1 text-xs text-blue-200">
                 <span>
@@ -2604,6 +2567,36 @@ export function CloudDashboard({
                 <Trash2 className="w-3.5 h-3.5 cf-icon-motion cf-icon-tilt" />
                 <span>Vaciar papelera</span>
               </button>
+            )}
+
+            {section !== "trash" && (
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFolderNameInput("");
+                    setFolderColorInput(FOLDER_COLORS[0].value);
+                    setModalError(null);
+                    setModal({ type: "new-folder" });
+                  }}
+                  aria-label="Nueva carpeta"
+                  title={`Nueva carpeta (${formatShortcut("newFolder", isMac)})`}
+                  className="cf-press cf-btn inline-flex items-center gap-1.5 rounded-lg border border-[#23293B] bg-[#151926] hover:bg-[#1C2233] px-2.5 py-1.5 text-xs font-medium text-[#CBD5E1] cursor-pointer"
+                >
+                  <FolderPlus className="w-3.5 h-3.5 text-blue-400 cf-icon-motion cf-icon-tilt" />
+                  <span className="hidden sm:inline">Nueva carpeta</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  aria-label="Subir archivos"
+                  title={`Subir archivos (${formatShortcut("upload", isMac)})`}
+                  className="cf-press cf-btn inline-flex items-center gap-1.5 rounded-lg border border-blue-500/40 bg-blue-600 hover:bg-blue-500 px-2.5 py-1.5 text-xs font-medium text-white cursor-pointer shadow-sm"
+                >
+                  <Upload className="w-3.5 h-3.5 cf-icon-motion cf-icon-lift" />
+                  <span className="hidden sm:inline">Subir archivos</span>
+                </button>
+              </div>
             )}
 
             <div className="flex items-center gap-1.5 text-xs">
