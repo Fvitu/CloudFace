@@ -4246,12 +4246,12 @@ export function CloudDashboard({
             animate={{ opacity: 1, transform: "translateY(0px) scale(1)" }}
             exit={{ opacity: 0, transform: "translateY(12px) scale(0.96)" }}
             transition={{ duration: 0.18, ease: [0.23, 1, 0.32, 1] }}
-            className="pointer-events-auto absolute bottom-5 left-1/2 -translate-x-1/2 z-30 w-[calc(100%-1rem)] sm:w-auto sm:max-w-[calc(100%-2rem)] rounded-2xl border border-blue-500/40 bg-[#10131C]/95 backdrop-blur-md px-2.5 sm:px-4 py-2 sm:py-2.5 flex flex-nowrap items-center justify-between gap-1.5 sm:gap-3 shadow-2xl"
+            className="pointer-events-auto absolute bottom-5 left-1/2 -translate-x-1/2 z-30 w-[calc(100%-1rem)] sm:w-auto sm:max-w-[calc(100%-2rem)] rounded-2xl border border-blue-500/40 bg-[#10131C]/95 backdrop-blur-md px-3 sm:px-4 py-2.5 flex flex-nowrap items-center justify-between gap-2 sm:gap-3 shadow-2xl"
           >
-            <span className="text-[11px] sm:text-xs font-medium text-blue-200 whitespace-nowrap truncate">
+            <span className="text-xs font-medium text-blue-200 whitespace-nowrap truncate">
               {selectedItems.length} seleccionado(s)
             </span>
-            <div className="flex flex-nowrap items-center gap-1 sm:gap-2 shrink-0">
+            <div className="flex flex-nowrap items-center gap-1.5 sm:gap-2 shrink-0">
               {section !== "trash" ? (
                 <>
                   {selectedFilesList.length === 1 && (
@@ -4260,9 +4260,9 @@ export function CloudDashboard({
                       onClick={() => handleDownloadFile(selectedFilesList[0])}
                       aria-label="Descargar"
                       title={`Descargar (${formatShortcut("download", isMac)})`}
-                      className="cf-press cf-btn inline-flex items-center gap-1.5 rounded-lg bg-[#151926] hover:bg-[#1C2233] border border-[#23293B] p-1.5 sm:px-2.5 sm:py-1.5 text-xs text-[#F1F5F9] cursor-pointer"
+                      className="cf-press cf-btn inline-flex items-center gap-1.5 rounded-lg bg-[#151926] hover:bg-[#1C2233] border border-[#23293B] p-2 sm:px-2.5 sm:py-1.5 text-xs text-[#F1F5F9] cursor-pointer"
                     >
-                      <Download className="w-3.5 h-3.5 cf-icon-motion cf-icon-down" />
+                      <Download className="w-4 h-4 sm:w-3.5 sm:h-3.5 cf-icon-motion cf-icon-down" />
                       <span className="hidden sm:inline">Descargar</span>
                     </button>
                   )}
@@ -4272,9 +4272,9 @@ export function CloudDashboard({
                       onClick={() => openRenameModalForItem(selectedItems[0])}
                       aria-label="Renombrar"
                       title={`Renombrar (${formatShortcut("rename", isMac)})`}
-                      className="cf-press cf-btn inline-flex items-center gap-1.5 rounded-lg bg-[#151926] hover:bg-[#1C2233] border border-[#23293B] p-1.5 sm:px-2.5 sm:py-1.5 text-xs text-[#F1F5F9] cursor-pointer"
+                      className="cf-press cf-btn inline-flex items-center gap-1.5 rounded-lg bg-[#151926] hover:bg-[#1C2233] border border-[#23293B] p-2 sm:px-2.5 sm:py-1.5 text-xs text-[#F1F5F9] cursor-pointer"
                     >
-                      <Pencil className="w-3.5 h-3.5 cf-icon-motion cf-icon-tilt" />
+                      <Pencil className="w-4 h-4 sm:w-3.5 sm:h-3.5 cf-icon-motion cf-icon-tilt" />
                       <span className="hidden sm:inline">Renombrar</span>
                     </button>
                   )}
@@ -4283,9 +4283,9 @@ export function CloudDashboard({
                     onClick={() => handleCopyItems(selectedItems)}
                     aria-label="Copiar"
                     title={`Copiar (${formatShortcut("copy", isMac)})`}
-                    className="cf-press cf-btn inline-flex items-center gap-1.5 rounded-lg bg-[#151926] hover:bg-[#1C2233] border border-[#23293B] p-1.5 sm:px-2.5 sm:py-1.5 text-xs text-[#F1F5F9] cursor-pointer"
+                    className="cf-press cf-btn inline-flex items-center gap-1.5 rounded-lg bg-[#151926] hover:bg-[#1C2233] border border-[#23293B] p-2 sm:px-2.5 sm:py-1.5 text-xs text-[#F1F5F9] cursor-pointer"
                   >
-                    <Copy className="w-3.5 h-3.5" />
+                    <Copy className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
                     <span className="hidden sm:inline">Copiar</span>
                   </button>
                   <button
@@ -4293,9 +4293,9 @@ export function CloudDashboard({
                     onClick={() => handleCutItems(selectedItems)}
                     aria-label="Cortar"
                     title={`Cortar (${formatShortcut("cut", isMac)})`}
-                    className="cf-press cf-btn inline-flex items-center gap-1.5 rounded-lg bg-[#151926] hover:bg-[#1C2233] border border-[#23293B] p-1.5 sm:px-2.5 sm:py-1.5 text-xs text-[#F1F5F9] cursor-pointer"
+                    className="cf-press cf-btn inline-flex items-center gap-1.5 rounded-lg bg-[#151926] hover:bg-[#1C2233] border border-[#23293B] p-2 sm:px-2.5 sm:py-1.5 text-xs text-[#F1F5F9] cursor-pointer"
                   >
-                    <Scissors className="w-3.5 h-3.5" />
+                    <Scissors className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
                     <span className="hidden sm:inline">Cortar</span>
                   </button>
                   <button
@@ -4306,9 +4306,9 @@ export function CloudDashboard({
                     }}
                     aria-label="Mover"
                     title={`Mover (${formatShortcut("move", isMac)})`}
-                    className="cf-press cf-btn inline-flex items-center gap-1.5 rounded-lg bg-[#151926] hover:bg-[#1C2233] border border-[#23293B] p-1.5 sm:px-2.5 sm:py-1.5 text-xs text-[#F1F5F9] cursor-pointer"
+                    className="cf-press cf-btn inline-flex items-center gap-1.5 rounded-lg bg-[#151926] hover:bg-[#1C2233] border border-[#23293B] p-2 sm:px-2.5 sm:py-1.5 text-xs text-[#F1F5F9] cursor-pointer"
                   >
-                    <FolderInput className="w-3.5 h-3.5 cf-icon-motion cf-icon-right" />
+                    <FolderInput className="w-4 h-4 sm:w-3.5 sm:h-3.5 cf-icon-motion cf-icon-right" />
                     <span className="hidden sm:inline">Mover</span>
                   </button>
                   <button
@@ -4316,9 +4316,9 @@ export function CloudDashboard({
                     onClick={() => handleTrashItems(selectedItems, true)}
                     aria-label="Mover a papelera"
                     title={`Mover a papelera (${formatShortcut("delete", isMac)})`}
-                    className="cf-press cf-btn inline-flex items-center gap-1.5 rounded-lg bg-red-500/15 hover:bg-red-500/25 border border-red-500/30 p-1.5 sm:px-2.5 sm:py-1.5 text-xs text-red-300 cursor-pointer"
+                    className="cf-press cf-btn inline-flex items-center gap-1.5 rounded-lg bg-red-500/15 hover:bg-red-500/25 border border-red-500/30 p-2 sm:px-2.5 sm:py-1.5 text-xs text-red-300 cursor-pointer"
                   >
-                    <Trash2 className="w-3.5 h-3.5 cf-icon-motion cf-icon-tilt" />
+                    <Trash2 className="w-4 h-4 sm:w-3.5 sm:h-3.5 cf-icon-motion cf-icon-tilt" />
                     <span className="hidden sm:inline">Papelera</span>
                   </button>
                 </>
@@ -4329,9 +4329,9 @@ export function CloudDashboard({
                     onClick={() => handleTrashItems(selectedItems, false)}
                     aria-label="Restaurar"
                     title={`Restaurar (${formatShortcut("restore", isMac)})`}
-                    className="cf-press cf-btn inline-flex items-center gap-1.5 rounded-lg bg-[#151926] hover:bg-[#1C2233] border border-[#23293B] p-1.5 sm:px-2.5 sm:py-1.5 text-xs text-[#F1F5F9] cursor-pointer"
+                    className="cf-press cf-btn inline-flex items-center gap-1.5 rounded-lg bg-[#151926] hover:bg-[#1C2233] border border-[#23293B] p-2 sm:px-2.5 sm:py-1.5 text-xs text-[#F1F5F9] cursor-pointer"
                   >
-                    <RotateCcw className="w-3.5 h-3.5 cf-icon-motion cf-icon-spin" />
+                    <RotateCcw className="w-4 h-4 sm:w-3.5 sm:h-3.5 cf-icon-motion cf-icon-spin" />
                     <span className="hidden sm:inline">Restaurar</span>
                   </button>
                   <button
@@ -4339,9 +4339,9 @@ export function CloudDashboard({
                     onClick={() => requestPermanentDelete(selectedItems)}
                     aria-label="Eliminar definitivo"
                     title={`Eliminar definitivo (${formatShortcut("delete", isMac)})`}
-                    className="cf-press cf-btn inline-flex items-center gap-1.5 rounded-lg bg-red-500/15 hover:bg-red-500/25 border border-red-500/30 p-1.5 sm:px-2.5 sm:py-1.5 text-xs text-red-300 cursor-pointer"
+                    className="cf-press cf-btn inline-flex items-center gap-1.5 rounded-lg bg-red-500/15 hover:bg-red-500/25 border border-red-500/30 p-2 sm:px-2.5 sm:py-1.5 text-xs text-red-300 cursor-pointer"
                   >
-                    <Trash2 className="w-3.5 h-3.5 cf-icon-motion cf-icon-tilt" />
+                    <Trash2 className="w-4 h-4 sm:w-3.5 sm:h-3.5 cf-icon-motion cf-icon-tilt" />
                     <span className="hidden sm:inline">Eliminar definitivo</span>
                   </button>
                 </>
@@ -4351,7 +4351,7 @@ export function CloudDashboard({
                 onClick={() => setSelectedIds(new Set())}
                 aria-label="Deseleccionar todo"
                 title="Deseleccionar (Esc)"
-                className="cf-press cf-btn p-1 text-[#94A3B8] hover:text-[#F1F5F9] cursor-pointer"
+                className="cf-press cf-btn p-1.5 sm:p-1 text-[#94A3B8] hover:text-[#F1F5F9] cursor-pointer"
               >
                 <X className="w-4 h-4 cf-icon-motion cf-icon-pop" />
               </button>
