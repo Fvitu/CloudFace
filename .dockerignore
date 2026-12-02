@@ -1,0 +1,11 @@
+node_modules
+.next
+out
+.git
+.gitignore
+.DS_Store
+*.log
+.env*
+.cloudface.session.key
+coverage
+*.tsbuildinfo
