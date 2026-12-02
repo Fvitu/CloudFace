@@ -2295,7 +2295,7 @@ export function CloudDashboard({
 
   return (
     <div
-      className="relative flex h-screen bg-[#090B10] text-[#F1F5F9] overflow-hidden"
+      className="relative flex h-dvh w-full bg-[#090B10] text-[#F1F5F9] overflow-hidden overscroll-none"
       onDragEnter={onDragEnter}
       onDragOver={(e) => e.preventDefault()}
       onDragLeave={onDragLeave}
@@ -2347,7 +2347,7 @@ export function CloudDashboard({
       </AnimatePresence>
 
       {/* Main Content */}
-      <div className="flex-1 flex flex-col min-w-0 overflow-hidden relative">
+      <div className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden relative">
         {/* Top Bar */}
         <header className="px-3 sm:px-6 py-2.5 sm:py-0 sm:h-16 border-b border-[#23293B] bg-[#0D1017]/80 backdrop-blur-md flex flex-wrap sm:flex-nowrap items-center justify-between gap-2.5 sm:gap-3 shrink-0">
           <div className="contents sm:flex sm:items-center sm:gap-3 sm:min-w-0 sm:flex-1">
@@ -2638,7 +2638,7 @@ export function CloudDashboard({
           ref={mainScrollRef}
           onPointerDown={handleMainPointerDown}
           onContextMenu={openBackgroundContextMenu}
-          className="flex-1 overflow-y-auto relative"
+          className="flex-1 min-h-0 overflow-y-auto overscroll-y-contain relative"
         >
           <div className="relative min-h-full p-4 sm:p-6 pb-28">
             {/* Marquee Selection Rectangle */}

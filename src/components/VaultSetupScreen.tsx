@@ -1,0 +1,598 @@
+"use client";
+
+import React, { useEffect, useState, useSyncExternalStore } from "react";
+import { AnimatePresence, motion } from "motion/react";
+import {
+  ArrowRight,
+  Cloud,
+  ExternalLink,
+  Eye,
+  EyeOff,
+  KeyRound,
+  Lock,
+  LogOut,
+  ShieldCheck,
+  Sparkles,
+} from "lucide-react";
+import {
+  createEmptyManifest,
+  DEFAULT_KDF_ITERATIONS,
+  decryptManifest,
+  deriveMasterKey,
+  encryptManifest,
+  fromBase64,
+  generateSalt,
+  toBase64,
+} from "@/lib/crypto/e2ee";
+import { getPasswordStrength } from "@/lib/vault/formatters";
+import { HfSessionInfo, VaultManifest, VaultMeta } from "@/lib/vault/types";
+import { useToast } from "./ToastProvider";
+
+interface VaultSetupScreenProps {
+  session: HfSessionInfo;
+  onSessionChange: (session: HfSessionInfo) => void;
+  onUnlocked: (payload: {
+    key: CryptoKey;
+    meta: VaultMeta;
+    manifest: VaultManifest;
+  }) => void;
+}
+
+export function VaultSetupScreen({
+  session,
+  onSessionChange,
+  onUnlocked,
+}: VaultSetupScreenProps) {
+  const { notify } = useToast();
+
+  // Step 1: HF Connection
+  const [token, setToken] = useState("");
+  const [showToken, setShowToken] = useState(false);
+  const [repoName, setRepoName] = useState("cloudface-vault");
+  const [connecting, setConnecting] = useState(false);
+
+  // Step 2: E2EE Vault
+  const [checkingVault, setCheckingVault] = useState(false);
+  const [vaultExists, setVaultExists] = useState<boolean | null>(null);
+  const [remoteMeta, setRemoteMeta] = useState<VaultMeta | null>(null);
+  const [remoteVaultEnc, setRemoteVaultEnc] = useState<string | null>(null);
+
+  const [password, setPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
+  const [unlocking, setUnlocking] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const hasWebCrypto = useSyncExternalStore(
+    () => () => {},
+    () => Boolean(globalThis.crypto?.subtle),
+    () => true
+  );
+
+  const strength = getPasswordStrength(password);
+
+  // When HF session is connected, inspect whether vault.enc already exists in the repo
+  useEffect(() => {
+    if (!session.connected) {
+      return;
+    }
+
+    let cancelled = false;
+    async function inspectVault() {
+      setCheckingVault(true);
+      setErrorMsg(null);
+      try {
+        const res = await fetch("/api/hf/vault", { cache: "no-store" });
+        const data = await res.json();
+        if (!res.ok) {
+          throw new Error(data.error ?? "No se pudo consultar la bóveda.");
+        }
+        if (cancelled) return;
+        if (data.exists) {
+          setVaultExists(true);
+          setRemoteMeta(data.meta);
+          setRemoteVaultEnc(data.vaultEncBase64);
+        } else {
+          setVaultExists(false);
+        }
+      } catch (err: unknown) {
+        if (!cancelled) {
+          setErrorMsg(
+            err instanceof Error ? err.message : "Error al verificar bóveda."
+          );
+        }
+      } finally {
+        if (!cancelled) setCheckingVault(false);
+      }
+    }
+
+    inspectVault();
+    return () => {
+      cancelled = true;
+    };
+  }, [session.connected, session.repoId]);
+
+  async function handleConnectHf(e: React.FormEvent) {
+    e.preventDefault();
+    setErrorMsg(null);
+    setConnecting(true);
+
+    try {
+      const res = await fetch("/api/hf/connect", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ token, repoName }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error ?? "Error al conectar con Hugging Face.");
+      }
+      setToken("");
+      notify({
+        type: "success",
+        title: data.isNewRepo
+          ? "Repositorio privado creado"
+          : "Conectado a Hugging Face",
+        description: `Repositorio activo: ${data.repoId}`,
+      });
+      onSessionChange({
+        connected: true,
+        username: data.username,
+        repoId: data.repoId,
+      });
+    } catch (err: unknown) {
+      setErrorMsg(
+        err instanceof Error ? err.message : "Error al conectar con Hugging Face."
+      );
+    } finally {
+      setConnecting(false);
+    }
+  }
+
+  async function handleDisconnect() {
+    await fetch("/api/hf/disconnect", { method: "POST" });
+    setPassword("");
+    setConfirmPassword("");
+    setErrorMsg(null);
+    setVaultExists(null);
+    setRemoteMeta(null);
+    setRemoteVaultEnc(null);
+    onSessionChange({ connected: false });
+  }
+
+  async function handleVaultSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    setErrorMsg(null);
+
+    if (!password) {
+      setErrorMsg("Ingresa tu contraseña maestra.");
+      return;
+    }
+
+    if (vaultExists === false) {
+      if (password.length < 8) {
+        setErrorMsg("La contraseña maestra debe tener al menos 8 caracteres.");
+        return;
+      }
+      if (password !== confirmPassword) {
+        setErrorMsg("Las contraseñas no coinciden.");
+        return;
+      }
+    }
+
+    setUnlocking(true);
+    try {
+      if (vaultExists && remoteMeta && remoteVaultEnc) {
+        const salt = fromBase64(remoteMeta.salt);
+        const key = await deriveMasterKey(
+          password,
+          salt,
+          remoteMeta.iterations
+        );
+        const manifest = await decryptManifest(key, fromBase64(remoteVaultEnc));
+        setPassword("");
+        notify({
+          type: "success",
+          title: "Bóveda desbloqueada",
+          description: `${manifest.files.length} archivos y ${manifest.folders.length} carpetas descifradas localmente.`,
+        });
+        onUnlocked({ key, meta: remoteMeta, manifest });
+      } else {
+        // Initialize brand new E2EE vault
+        const salt = generateSalt(16);
+        const meta: VaultMeta = {
+          version: 1,
+          kdf: "PBKDF2-SHA256",
+          iterations: DEFAULT_KDF_ITERATIONS,
+          salt: toBase64(salt),
+          createdAt: new Date().toISOString(),
+        };
+        const key = await deriveMasterKey(password, salt, meta.iterations);
+        const manifest = createEmptyManifest();
+        const encrypted = await encryptManifest(key, manifest);
+
+        const res = await fetch("/api/hf/vault", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            meta,
+            vaultEncBase64: toBase64(encrypted),
+            commitTitle: "CloudFace: initialize zero-knowledge vault",
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          throw new Error(data.error ?? "No se pudo inicializar la bóveda.");
+        }
+
+        setPassword("");
+        setConfirmPassword("");
+        notify({
+          type: "success",
+          title: "Bóveda E2EE creada",
+          description: "Tu clave AES-256-GCM se derivó solo en tu navegador.",
+        });
+        onUnlocked({ key, meta, manifest });
+      }
+    } catch (err: unknown) {
+      if (err instanceof DOMException && err.name === "OperationError") {
+        setErrorMsg(
+          "Contraseña maestra incorrecta. No se pudo verificar la firma AES-GCM."
+        );
+      } else {
+        setErrorMsg(
+          err instanceof Error
+            ? err.message
+            : "Error al desbloquear la bóveda."
+        );
+      }
+    } finally {
+      setUnlocking(false);
+    }
+  }
+
+  return (
+    <div className="relative min-h-dvh flex items-center justify-center p-4 sm:p-6 bg-[#090B10] overflow-hidden">
+      {/* Subtle architectural radial glow */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute top-[-20%] left-1/2 -translate-x-1/2 w-[720px] h-[420px] rounded-full bg-blue-600/10 blur-[120px]"
+      />
+
+      <motion.div
+        initial={{ opacity: 0, transform: "translateY(14px)" }}
+        animate={{ opacity: 1, transform: "translateY(0px)" }}
+        transition={{ duration: 0.35, ease: [0.23, 1, 0.32, 1] }}
+        className="relative z-10 w-full max-w-md"
+      >
+        {/* Brand Header */}
+        <div className="flex flex-col items-center text-center mb-8">
+          <motion.div
+            initial={{ opacity: 0, transform: "scale(0.92)" }}
+            animate={{ opacity: 1, transform: "scale(1)" }}
+            transition={{ duration: 0.3, ease: [0.23, 1, 0.32, 1] }}
+            className="relative flex items-center justify-center w-14 h-14 rounded-2xl bg-[#151926] border border-[#23293B] shadow-xl mb-4"
+          >
+            <Cloud className="w-7 h-7 text-blue-400" />
+            <span className="absolute -bottom-1 -right-1 flex items-center justify-center w-6 h-6 rounded-lg bg-emerald-500/15 border border-emerald-500/40">
+              <Lock className="w-3.5 h-3.5 text-emerald-400" />
+            </span>
+          </motion.div>
+          <h1 className="text-2xl font-semibold tracking-tight text-[#F1F5F9]">
+            CloudFace
+          </h1>
+          <p className="text-sm text-[#94A3B8] mt-1.5 max-w-sm">
+            Tu nube personal con cifrado de extremo a extremo sobre tu propio
+            repositorio privado de Hugging Face.
+          </p>
+        </div>
+
+        {/* Main Card */}
+        <div className="rounded-2xl border border-[#23293B] bg-[#10131C] p-6 sm:p-7 shadow-2xl">
+          {!hasWebCrypto && (
+            <div
+              role="alert"
+              className="mb-5 rounded-xl border border-amber-500/30 bg-amber-500/10 p-3.5 text-xs text-amber-200 space-y-2"
+            >
+              <p className="font-medium text-amber-100">
+                Contexto seguro requerido para cifrado E2EE
+              </p>
+              <p>
+                Los navegadores bloquean Web Crypto API (AES-256-GCM) en IPs de
+                red local sin HTTPS. Abre la aplicación en{" "}
+                <a
+                  href="http://localhost:3000"
+                  className="underline font-mono text-amber-100 hover:text-white"
+                >
+                  http://localhost:3000
+                </a>{" "}
+                o mediante HTTPS.
+              </p>
+            </div>
+          )}
+          <AnimatePresence mode="wait">
+          {!session.connected ? (
+            <motion.form
+              key="step-connect"
+              initial={{ opacity: 0, transform: "translateY(8px)" }}
+              animate={{ opacity: 1, transform: "translateY(0px)" }}
+              exit={{ opacity: 0, transform: "translateY(-8px)" }}
+              transition={{ duration: 0.2, ease: [0.23, 1, 0.32, 1] }}
+              onSubmit={handleConnectHf}
+              className="space-y-5"
+            >
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2 text-sm font-medium text-[#F1F5F9]">
+                  <KeyRound className="w-4 h-4 text-amber-400" />
+                  <span>Paso 1 · Conectar Hugging Face</span>
+                </div>
+                <a
+                  href="https://huggingface.co/settings/tokens"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 text-xs text-blue-400 hover:text-blue-300 transition-colors"
+                >
+                  Crear token
+                  <ExternalLink className="w-3 h-3" />
+                </a>
+              </div>
+
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="hf-token"
+                  className="block text-xs font-medium text-[#CBD5E1]"
+                >
+                  Token de acceso (permiso Write)
+                </label>
+                <div className="relative">
+                  <input
+                    id="hf-token"
+                    type={showToken ? "text" : "password"}
+                    value={token}
+                    onChange={(e) => setToken(e.target.value)}
+                    placeholder="hf_xxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+                    autoComplete="off"
+                    required
+                    className="w-full rounded-xl border border-[#23293B] bg-[#090B10] px-3.5 py-2.5 pr-10 text-sm font-mono text-[#F1F5F9] placeholder:text-[#475569] focus:border-blue-500 focus:outline-none transition-colors"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowToken((v) => !v)}
+                    aria-label={showToken ? "Ocultar token" : "Mostrar token"}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-[#64748B] hover:text-[#F1F5F9] cursor-pointer"
+                  >
+                    {showToken ? (
+                      <EyeOff className="w-4 h-4" />
+                    ) : (
+                      <Eye className="w-4 h-4" />
+                    )}
+                  </button>
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="hf-repo"
+                  className="block text-xs font-medium text-[#CBD5E1]"
+                >
+                  Nombre del repositorio (Dataset privado)
+                </label>
+                <input
+                  id="hf-repo"
+                  type="text"
+                  value={repoName}
+                  onChange={(e) => setRepoName(e.target.value)}
+                  placeholder="cloudface-vault"
+                  required
+                  className="w-full rounded-xl border border-[#23293B] bg-[#090B10] px-3.5 py-2.5 text-sm font-mono text-[#F1F5F9] placeholder:text-[#475569] focus:border-blue-500 focus:outline-none transition-colors"
+                />
+                <p className="text-xs text-[#64748B]">
+                  Si no existe en tu cuenta, CloudFace lo creará automáticamente
+                  como privado.
+                </p>
+              </div>
+
+              {errorMsg && (
+                <div
+                  role="alert"
+                  className="rounded-xl border border-red-500/30 bg-red-500/10 px-3.5 py-2.5 text-xs text-red-300"
+                >
+                  {errorMsg}
+                </div>
+              )}
+
+              <button
+                type="submit"
+                disabled={connecting}
+                className="cf-press cf-btn w-full flex items-center justify-center gap-2 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-50 px-4 py-2.5 text-sm font-medium text-white cursor-pointer"
+              >
+                {connecting ? (
+                  <span>Verificando cuenta y repositorio...</span>
+                ) : (
+                  <>
+                    <span>Continuar</span>
+                    <ArrowRight className="w-4 h-4 cf-icon-motion cf-icon-right" />
+                  </>
+                )}
+              </button>
+            </motion.form>
+          ) : (
+            <motion.div
+              key="step-unlock"
+              initial={{ opacity: 0, transform: "translateY(8px)" }}
+              animate={{ opacity: 1, transform: "translateY(0px)" }}
+              exit={{ opacity: 0, transform: "translateY(-8px)" }}
+              transition={{ duration: 0.2, ease: [0.23, 1, 0.32, 1] }}
+              className="space-y-5"
+            >
+              {/* Connected Repo Banner */}
+              <div className="flex items-center justify-between rounded-xl border border-[#23293B] bg-[#151926] px-3.5 py-2.5">
+                <div className="min-w-0">
+                  <p className="text-xs text-[#94A3B8]">Repositorio conectado</p>
+                  <p className="text-sm font-mono text-[#F1F5F9] truncate">
+                    {session.repoId}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleDisconnect}
+                  title="Cambiar cuenta o repositorio"
+                  className="cf-press cf-btn inline-flex items-center gap-1.5 rounded-lg border border-[#23293B] bg-[#10131C] hover:bg-[#1C2233] px-2.5 py-1.5 text-xs text-[#CBD5E1] cursor-pointer shrink-0"
+                >
+                  <LogOut className="w-3.5 h-3.5 cf-icon-motion cf-icon-right" />
+                  <span>Salir</span>
+                </button>
+              </div>
+
+              {checkingVault ? (
+                <div className="py-8 flex flex-col items-center gap-3 text-center">
+                  <div className="w-6 h-6 rounded-full border-2 border-blue-500 border-t-transparent animate-spin" />
+                  <p className="text-sm text-[#94A3B8]">
+                    Comprobando bóveda cifrada en Hugging Face...
+                  </p>
+                </div>
+              ) : (
+                <form onSubmit={handleVaultSubmit} className="space-y-4">
+                  <div className="flex items-center gap-2 text-sm font-medium text-[#F1F5F9]">
+                    <ShieldCheck className="w-4 h-4 text-emerald-400" />
+                    <span>
+                      {vaultExists
+                        ? "Desbloquear bóveda cifrada"
+                        : "Crear contraseña maestra E2EE"}
+                    </span>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label
+                      htmlFor="master-password"
+                      className="block text-xs font-medium text-[#CBD5E1]"
+                    >
+                      Contraseña maestra (solo en tu navegador)
+                    </label>
+                    <div className="relative">
+                      <input
+                        id="master-password"
+                        type={showPassword ? "text" : "password"}
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                        placeholder="••••••••••••••••"
+                        autoComplete={
+                          vaultExists ? "current-password" : "new-password"
+                        }
+                        autoFocus
+                        required
+                        className="w-full rounded-xl border border-[#23293B] bg-[#090B10] px-3.5 py-2.5 pr-10 text-sm text-[#F1F5F9] placeholder:text-[#475569] focus:border-blue-500 focus:outline-none transition-colors"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPassword((v) => !v)}
+                        aria-label={
+                          showPassword
+                            ? "Ocultar contraseña"
+                            : "Mostrar contraseña"
+                        }
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-[#64748B] hover:text-[#F1F5F9] cursor-pointer"
+                      >
+                        {showPassword ? (
+                          <EyeOff className="w-4 h-4" />
+                        ) : (
+                          <Eye className="w-4 h-4" />
+                        )}
+                      </button>
+                    </div>
+                  </div>
+
+                  {vaultExists === false && (
+                    <>
+                      {/* Strength Meter */}
+                      <div className="space-y-1.5">
+                        <div className="grid grid-cols-4 gap-1.5">
+                          {[1, 2, 3, 4].map((level) => (
+                            <div
+                              key={level}
+                              className="h-1.5 rounded-full transition-colors duration-200"
+                              style={{
+                                backgroundColor:
+                                  strength.score >= level
+                                    ? strength.color
+                                    : "#1E293B",
+                              }}
+                            />
+                          ))}
+                        </div>
+                        <p className="text-xs text-[#94A3B8] flex justify-between">
+                          <span>Fortaleza de clave</span>
+                          <span style={{ color: strength.color }}>
+                            {strength.label}
+                          </span>
+                        </p>
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <label
+                          htmlFor="confirm-password"
+                          className="block text-xs font-medium text-[#CBD5E1]"
+                        >
+                          Confirmar contraseña maestra
+                        </label>
+                        <input
+                          id="confirm-password"
+                          type={showPassword ? "text" : "password"}
+                          value={confirmPassword}
+                          onChange={(e) => setConfirmPassword(e.target.value)}
+                          placeholder="••••••••••••••••"
+                          autoComplete="new-password"
+                          required
+                          className="w-full rounded-xl border border-[#23293B] bg-[#090B10] px-3.5 py-2.5 text-sm text-[#F1F5F9] placeholder:text-[#475569] focus:border-blue-500 focus:outline-none transition-colors"
+                        />
+                      </div>
+                    </>
+                  )}
+
+                  {errorMsg && (
+                    <div
+                      role="alert"
+                      className="rounded-xl border border-red-500/30 bg-red-500/10 px-3.5 py-2.5 text-xs text-red-300"
+                    >
+                      {errorMsg}
+                    </div>
+                  )}
+
+                  <button
+                    type="submit"
+                    disabled={unlocking}
+                    className="cf-press cf-btn w-full flex items-center justify-center gap-2 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-50 px-4 py-2.5 text-sm font-medium text-white cursor-pointer"
+                  >
+                    {unlocking ? (
+                      <span>Derivando clave AES-256-GCM...</span>
+                    ) : vaultExists ? (
+                      <>
+                        <Lock className="w-4 h-4 cf-icon-motion cf-icon-tilt" />
+                        <span>Desbloquear bóveda</span>
+                      </>
+                    ) : (
+                      <>
+                        <Sparkles className="w-4 h-4 cf-icon-motion cf-icon-pop" />
+                        <span>Inicializar bóveda cifrada</span>
+                      </>
+                    )}
+                  </button>
+                </form>
+              )}
+            </motion.div>
+          )}
+          </AnimatePresence>
+        </div>
+
+        {/* Zero-Knowledge Guarantee Footer */}
+        <p className="mt-5 text-center text-xs text-[#64748B] leading-relaxed">
+          Cifrado extremo a extremo con{" "}
+          <span className="text-[#94A3B8] font-mono">AES-256-GCM</span> y{" "}
+          <span className="text-[#94A3B8] font-mono">PBKDF2</span> (600,000
+          iteraciones). Ni el servidor ni Hugging Face conocen tu contraseña o
+          nombres de archivos.
+        </p>
+      </motion.div>
+    </div>
+  );
+}

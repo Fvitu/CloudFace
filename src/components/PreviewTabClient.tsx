@@ -1,0 +1,348 @@
+"use client";
+
+import React, { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  Download,
+  FileWarning,
+  Loader2,
+  Printer,
+  ShieldCheck,
+} from "lucide-react";
+import { getPreviewKind } from "@/lib/vault/document-preview";
+import {
+  formatBytes,
+  getFileCategory,
+  isTextEditable,
+} from "@/lib/vault/formatters";
+import {
+  printHtmlDocument,
+  printPdfBytes,
+  printTextDocument,
+} from "@/lib/vault/print";
+import { ArchiveViewer } from "./ArchiveViewer";
+import { DocumentViewer } from "./DocumentViewer";
+import { FileIcon } from "./FileIcon";
+import { FluidImageViewer } from "./FluidImageViewer";
+import { PdfViewer } from "./PdfViewer";
+import { PresentationViewer } from "./PresentationViewer";
+import { SpreadsheetViewer } from "./SpreadsheetViewer";
+
+function getExtensionFromName(fileName: string): string {
+  const dotIdx = fileName.lastIndexOf(".");
+  return dotIdx > 0 ? fileName.slice(dotIdx) : "";
+}
+
+export function PreviewTabClient() {
+  const [fileName, setFileName] = useState<string>("Archivo");
+  const [mimeType, setMimeType] = useState<string>("application/octet-stream");
+  const [bytes, setBytes] = useState<Uint8Array | null>(null);
+  const [blobUrl, setBlobUrl] = useState<string | null>(null);
+  const [docPrintContent, setDocPrintContent] = useState<{
+    html?: string;
+    text?: string;
+  } | null>(null);
+  const [loading, setLoading] = useState<boolean>(true);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    let createdUrl: string | null = null;
+
+    const params = new URLSearchParams(window.location.search);
+    const id = params.get("id");
+    const name = params.get("name") || "Archivo";
+    const mimeParam = params.get("mime") || "";
+
+    const loadPreview = async () => {
+      if (!id) {
+        if (!cancelled) {
+          setError("Falta el identificador de vista previa.");
+          setLoading(false);
+        }
+        return;
+      }
+
+      document.title = `${name} — CloudFace`;
+      setFileName(name);
+
+      try {
+        if ("serviceWorker" in navigator) {
+          await navigator.serviceWorker.ready;
+        }
+        const res = await fetch(
+          `/__cloudface_preview/${encodeURIComponent(id)}/${encodeURIComponent(name)}`,
+          { cache: "no-store" }
+        );
+        if (!res.ok) {
+          throw new Error(
+            res.status === 404
+              ? "La vista previa expiró o no está disponible. Volvé a abrir el archivo desde CloudFace."
+              : "No se pudo cargar el archivo descifrado."
+          );
+        }
+
+        const resolvedMime =
+          mimeParam ||
+          res.headers.get("Content-Type") ||
+          "application/octet-stream";
+        const buffer = await res.arrayBuffer();
+        const data = new Uint8Array(buffer);
+        const copy = new Uint8Array(data.byteLength);
+        copy.set(data);
+        createdUrl = URL.createObjectURL(
+          new Blob([copy], { type: resolvedMime })
+        );
+
+        if (!cancelled) {
+          setMimeType(resolvedMime);
+          setBytes(data);
+          setBlobUrl(createdUrl);
+          setLoading(false);
+        } else {
+          URL.revokeObjectURL(createdUrl);
+          createdUrl = null;
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setError(
+            err instanceof Error
+              ? err.message
+              : "Error al cargar la vista previa."
+          );
+          setLoading(false);
+        }
+      }
+    };
+
+    void loadPreview();
+    return () => {
+      cancelled = true;
+      if (createdUrl) {
+        URL.revokeObjectURL(createdUrl);
+      }
+    };
+  }, []);
+
+  const extension = useMemo(() => getExtensionFromName(fileName), [fileName]);
+  const category = useMemo(
+    () => getFileCategory(extension, mimeType),
+    [extension, mimeType]
+  );
+  const previewKind = useMemo(
+    () => getPreviewKind(extension, mimeType),
+    [extension, mimeType]
+  );
+  const editable = useMemo(
+    () => isTextEditable(extension, mimeType),
+    [extension, mimeType]
+  );
+  const textContent = useMemo(
+    () => (bytes && editable ? new TextDecoder().decode(bytes) : ""),
+    [bytes, editable]
+  );
+
+  const handleDocContentReady = useCallback(
+    (content: { html?: string; text?: string }) => {
+      setDocPrintContent(content);
+    },
+    []
+  );
+
+  const canPrint =
+    Boolean(bytes) &&
+    (category === "pdf" || editable || Boolean(docPrintContent));
+
+  const handleDownload = useCallback(() => {
+    if (!bytes) return;
+    const copy = new Uint8Array(bytes.byteLength);
+    copy.set(bytes);
+    const blob = new Blob([copy], {
+      type: mimeType || "application/octet-stream",
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = fileName;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  }, [bytes, fileName, mimeType]);
+
+  const handlePrint = useCallback(() => {
+    if (!bytes) return;
+    if (category === "pdf") {
+      printPdfBytes(bytes);
+    } else if (editable) {
+      printTextDocument(textContent, fileName);
+    } else if (docPrintContent?.html) {
+      printHtmlDocument(docPrintContent.html, fileName);
+    } else if (docPrintContent?.text !== undefined) {
+      printTextDocument(docPrintContent.text, fileName);
+    }
+  }, [bytes, category, docPrintContent, editable, fileName, textContent]);
+
+  useEffect(() => {
+    function onKeyDown(e: KeyboardEvent) {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
+        e.preventDefault();
+        handleDownload();
+      } else if (
+        canPrint &&
+        (e.metaKey || e.ctrlKey) &&
+        e.key.toLowerCase() === "p"
+      ) {
+        e.preventDefault();
+        handlePrint();
+      }
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [canPrint, handleDownload, handlePrint]);
+
+  return (
+    <div className="h-dvh flex flex-col bg-[#090B10] text-[#F1F5F9] overflow-hidden">
+      <header className="shrink-0 flex items-center justify-between gap-3 px-4 py-2.5 border-b border-[#23293B] bg-[#10131C]">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div className="w-8 h-8 rounded-lg bg-[#151926] border border-[#23293B] flex items-center justify-center shrink-0">
+            <FileIcon
+              extension={extension}
+              mimeType={mimeType}
+              className="w-4 h-4"
+            />
+          </div>
+          <div className="min-w-0">
+            <h1 className="text-sm font-medium text-[#F1F5F9] truncate">
+              {fileName}
+            </h1>
+            <p className="text-[11px] text-[#94A3B8] flex items-center gap-1">
+              <ShieldCheck className="w-3 h-3 text-emerald-400 shrink-0" />
+              <span>Descifrado localmente en memoria</span>
+            </p>
+          </div>
+        </div>
+
+        {bytes && (
+          <div className="flex items-center gap-2 shrink-0">
+            {canPrint && (
+              <button
+                type="button"
+                onClick={handlePrint}
+                title={`Imprimir ${fileName}`}
+                aria-label="Imprimir"
+                className="cf-press cf-btn inline-flex items-center gap-1.5 rounded-lg border border-[#23293B] bg-[#151926] hover:bg-[#1C2233] px-3 py-1.5 text-xs font-medium text-[#F1F5F9] cursor-pointer"
+              >
+                <Printer className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Imprimir</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={handleDownload}
+              title={`Descargar ${fileName}`}
+              aria-label="Descargar"
+              className="cf-press cf-btn inline-flex items-center gap-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 px-3 py-1.5 text-xs font-medium text-white cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Descargar</span>
+            </button>
+          </div>
+        )}
+      </header>
+
+      <main className="flex-1 min-h-0 flex items-center justify-center overflow-hidden">
+        {loading && (
+          <div className="flex flex-col items-center gap-3 text-[#94A3B8]">
+            <Loader2 className="w-6 h-6 animate-spin text-blue-400" />
+            <p className="text-sm">Cargando archivo...</p>
+          </div>
+        )}
+
+        {!loading && error && (
+          <div className="flex flex-col items-center gap-3 p-6 text-center">
+            <div className="w-12 h-12 rounded-xl bg-red-500/10 border border-red-500/20 flex items-center justify-center">
+              <FileWarning className="w-6 h-6 text-red-400" />
+            </div>
+            <p className="text-sm text-[#F1F5F9] max-w-md">{error}</p>
+          </div>
+        )}
+
+        {!loading && !error && bytes && (
+          <>
+            {editable ? (
+              <div className="w-full max-w-6xl h-full p-4 sm:p-6 flex items-center justify-center">
+                <textarea
+                  value={textContent}
+                  readOnly
+                  spellCheck={false}
+                  className="w-full h-full rounded-2xl border border-[#23293B] bg-[#0D1017] p-5 font-mono text-xs sm:text-sm text-[#E2E8F0] leading-relaxed shadow-2xl focus:outline-none resize-none"
+                />
+              </div>
+            ) : category === "image" && blobUrl ? (
+              <FluidImageViewer key={blobUrl} src={blobUrl} alt={fileName} />
+            ) : category === "video" && blobUrl ? (
+              <video
+                src={blobUrl}
+                controls
+                className="max-h-[calc(100vh-6rem)] max-w-[calc(100vw-3rem)] rounded-xl shadow-2xl ring-1 ring-[#23293B]"
+              />
+            ) : category === "audio" && blobUrl ? (
+              <div className="w-full max-w-md mx-6 rounded-2xl border border-[#23293B] bg-[#151926] p-6 space-y-4 text-center shadow-2xl">
+                <FileIcon
+                  extension={extension}
+                  mimeType={mimeType}
+                  className="w-10 h-10 mx-auto"
+                />
+                <p className="text-sm font-medium text-[#F1F5F9] truncate">
+                  {fileName}
+                </p>
+                <audio src={blobUrl} controls className="w-full" />
+              </div>
+            ) : category === "pdf" ? (
+              <PdfViewer data={bytes} fileName={fileName} />
+            ) : previewKind === "docx" ||
+              previewKind === "odt" ||
+              previewKind === "rtf" ? (
+              <DocumentViewer
+                kind={previewKind}
+                data={bytes}
+                fileName={fileName}
+                onContentReady={handleDocContentReady}
+              />
+            ) : previewKind === "spreadsheet" ? (
+              <SpreadsheetViewer data={bytes} fileName={fileName} />
+            ) : previewKind === "presentation" ? (
+              <PresentationViewer data={bytes} fileName={fileName} />
+            ) : previewKind === "archive" ? (
+              <ArchiveViewer data={bytes} fileName={fileName} />
+            ) : (
+              <div className="max-w-sm mx-6 text-center space-y-4 p-6 rounded-2xl border border-[#23293B] bg-[#10131C] shadow-2xl">
+                <FileIcon
+                  extension={extension}
+                  mimeType={mimeType}
+                  className="w-12 h-12 mx-auto"
+                />
+                <div>
+                  <p className="text-sm font-medium text-[#F1F5F9]">
+                    Vista previa no disponible para este formato
+                  </p>
+                  <p className="text-xs text-[#94A3B8] mt-1">
+                    Tamaño: {formatBytes(bytes.byteLength)}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleDownload}
+                  className="cf-press cf-btn inline-flex items-center gap-2 rounded-xl bg-blue-600 hover:bg-blue-500 px-4 py-2 text-sm font-medium text-white cursor-pointer"
+                >
+                  <Download className="w-4 h-4 cf-icon-motion cf-icon-down" />
+                  <span>Descargar archivo descifrado</span>
+                </button>
+              </div>
+            )}
+          </>
+        )}
+      </main>
+    </div>
+  );
+}
