@@ -1,0 +1,4280 @@
+"use client";
+
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { AnimatePresence, motion } from "motion/react";
+import {
+  AlertCircle,
+  ArrowDown,
+  ArrowDownAZ,
+  ArrowUp,
+  Calendar,
+  Check,
+  CheckCircle2,
+  ChevronRight,
+  ClipboardPaste,
+  Clock,
+  Cloud,
+  Copy,
+  Database,
+  Download,
+  Eye,
+  Folder,
+  FolderInput,
+  FolderPlus,
+  HardDrive,
+  Images,
+  Keyboard,
+  LayoutGrid,
+  List,
+  Lock,
+  LogOut,
+  Menu,
+  Palette,
+  Pencil,
+  Redo2,
+  RefreshCw,
+  RotateCcw,
+  Scissors,
+  Search,
+  ShieldCheck,
+  Star,
+  Trash2,
+  Undo2,
+  Upload,
+  X,
+} from "lucide-react";
+import {
+  decryptManifest,
+  encryptManifest,
+  fromBase64,
+  toBase64,
+} from "@/lib/crypto/e2ee";
+import {
+  FOLDER_COLORS,
+  formatBytes,
+  formatRelativeDate,
+} from "@/lib/vault/formatters";
+import {
+  cloneItemsIntoFolder,
+  getFolderTreeOptions,
+  hasDuplicateFileName,
+  hasDuplicateFolderName,
+  validateMoveOperation,
+} from "@/lib/vault/operations";
+import { DecryptedPreviewCache } from "@/lib/vault/preview-cache";
+import {
+  EMPTY_VAULT_HISTORY,
+  popRedoEntry,
+  popUndoEntry,
+  pushHistoryEntry,
+  VaultHistoryState,
+} from "@/lib/vault/history";
+import { detectIsMac, formatShortcut } from "@/lib/vault/shortcuts";
+import { buildVaultUrl, parseVaultUrl } from "@/lib/vault/url-state";
+import {
+  HfAccountStorageInfo,
+  HfSessionInfo,
+  NavSection,
+  SortDirection,
+  SortField,
+  UploadTask,
+  VaultFile,
+  VaultFolder,
+  VaultManifest,
+  ViewMode,
+} from "@/lib/vault/types";
+import { CustomSelect, CustomSelectOption } from "./CustomSelect";
+import { FileIcon } from "./FileIcon";
+import { FilePreviewModal } from "./FilePreviewModal";
+import { FilePreviewThumbnailCard } from "./FilePreviewThumbnailCard";
+import { ShortcutsModal } from "./ShortcutsModal";
+import { StarButton } from "./StarButton";
+import { useToast } from "./ToastProvider";
+import { playStarSound, playTrashSound } from "@/lib/audio/ui-sounds";
+
+interface CloudDashboardProps {
+  session: HfSessionInfo;
+  masterKey: CryptoKey;
+  initialManifest: VaultManifest;
+  onLockVault: () => void;
+  onDisconnect: () => void;
+}
+
+type ActiveModal =
+  | { type: "none" }
+  | { type: "new-folder" }
+  | {
+      type: "rename";
+      kind: "file" | "folder";
+      id: string;
+      currentName: string;
+      currentColor?: string;
+    }
+  | { type: "move"; items: Array<{ kind: "file" | "folder"; id: string }> }
+  | {
+      type: "confirm-permanent-delete";
+      items: Array<{ kind: "file" | "folder"; id: string }>;
+      isEmptyTrash?: boolean;
+    }
+  | { type: "preview"; file: VaultFile }
+  | { type: "shortcuts" };
+
+interface ClipboardState {
+  mode: "copy" | "cut";
+  items: Array<{ kind: "file" | "folder"; id: string }>;
+}
+
+interface ContextMenuState {
+  x: number;
+  y: number;
+  target: { kind: "file" | "folder"; id: string } | null;
+}
+
+interface MarqueeBox {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
+interface DragMoveState {
+  items: Array<{ kind: "file" | "folder"; id: string }>;
+  itemKeys: Set<string>;
+  x: number;
+  y: number;
+  targetFolderId: string | null | undefined;
+  targetLabel: string | null;
+}
+
+const SORT_OPTIONS: CustomSelectOption<SortField>[] = [
+  { value: "updatedAt", label: "Fecha", icon: <Calendar className="w-3.5 h-3.5" /> },
+  { value: "name", label: "Nombre", icon: <ArrowDownAZ className="w-3.5 h-3.5" /> },
+  { value: "size", label: "Tamaño", icon: <HardDrive className="w-3.5 h-3.5" /> },
+];
+
+export function CloudDashboard({
+  session,
+  masterKey,
+  initialManifest,
+  onLockVault,
+  onDisconnect,
+}: CloudDashboardProps) {
+  const { notify } = useToast();
+  const [manifest, setManifest] = useState<VaultManifest>(initialManifest);
+  const manifestRef = useRef<VaultManifest>(initialManifest);
+  const persistQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const [history, setHistory] = useState<VaultHistoryState>(EMPTY_VAULT_HISTORY);
+  const historyRef = useRef<VaultHistoryState>(EMPTY_VAULT_HISTORY);
+
+  // Shared in-memory decrypted file cache (cleared when locking/disconnecting)
+  const [previewCache] = useState(() => new DecryptedPreviewCache());
+
+  const [initialRoute] = useState(() =>
+    typeof window !== "undefined"
+      ? parseVaultUrl(window.location.pathname, initialManifest.folders)
+      : { section: "drive" as NavSection, folderId: null }
+  );
+  const [isMac] = useState(() => detectIsMac());
+
+  const [section, setSection] = useState<NavSection>(initialRoute.section);
+  const [currentFolderId, setCurrentFolderId] = useState<string | null>(
+    initialRoute.folderId
+  );
+  const [viewMode, setViewMode] = useState<ViewMode>("grid");
+  const [sortField, setSortField] = useState<SortField>("updatedAt");
+  const [sortDir, setSortDir] = useState<SortDirection>("desc");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [clipboard, setClipboard] = useState<ClipboardState | null>(null);
+  const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
+  const [uploadTasks, setUploadTasks] = useState<UploadTask[]>([]);
+  const [isDraggingOver, setIsDraggingOver] = useState(false);
+  const [syncing, setSyncing] = useState(false);
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [hfStorage, setHfStorage] = useState<HfAccountStorageInfo | null>(null);
+  const [hfStorageLoading, setHfStorageLoading] = useState(true);
+  const [modal, setModal] = useState<ActiveModal>({ type: "none" });
+  const [recentlyCreatedId, setRecentlyCreatedId] = useState<string | null>(null);
+
+  // Modal form states
+  const [folderNameInput, setFolderNameInput] = useState("");
+  const [folderColorInput, setFolderColorInput] = useState<string>(
+    FOLDER_COLORS[0].value
+  );
+  const [modalError, setModalError] = useState<string | null>(null);
+  const [modalShaking, setModalShaking] = useState(false);
+  const [moveTargetId, setMoveTargetId] = useState<string | null>(null);
+
+  // Marquee drag-selection state
+  const [marqueeBox, setMarqueeBox] = useState<MarqueeBox | null>(null);
+  const [dragMoveState, setDragMoveState] = useState<DragMoveState | null>(null);
+
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const mainScrollRef = useRef<HTMLElement>(null);
+  const dragCounterRef = useRef(0);
+  const suppressClickAfterMarqueeRef = useRef(false);
+  const shortcutHandlersRef = useRef<(e: KeyboardEvent) => void>(() => {});
+
+  const navigateTo = useCallback(
+    (
+      nextSection: NavSection,
+      nextFolderId: string | null,
+      options?: { replace?: boolean }
+    ) => {
+      const resolvedFolderId = nextSection === "drive" ? nextFolderId : null;
+      setSection(nextSection);
+      setCurrentFolderId(resolvedFolderId);
+      setSelectedIds(new Set());
+      setContextMenu(null);
+
+      if (typeof window !== "undefined") {
+        const targetPath = buildVaultUrl(nextSection, resolvedFolderId);
+        if (window.location.pathname !== targetPath) {
+          if (options?.replace) {
+            window.history.replaceState(null, "", targetPath);
+          } else {
+            window.history.pushState(null, "", targetPath);
+          }
+        }
+      }
+    },
+    []
+  );
+
+  // Sync canonical URL on mount and handle browser Back/Forward navigation
+  useEffect(() => {
+    const canonical = buildVaultUrl(initialRoute.section, initialRoute.folderId);
+    if (window.location.pathname !== canonical) {
+      window.history.replaceState(null, "", canonical);
+    }
+
+    function handlePopState() {
+      const parsed = parseVaultUrl(
+        window.location.pathname,
+        manifestRef.current.folders
+      );
+      setSection(parsed.section);
+      setCurrentFolderId(parsed.folderId);
+      setSelectedIds(new Set());
+      setContextMenu(null);
+    }
+
+    window.addEventListener("popstate", handlePopState);
+    return () => window.removeEventListener("popstate", handlePopState);
+  }, [initialRoute]);
+
+  // Close context menu on outside click or scroll
+  useEffect(() => {
+    if (!contextMenu) return;
+    function closeMenu() {
+      setContextMenu(null);
+    }
+    window.addEventListener("click", closeMenu);
+    window.addEventListener("resize", closeMenu);
+    return () => {
+      window.removeEventListener("click", closeMenu);
+      window.removeEventListener("resize", closeMenu);
+    };
+  }, [contextMenu]);
+
+  // Wipe decrypted in-memory cache on unmount
+  useEffect(() => {
+    return () => {
+      previewCache.clear();
+    };
+  }, [previewCache]);
+
+  const refreshHfStorage = useCallback(async () => {
+    if (!session.connected) return;
+    try {
+      const res = await fetch("/api/hf/storage", {
+        cache: "no-store",
+        signal: AbortSignal.timeout(12_000),
+      });
+      if (!res.ok) return;
+      const data: HfAccountStorageInfo = await res.json();
+      setHfStorage(data);
+    } catch {
+      // Keep previous value or silent fallback if offline/rate-limited
+    } finally {
+      setHfStorageLoading(false);
+    }
+  }, [session.connected]);
+
+  useEffect(() => {
+    let active = true;
+    async function loadInitialStorage() {
+      if (!session.connected) {
+        if (active) setHfStorageLoading(false);
+        return;
+      }
+      try {
+        const res = await fetch("/api/hf/storage", {
+          cache: "no-store",
+          signal: AbortSignal.timeout(12_000),
+        });
+        if (!res.ok) return;
+        const data: HfAccountStorageInfo = await res.json();
+        if (active) setHfStorage(data);
+      } catch {
+        // Silent fallback if offline or rate-limited
+      } finally {
+        if (active) setHfStorageLoading(false);
+      }
+    }
+    void loadInitialStorage();
+    return () => {
+      active = false;
+    };
+  }, [session.connected]);
+
+  const handleLock = useCallback(() => {
+    previewCache.clear();
+    onLockVault();
+  }, [previewCache, onLockVault]);
+
+  const handleDisconnectAll = useCallback(() => {
+    previewCache.clear();
+    if (typeof window !== "undefined" && window.location.pathname !== "/") {
+      window.history.replaceState(null, "", "/");
+    }
+    onDisconnect();
+  }, [previewCache, onDisconnect]);
+
+  // Global keyboard shortcuts (delegated to ref for always-fresh state)
+  useEffect(() => {
+    function handleKeyDown(e: KeyboardEvent) {
+      shortcutHandlersRef.current(e);
+    }
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, []);
+
+  /**
+   * Applies an optimistic update to the manifest immediately and serializes the encrypted
+   * PUT to Hugging Face, rolling back automatically if the network commit fails.
+   */
+  const persistManifest = useCallback(
+    async (
+      updater: (current: VaultManifest) => VaultManifest,
+      commitTitle: string,
+      historyLabel?: string
+    ) => {
+      const previous = manifestRef.current;
+      const updated: VaultManifest = {
+        ...updater(previous),
+        updatedAt: new Date().toISOString(),
+      };
+      manifestRef.current = updated;
+      setManifest(updated);
+
+      const previousHistory = historyRef.current;
+      if (historyLabel) {
+        const nextHistory = pushHistoryEntry(previousHistory, {
+          label: historyLabel,
+          before: previous,
+          after: updated,
+        });
+        historyRef.current = nextHistory;
+        setHistory(nextHistory);
+      }
+
+      const task = persistQueueRef.current.then(async () => {
+        setSyncing(true);
+        try {
+          const encrypted = await encryptManifest(masterKey, updated);
+          const res = await fetch("/api/hf/vault", {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              vaultEncBase64: toBase64(encrypted),
+              commitTitle,
+            }),
+          });
+          if (!res.ok) {
+            const data = await res.json().catch(() => ({}));
+            throw new Error(data.error ?? "No se pudo sincronizar la bóveda.");
+          }
+        } catch (err) {
+          manifestRef.current = previous;
+          setManifest(previous);
+          if (historyLabel) {
+            historyRef.current = previousHistory;
+            setHistory(previousHistory);
+          }
+          throw err;
+        } finally {
+          setSyncing(false);
+        }
+      });
+
+      persistQueueRef.current = task.catch(() => {});
+      await task;
+      return updated;
+    },
+    [masterKey]
+  );
+
+  const handleUndo = useCallback(async () => {
+    const prevHistory = historyRef.current;
+    const { entry, nextState } = popUndoEntry(prevHistory);
+    if (!entry) return;
+
+    historyRef.current = nextState;
+    setHistory(nextState);
+    setSelectedIds(new Set());
+
+    try {
+      await persistManifest(
+        () => entry.before,
+        `CloudFace: undo ${entry.label}`
+      );
+      if (
+        currentFolderId &&
+        !entry.before.folders.some(
+          (f) => f.id === currentFolderId && !f.trashed
+        )
+      ) {
+        navigateTo("drive", null, { replace: true });
+      }
+      notify({ type: "info", title: `Deshecho: ${entry.label}` });
+    } catch (err: unknown) {
+      historyRef.current = prevHistory;
+      setHistory(prevHistory);
+      notify({
+        type: "error",
+        title: "Error al deshacer",
+        description: err instanceof Error ? err.message : "Error de red.",
+      });
+    }
+  }, [currentFolderId, navigateTo, notify, persistManifest]);
+
+  const handleRedo = useCallback(async () => {
+    const prevHistory = historyRef.current;
+    const { entry, nextState } = popRedoEntry(prevHistory);
+    if (!entry) return;
+
+    historyRef.current = nextState;
+    setHistory(nextState);
+    setSelectedIds(new Set());
+
+    try {
+      await persistManifest(
+        () => entry.after,
+        `CloudFace: redo ${entry.label}`
+      );
+      if (
+        currentFolderId &&
+        !entry.after.folders.some(
+          (f) => f.id === currentFolderId && !f.trashed
+        )
+      ) {
+        navigateTo("drive", null, { replace: true });
+      }
+      notify({ type: "info", title: `Rehecho: ${entry.label}` });
+    } catch (err: unknown) {
+      historyRef.current = prevHistory;
+      setHistory(prevHistory);
+      notify({
+        type: "error",
+        title: "Error al rehacer",
+        description: err instanceof Error ? err.message : "Error de red.",
+      });
+    }
+  }, [currentFolderId, navigateTo, notify, persistManifest]);
+
+  async function handleRefreshFromHf() {
+    setSyncing(true);
+    try {
+      const res = await fetch("/api/hf/vault", { cache: "no-store" });
+      const data = await res.json();
+      if (!res.ok || !data.exists) {
+        throw new Error(data.error ?? "No se pudo leer la bóveda remota.");
+      }
+      const decrypted = await decryptManifest(
+        masterKey,
+        fromBase64(data.vaultEncBase64)
+      );
+      manifestRef.current = decrypted;
+      setManifest(decrypted);
+      historyRef.current = EMPTY_VAULT_HISTORY;
+      setHistory(EMPTY_VAULT_HISTORY);
+      notify({
+        type: "success",
+        title: "Bóveda sincronizada",
+        description: "Índice descifrado actualizado desde Hugging Face.",
+      });
+    } catch (err: unknown) {
+      notify({
+        type: "error",
+        title: "Error al sincronizar",
+        description: err instanceof Error ? err.message : "Fallo de red.",
+      });
+    } finally {
+      setSyncing(false);
+    }
+  }
+
+  // Breadcrumb trail for current folder
+  const breadcrumbs = useMemo(() => {
+    const trail: VaultFolder[] = [];
+    let cursor = currentFolderId;
+    const folderMap = new Map(manifest.folders.map((f) => [f.id, f]));
+    const guard = new Set<string>();
+    while (cursor && !guard.has(cursor)) {
+      guard.add(cursor);
+      const folder = folderMap.get(cursor);
+      if (!folder) break;
+      trail.unshift(folder);
+      cursor = folder.parentId;
+    }
+    return trail;
+  }, [currentFolderId, manifest.folders]);
+
+  const folderTreeOptions = useMemo(
+    () => getFolderTreeOptions(manifest.folders),
+    [manifest.folders]
+  );
+
+  // Visible folders & files based on section, folder, search, and sort
+  const { visibleFolders, visibleFiles } = useMemo(() => {
+    const query = searchQuery.trim().toLowerCase();
+
+    let folders = manifest.folders.filter((f) => {
+      if (section === "trash") return f.trashed;
+      if (f.trashed) return false;
+      if (query) return f.name.toLowerCase().includes(query);
+      if (section === "starred") return f.starred;
+      if (section === "recent") return false;
+      return f.parentId === currentFolderId;
+    });
+
+    let files = manifest.files.filter((f) => {
+      if (section === "trash") return f.trashed;
+      if (f.trashed) return false;
+      if (query) return f.name.toLowerCase().includes(query);
+      if (section === "starred") return f.starred;
+      if (section === "recent") return true;
+      return f.folderId === currentFolderId;
+    });
+
+    const dir = sortDir === "asc" ? 1 : -1;
+
+    folders = [...folders].sort((a, b) => {
+      if (sortField === "name") return a.name.localeCompare(b.name) * dir;
+      return (
+        (new Date(a.updatedAt).getTime() - new Date(b.updatedAt).getTime()) *
+        dir
+      );
+    });
+
+    files = [...files].sort((a, b) => {
+      if (section === "recent" && !query) {
+        return (
+          new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()
+        );
+      }
+      if (sortField === "name") return a.name.localeCompare(b.name) * dir;
+      if (sortField === "size") return (a.size - b.size) * dir;
+      return (
+        (new Date(a.updatedAt).getTime() - new Date(b.updatedAt).getTime()) *
+        dir
+      );
+    });
+
+    if (section === "recent" && !query) {
+      files = files.slice(0, 30);
+    }
+
+    return { visibleFolders: folders, visibleFiles: files };
+  }, [
+    manifest.folders,
+    manifest.files,
+    section,
+    currentFolderId,
+    searchQuery,
+    sortField,
+    sortDir,
+  ]);
+
+  const stats = useMemo(() => {
+    const activeFiles = manifest.files.filter((f) => !f.trashed);
+    const trashCount =
+      manifest.files.filter((f) => f.trashed).length +
+      manifest.folders.filter((f) => f.trashed).length;
+    const totalBytes = activeFiles.reduce((acc, f) => acc + f.size, 0);
+    return {
+      activeCount: activeFiles.length,
+      totalBytes,
+      trashCount,
+    };
+  }, [manifest]);
+
+  const hfStorageMetrics = useMemo(() => {
+    if (!hfStorage || hfStorage.quotaBytes <= 0) {
+      return {
+        percentLabel: "0%",
+        barWidth: 0,
+        barClass: "bg-emerald-500",
+        badgeClass: "text-emerald-400 bg-emerald-500/10 border-emerald-500/20",
+      };
+    }
+
+    const rawPercent =
+      (hfStorage.privateUsedBytes / hfStorage.quotaBytes) * 100;
+    const percentLabel =
+      hfStorage.privateUsedBytes > 0 && rawPercent < 1
+        ? "<1%"
+        : `${Math.round(rawPercent)}%`;
+    const barWidth =
+      hfStorage.privateUsedBytes <= 0
+        ? 0
+        : Math.min(100, Math.max(2, rawPercent));
+
+    if (rawPercent >= 85) {
+      return {
+        percentLabel,
+        barWidth,
+        barClass: "bg-red-500",
+        badgeClass: "text-red-400 bg-red-500/10 border-red-500/25",
+      };
+    }
+    if (rawPercent >= 60) {
+      return {
+        percentLabel,
+        barWidth,
+        barClass: "bg-amber-400",
+        badgeClass: "text-amber-300 bg-amber-500/10 border-amber-500/25",
+      };
+    }
+    return {
+      percentLabel,
+      barWidth,
+      barClass: "bg-emerald-500",
+      badgeClass: "text-emerald-400 bg-emerald-500/10 border-emerald-500/20",
+    };
+  }, [hfStorage]);
+
+  // Marquee rubber-band selection handler on empty explorer background
+  function handleMainPointerDown(e: React.PointerEvent<HTMLElement>) {
+    if (e.button !== 0 || modal.type !== "none") return;
+
+    const mainEl = mainScrollRef.current;
+    if (!mainEl) return;
+
+    // Ignore clicks on scrollbars
+    const mainRect = mainEl.getBoundingClientRect();
+    if (
+      e.clientX > mainRect.left + mainEl.clientWidth ||
+      e.clientY > mainRect.top + mainEl.clientHeight
+    ) {
+      return;
+    }
+
+    const target = e.target as HTMLElement;
+    if (
+      target.closest(
+        "button, a, input, textarea, [data-sel-key], [data-no-marquee]"
+      )
+    ) {
+      return;
+    }
+
+    const additive = e.shiftKey || e.metaKey || e.ctrlKey;
+    const initialSelection = additive
+      ? new Set(selectedIds)
+      : new Set<string>();
+
+    const startClientX = e.clientX;
+    const startClientY = e.clientY;
+    const startContentX = e.clientX - mainRect.left + mainEl.scrollLeft;
+    const startContentY = e.clientY - mainRect.top + mainEl.scrollTop;
+
+    const selectableNodes = Array.from(
+      mainEl.querySelectorAll<HTMLElement>("[data-sel-key]")
+    );
+
+    let currentClientX = startClientX;
+    let currentClientY = startClientY;
+    let hasDragged = false;
+    let rafId: number | null = null;
+
+    function updateMarquee() {
+      if (!mainEl) return;
+      const rect = mainEl.getBoundingClientRect();
+      const currContentX = currentClientX - rect.left + mainEl.scrollLeft;
+      const currContentY = currentClientY - rect.top + mainEl.scrollTop;
+
+      const boxLeft = Math.max(0, Math.min(startContentX, currContentX));
+      const boxTop = Math.max(0, Math.min(startContentY, currContentY));
+      const boxRight = Math.max(startContentX, currContentX);
+      const boxBottom = Math.max(startContentY, currContentY);
+
+      setMarqueeBox({
+        left: boxLeft,
+        top: boxTop,
+        width: boxRight - boxLeft,
+        height: boxBottom - boxTop,
+      });
+
+      // Convert box to viewport coordinates for crisp AABB intersection
+      const vLeft = Math.min(startClientX, currentClientX);
+      const vTop = Math.min(startClientY, currentClientY);
+      const vRight = Math.max(startClientX, currentClientX);
+      const vBottom = Math.max(startClientY, currentClientY);
+
+      const nextSelected = new Set(initialSelection);
+      for (const itemEl of selectableNodes) {
+        const key = itemEl.dataset.selKey;
+        if (!key) continue;
+        const itemRect = itemEl.getBoundingClientRect();
+        const intersects =
+          vLeft < itemRect.right &&
+          vRight > itemRect.left &&
+          vTop < itemRect.bottom &&
+          vBottom > itemRect.top;
+
+        if (intersects) {
+          if (additive && initialSelection.has(key)) {
+            nextSelected.delete(key);
+          } else {
+            nextSelected.add(key);
+          }
+        }
+      }
+      setSelectedIds(nextSelected);
+    }
+
+    function autoScrollLoop() {
+      if (!hasDragged || !mainEl) return;
+      const rect = mainEl.getBoundingClientRect();
+      const edge = 42;
+      let scrolled = false;
+      if (currentClientY < rect.top + edge) {
+        mainEl.scrollTop -= 10;
+        scrolled = true;
+      } else if (currentClientY > rect.bottom - edge) {
+        mainEl.scrollTop += 10;
+        scrolled = true;
+      }
+      if (scrolled) {
+        updateMarquee();
+      }
+      rafId = requestAnimationFrame(autoScrollLoop);
+    }
+
+    function onPointerMove(moveEvent: PointerEvent) {
+      currentClientX = moveEvent.clientX;
+      currentClientY = moveEvent.clientY;
+      const dx = currentClientX - startClientX;
+      const dy = currentClientY - startClientY;
+
+      if (!hasDragged && Math.hypot(dx, dy) > 5) {
+        hasDragged = true;
+        document.body.classList.add("select-none");
+        rafId = requestAnimationFrame(autoScrollLoop);
+      }
+
+      if (hasDragged) {
+        updateMarquee();
+      }
+    }
+
+    function onPointerUp() {
+      window.removeEventListener("pointermove", onPointerMove);
+      window.removeEventListener("pointerup", onPointerUp);
+      window.removeEventListener("pointercancel", onPointerUp);
+      if (rafId !== null) cancelAnimationFrame(rafId);
+      document.body.classList.remove("select-none");
+      setMarqueeBox(null);
+
+      if (hasDragged) {
+        suppressClickAfterMarqueeRef.current = true;
+        setTimeout(() => {
+          suppressClickAfterMarqueeRef.current = false;
+        }, 80);
+      } else if (!additive) {
+        setSelectedIds(new Set());
+      }
+    }
+
+    window.addEventListener("pointermove", onPointerMove);
+    window.addEventListener("pointerup", onPointerUp);
+    window.addEventListener("pointercancel", onPointerUp);
+  }
+
+  function highlightNewItem(id: string) {
+    setRecentlyCreatedId(id);
+    setTimeout(() => {
+      setRecentlyCreatedId((curr) => (curr === id ? null : curr));
+    }, 1800);
+  }
+
+  // Upload & Encrypt files
+  async function handleUploadFiles(fileList: FileList | File[]) {
+    const filesArray = Array.from(fileList);
+    if (filesArray.length === 0) return;
+
+    const targetFolderId = section === "drive" ? currentFolderId : null;
+    const uploadedRecords: VaultFile[] = [];
+
+    for (const file of filesArray) {
+      const taskId = crypto.randomUUID();
+      setUploadTasks((prev) => [
+        ...prev,
+        {
+          id: taskId,
+          fileName: file.name,
+          size: file.size,
+          stage: "encrypting",
+          progress: 0,
+        },
+      ]);
+
+      try {
+        const blobId = crypto.randomUUID();
+        const { encryptFileChunked } = await import("@/lib/crypto/e2ee");
+        const encrypted = await encryptFileChunked(
+          masterKey,
+          file,
+          blobId,
+          (pct) => {
+            setUploadTasks((prev) =>
+              prev.map((t) =>
+                t.id === taskId
+                  ? { ...t, stage: "encrypting", progress: Math.round(pct * 0.5) }
+                  : t
+              )
+            );
+          }
+        );
+
+        setUploadTasks((prev) =>
+          prev.map((t) =>
+            t.id === taskId ? { ...t, stage: "uploading", progress: 65 } : t
+          )
+        );
+
+        const formData = new FormData();
+        formData.append("blobId", blobId);
+        const encCopy = new Uint8Array(encrypted.byteLength);
+        encCopy.set(encrypted);
+        formData.append(
+          "file",
+          new Blob([encCopy], { type: "application/octet-stream" })
+        );
+
+        const res = await fetch("/api/hf/blob", {
+          method: "POST",
+          body: formData,
+        });
+        if (!res.ok) {
+          const data = await res.json().catch(() => ({}));
+          throw new Error(data.error ?? "Fallo al subir blob cifrado.");
+        }
+
+        const extMatch = file.name.match(/(\.[^.]+)$/);
+        const now = new Date().toISOString();
+
+        const record: VaultFile = {
+          id: crypto.randomUUID(),
+          blobId,
+          name: file.name,
+          extension: extMatch ? extMatch[1].toLowerCase() : "",
+          mimeType: file.type || "application/octet-stream",
+          size: file.size,
+          encryptedSize: encrypted.byteLength,
+          folderId: targetFolderId,
+          starred: false,
+          trashed: false,
+          createdAt: now,
+          updatedAt: now,
+        };
+        uploadedRecords.push(record);
+
+        setUploadTasks((prev) =>
+          prev.map((t) =>
+            t.id === taskId ? { ...t, stage: "done", progress: 100 } : t
+          )
+        );
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : "Error de subida.";
+        setUploadTasks((prev) =>
+          prev.map((t) =>
+            t.id === taskId ? { ...t, stage: "error", error: msg } : t
+          )
+        );
+        notify({
+          type: "error",
+          title: `Error al subir ${file.name}`,
+          description: msg,
+        });
+      }
+    }
+
+    if (uploadedRecords.length > 0) {
+      try {
+        await persistManifest(
+          (curr) => ({
+            ...curr,
+            files: [...curr.files, ...uploadedRecords],
+          }),
+          `CloudFace: add ${uploadedRecords.length} encrypted file(s)`,
+          uploadedRecords.length === 1 ? "subir archivo" : "subir archivos"
+        );
+        highlightNewItem(uploadedRecords[uploadedRecords.length - 1].id);
+        notify({
+          type: "success",
+          title:
+            uploadedRecords.length === 1
+              ? "Archivo cifrado y subido"
+              : `${uploadedRecords.length} archivos cifrados y subidos`,
+          description: "Respaldo actualizado en tu repositorio de Hugging Face.",
+        });
+        void refreshHfStorage();
+      } catch (err: unknown) {
+        notify({
+          type: "error",
+          title: "Error al actualizar índice",
+          description:
+            err instanceof Error ? err.message : "Intenta sincronizar.",
+        });
+      }
+    }
+
+    setTimeout(() => {
+      setUploadTasks((prev) => prev.filter((t) => t.stage !== "done"));
+    }, 3500);
+  }
+
+  async function handleDownloadFile(file: VaultFile) {
+    try {
+      const cached = previewCache.get(file.blobId);
+      let plainBytes = cached?.plainBytes;
+
+      if (!plainBytes) {
+        notify({
+          type: "info",
+          title: "Descifrando archivo...",
+          description: file.name,
+        });
+        const entry = await previewCache.getOrLoad(file, masterKey);
+        plainBytes = entry.plainBytes;
+      }
+
+      const copy = new Uint8Array(plainBytes.byteLength);
+      copy.set(plainBytes);
+      const blob = new Blob([copy], {
+        type: file.mimeType || "application/octet-stream",
+      });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = file.name;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    } catch (err: unknown) {
+      notify({
+        type: "error",
+        title: "Error al descargar",
+        description:
+          err instanceof Error ? err.message : "No se pudo descifrar.",
+      });
+    }
+  }
+
+  function triggerModalValidationError(message: string) {
+    setModalError(message);
+    setModalShaking(true);
+    setTimeout(() => setModalShaking(false), 260);
+  }
+
+  async function handleCreateFolder(e: React.FormEvent) {
+    e.preventDefault();
+    const name = folderNameInput.trim();
+    if (!name) {
+      triggerModalValidationError("Ingresa un nombre para la carpeta.");
+      return;
+    }
+
+    const targetParentId = section === "drive" ? currentFolderId : null;
+    if (
+      hasDuplicateFolderName(manifestRef.current.folders, name, targetParentId)
+    ) {
+      triggerModalValidationError(
+        `Ya existe una carpeta llamada "${name}" en este directorio.`
+      );
+      return;
+    }
+
+    const now = new Date().toISOString();
+    const newFolder: VaultFolder = {
+      id: crypto.randomUUID(),
+      name,
+      parentId: targetParentId,
+      color: folderColorInput,
+      starred: false,
+      trashed: false,
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    // Close modal immediately and update optimistically with rollback on failure
+    setModal({ type: "none" });
+    setModalError(null);
+    setFolderNameInput("");
+    highlightNewItem(newFolder.id);
+
+    try {
+      await persistManifest(
+        (curr) => ({ ...curr, folders: [...curr.folders, newFolder] }),
+        "CloudFace: create folder",
+        "crear carpeta"
+      );
+      notify({ type: "success", title: "Carpeta creada", description: name });
+    } catch (err: unknown) {
+      notify({
+        type: "error",
+        title: "Error al crear carpeta",
+        description: err instanceof Error ? err.message : "Error de red.",
+      });
+    }
+  }
+
+  async function handleRenameSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    if (modal.type !== "rename") return;
+    const name = folderNameInput.trim();
+    if (!name) {
+      triggerModalValidationError("El nombre no puede estar vacío.");
+      return;
+    }
+
+    if (modal.kind === "folder") {
+      const targetFolder = manifestRef.current.folders.find(
+        (f) => f.id === modal.id
+      );
+      const parentId = targetFolder?.parentId ?? null;
+      if (
+        hasDuplicateFolderName(
+          manifestRef.current.folders,
+          name,
+          parentId,
+          modal.id
+        )
+      ) {
+        triggerModalValidationError(
+          `Ya existe una carpeta llamada "${name}" en este directorio.`
+        );
+        return;
+      }
+    } else {
+      const targetFile = manifestRef.current.files.find(
+        (f) => f.id === modal.id
+      );
+      const folderId = targetFile?.folderId ?? null;
+      if (
+        hasDuplicateFileName(
+          manifestRef.current.files,
+          name,
+          folderId,
+          modal.id
+        )
+      ) {
+        triggerModalValidationError(
+          `Ya existe un archivo llamado "${name}" en este directorio.`
+        );
+        return;
+      }
+    }
+
+    const renameKind = modal.kind;
+    const renameId = modal.id;
+    const nextColor = folderColorInput;
+    const now = new Date().toISOString();
+
+    // Close modal immediately and apply optimistic update
+    setModal({ type: "none" });
+    setModalError(null);
+
+    try {
+      await persistManifest(
+        (curr) =>
+          renameKind === "folder"
+            ? {
+                ...curr,
+                folders: curr.folders.map((f) =>
+                  f.id === renameId
+                    ? { ...f, name, color: nextColor, updatedAt: now }
+                    : f
+                ),
+              }
+            : {
+                ...curr,
+                files: curr.files.map((f) =>
+                  f.id === renameId ? { ...f, name, updatedAt: now } : f
+                ),
+              },
+        "CloudFace: rename item",
+        "renombrar"
+      );
+      notify({ type: "success", title: "Elemento actualizado" });
+    } catch (err: unknown) {
+      notify({
+        type: "error",
+        title: "Error al renombrar",
+        description: err instanceof Error ? err.message : "Error de red.",
+      });
+    }
+  }
+
+  async function handleToggleStar(kind: "file" | "folder", id: string) {
+    const currentStarred =
+      kind === "folder"
+        ? manifestRef.current.folders.find((f) => f.id === id)?.starred ?? false
+        : manifestRef.current.files.find((f) => f.id === id)?.starred ?? false;
+    playStarSound(!currentStarred);
+
+    try {
+      await persistManifest(
+        (curr) =>
+          kind === "folder"
+            ? {
+                ...curr,
+                folders: curr.folders.map((f) =>
+                  f.id === id ? { ...f, starred: !f.starred } : f
+                ),
+              }
+            : {
+                ...curr,
+                files: curr.files.map((f) =>
+                  f.id === id ? { ...f, starred: !f.starred } : f
+                ),
+              },
+        "CloudFace: toggle star",
+        "favorito"
+      );
+    } catch (err: unknown) {
+      notify({
+        type: "error",
+        title: "Error al actualizar favorito",
+        description: err instanceof Error ? err.message : "Error de red.",
+      });
+    }
+  }
+
+  async function handleTrashItems(
+    items: Array<{ kind: "file" | "folder"; id: string }>,
+    trashed: boolean
+  ) {
+    const fileIds = new Set(
+      items.filter((i) => i.kind === "file").map((i) => i.id)
+    );
+    const folderIds = new Set(
+      items.filter((i) => i.kind === "folder").map((i) => i.id)
+    );
+
+    setSelectedIds(new Set());
+    if (trashed) {
+      playTrashSound();
+    }
+    try {
+      await persistManifest(
+        (curr) => ({
+          ...curr,
+          folders: curr.folders.map((f) =>
+            folderIds.has(f.id) ? { ...f, trashed } : f
+          ),
+          files: curr.files.map((f) =>
+            fileIds.has(f.id) ? { ...f, trashed } : f
+          ),
+        }),
+        trashed ? "CloudFace: move to trash" : "CloudFace: restore from trash",
+        trashed ? "mover a papelera" : "restaurar"
+      );
+      notify({
+        type: "info",
+        title: trashed ? "Movido a la papelera" : "Elementos restaurados",
+      });
+    } catch (err: unknown) {
+      notify({
+        type: "error",
+        title: "Error al actualizar papelera",
+        description: err instanceof Error ? err.message : "Error de red.",
+      });
+    }
+  }
+
+  function requestPermanentDelete(
+    items: Array<{ kind: "file" | "folder"; id: string }>,
+    isEmptyTrash = false
+  ) {
+    if (items.length === 0) return;
+    setModal({
+      type: "confirm-permanent-delete",
+      items,
+      isEmptyTrash,
+    });
+  }
+
+  async function handlePermanentDelete(
+    items: Array<{ kind: "file" | "folder"; id: string }>
+  ) {
+    const directFileIds = new Set(
+      items.filter((i) => i.kind === "file").map((i) => i.id)
+    );
+    const rootFolderIds = new Set(
+      items.filter((i) => i.kind === "folder").map((i) => i.id)
+    );
+
+    const allFolderIds = new Set(rootFolderIds);
+    let added = true;
+    while (added) {
+      added = false;
+      for (const f of manifestRef.current.folders) {
+        if (
+          f.parentId &&
+          allFolderIds.has(f.parentId) &&
+          !allFolderIds.has(f.id)
+        ) {
+          allFolderIds.add(f.id);
+          added = true;
+        }
+      }
+    }
+
+    const filesToDelete = manifestRef.current.files.filter(
+      (f) =>
+        directFileIds.has(f.id) || (f.folderId && allFolderIds.has(f.folderId))
+    );
+    const fileIdsToDelete = new Set(filesToDelete.map((f) => f.id));
+    const remainingBlobIds = new Set(
+      manifestRef.current.files
+        .filter((f) => !fileIdsToDelete.has(f.id))
+        .map((f) => f.blobId)
+    );
+    const blobIdsToDelete = Array.from(
+      new Set(
+        filesToDelete
+          .map((f) => f.blobId)
+          .filter((bId) => !remainingBlobIds.has(bId))
+      )
+    );
+
+    try {
+      if (blobIdsToDelete.length > 0) {
+        const res = await fetch("/api/hf/blobs/delete", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ blobIds: blobIdsToDelete }),
+        });
+        if (!res.ok) {
+          const data = await res.json().catch(() => ({}));
+          throw new Error(data.error ?? "Error al eliminar blobs de HF.");
+        }
+      }
+
+      for (const blobId of blobIdsToDelete) {
+        previewCache.invalidate(blobId);
+      }
+
+      setSelectedIds(new Set());
+      historyRef.current = EMPTY_VAULT_HISTORY;
+      setHistory(EMPTY_VAULT_HISTORY);
+      await persistManifest(
+        (curr) => ({
+          ...curr,
+          folders: curr.folders.filter((f) => !allFolderIds.has(f.id)),
+          files: curr.files.filter((f) => !fileIdsToDelete.has(f.id)),
+        }),
+        "CloudFace: permanent delete"
+      );
+      notify({
+        type: "success",
+        title: "Eliminado definitivamente",
+        description: "Los bloques cifrados fueron borrados de Hugging Face.",
+      });
+      if (blobIdsToDelete.length > 0) {
+        void refreshHfStorage();
+      }
+    } catch (err: unknown) {
+      notify({
+        type: "error",
+        title: "Error al eliminar",
+        description: err instanceof Error ? err.message : "Error de red.",
+      });
+    }
+  }
+
+  async function moveItemsToFolder(
+    items: Array<{ kind: "file" | "folder"; id: string }>,
+    targetId: string | null
+  ): Promise<boolean> {
+    const validation = validateMoveOperation(
+      manifestRef.current,
+      items,
+      targetId
+    );
+    if (!validation.valid) {
+      notify({
+        type: "error",
+        title: "Movimiento inválido",
+        description: validation.error,
+      });
+      return false;
+    }
+
+    const fileIds = new Set(
+      items.filter((i) => i.kind === "file").map((i) => i.id)
+    );
+    const folderIds = new Set(
+      items.filter((i) => i.kind === "folder").map((i) => i.id)
+    );
+
+    setSelectedIds(new Set());
+
+    try {
+      await persistManifest(
+        (curr) => ({
+          ...curr,
+          folders: curr.folders.map((f) =>
+            folderIds.has(f.id) ? { ...f, parentId: targetId } : f
+          ),
+          files: curr.files.map((f) =>
+            fileIds.has(f.id) ? { ...f, folderId: targetId } : f
+          ),
+        }),
+        "CloudFace: move items",
+        "mover"
+      );
+      notify({ type: "success", title: "Elementos movidos" });
+      return true;
+    } catch (err: unknown) {
+      notify({
+        type: "error",
+        title: "Error al mover",
+        description: err instanceof Error ? err.message : "Error de red.",
+      });
+      return false;
+    }
+  }
+
+  async function handleMoveSubmit() {
+    if (modal.type !== "move") return;
+    const items = modal.items;
+    const targetId = moveTargetId;
+    setModal({ type: "none" });
+    await moveItemsToFolder(items, targetId);
+  }
+
+  function handleItemPointerDown(
+    e: React.PointerEvent,
+    kind: "file" | "folder",
+    id: string
+  ) {
+    if (e.button !== 0 || modal.type !== "none" || section === "trash") return;
+    const target = e.target as HTMLElement;
+    if (target.closest("button, a, input, textarea")) return;
+
+    const selKey = `${kind}:${id}`;
+    const initialSelectedItems: Array<{ kind: "file" | "folder"; id: string }> = [];
+    if (selectedIds.has(selKey)) {
+      for (const key of selectedIds) {
+        const [k, itemId] = key.split(":");
+        if ((k === "file" || k === "folder") && itemId) {
+          initialSelectedItems.push({ kind: k, id: itemId });
+        }
+      }
+    }
+    const startX = e.clientX;
+    const startY = e.clientY;
+    let isDragging = false;
+    let dragItems: Array<{ kind: "file" | "folder"; id: string }> = [];
+    let itemKeys = new Set<string>();
+    let latestTargetId: string | null | undefined = undefined;
+
+    function resolveDropTarget(clientX: number, clientY: number): {
+      targetFolderId: string | null | undefined;
+      targetLabel: string | null;
+    } {
+      const els = document.elementsFromPoint(clientX, clientY);
+      for (const el of els) {
+        const dropEl = (el as HTMLElement).closest?.(
+          "[data-drop-folder-id]"
+        ) as HTMLElement | null;
+        if (!dropEl) continue;
+        const rawId = dropEl.getAttribute("data-drop-folder-id");
+        if (!rawId) continue;
+        const candidateId = rawId === "__root__" ? null : rawId;
+        if (section === "drive" && candidateId === currentFolderId) {
+          continue;
+        }
+        const validation = validateMoveOperation(
+          manifestRef.current,
+          dragItems,
+          candidateId
+        );
+        if (!validation.valid) continue;
+        const label =
+          candidateId === null
+            ? "Mi Nube"
+            : manifestRef.current.folders.find((f) => f.id === candidateId)
+                ?.name ?? "Carpeta";
+        return { targetFolderId: candidateId, targetLabel: label };
+      }
+      return { targetFolderId: undefined, targetLabel: null };
+    }
+
+    function onPointerMove(moveEvent: PointerEvent) {
+      const dx = moveEvent.clientX - startX;
+      const dy = moveEvent.clientY - startY;
+
+      if (!isDragging) {
+        if (Math.hypot(dx, dy) < 7) return;
+        isDragging = true;
+        document.body.classList.add("select-none");
+
+        if (initialSelectedItems.length > 0) {
+          dragItems = initialSelectedItems;
+          itemKeys = new Set(
+            initialSelectedItems.map((i) => `${i.kind}:${i.id}`)
+          );
+        } else {
+          dragItems = [{ kind, id }];
+          itemKeys = new Set([selKey]);
+          setSelectedIds(new Set([selKey]));
+        }
+      }
+
+      const resolved = resolveDropTarget(moveEvent.clientX, moveEvent.clientY);
+      latestTargetId = resolved.targetFolderId;
+
+      setDragMoveState({
+        items: dragItems,
+        itemKeys,
+        x: moveEvent.clientX,
+        y: moveEvent.clientY,
+        targetFolderId: resolved.targetFolderId,
+        targetLabel: resolved.targetLabel,
+      });
+    }
+
+    function onPointerUp() {
+      window.removeEventListener("pointermove", onPointerMove);
+      window.removeEventListener("pointerup", onPointerUp);
+      window.removeEventListener("pointercancel", onPointerUp);
+      document.body.classList.remove("select-none");
+
+      if (isDragging) {
+        suppressClickAfterMarqueeRef.current = true;
+        setTimeout(() => {
+          suppressClickAfterMarqueeRef.current = false;
+        }, 80);
+        setDragMoveState(null);
+        if (latestTargetId !== undefined) {
+          void moveItemsToFolder(dragItems, latestTargetId);
+        }
+      }
+    }
+
+    window.addEventListener("pointermove", onPointerMove);
+    window.addEventListener("pointerup", onPointerUp);
+    window.addEventListener("pointercancel", onPointerUp);
+  }
+
+  function toggleSelect(key: string) {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  }
+
+  function openFolder(folder: VaultFolder) {
+    if (suppressClickAfterMarqueeRef.current || folder.trashed) return;
+    navigateTo("drive", folder.id);
+  }
+
+  function handleFolderClick(e: React.MouseEvent, folder: VaultFolder) {
+    if (suppressClickAfterMarqueeRef.current) return;
+    setContextMenu(null);
+    const selKey = `folder:${folder.id}`;
+    if (e.metaKey || e.ctrlKey || e.shiftKey) {
+      toggleSelect(selKey);
+      return;
+    }
+    setSelectedIds(new Set([selKey]));
+  }
+
+  function openFilePreview(file: VaultFile) {
+    if (suppressClickAfterMarqueeRef.current) return;
+    setModal({ type: "preview", file });
+  }
+
+  function handleFileClick(e: React.MouseEvent, file: VaultFile) {
+    if (suppressClickAfterMarqueeRef.current) return;
+    setContextMenu(null);
+    const selKey = `file:${file.id}`;
+    if (e.metaKey || e.ctrlKey || e.shiftKey) {
+      toggleSelect(selKey);
+      return;
+    }
+    setSelectedIds(new Set([selKey]));
+  }
+
+  function openRenameModalForItem(item: { kind: "file" | "folder"; id: string }) {
+    if (item.kind === "folder") {
+      const folder = manifestRef.current.folders.find((f) => f.id === item.id);
+      if (!folder) return;
+      setFolderNameInput(folder.name);
+      setFolderColorInput(folder.color);
+      setModalError(null);
+      setModal({
+        type: "rename",
+        kind: "folder",
+        id: folder.id,
+        currentName: folder.name,
+        currentColor: folder.color,
+      });
+    } else {
+      const file = manifestRef.current.files.find((f) => f.id === item.id);
+      if (!file) return;
+      setFolderNameInput(file.name);
+      setModalError(null);
+      setModal({
+        type: "rename",
+        kind: "file",
+        id: file.id,
+        currentName: file.name,
+      });
+    }
+  }
+
+  function handleCopyItems(items: Array<{ kind: "file" | "folder"; id: string }>) {
+    if (items.length === 0) return;
+    setClipboard({ mode: "copy", items });
+    notify({
+      type: "info",
+      title: `${items.length} elemento(s) copiado(s)`,
+      description: `Usa ${formatShortcut("paste", isMac)} en una carpeta para pegar.`,
+    });
+  }
+
+  function handleCutItems(items: Array<{ kind: "file" | "folder"; id: string }>) {
+    if (items.length === 0 || section === "trash") return;
+    setClipboard({ mode: "cut", items });
+    notify({
+      type: "info",
+      title: `${items.length} elemento(s) cortado(s)`,
+      description: `Usa ${formatShortcut("paste", isMac)} en una carpeta para mover.`,
+    });
+  }
+
+  async function handlePasteItems() {
+    if (!clipboard || clipboard.items.length === 0) return;
+    if (section !== "drive") {
+      notify({
+        type: "error",
+        title: "No se puede pegar aquí",
+        description: "Navega a Mi Nube para pegar elementos.",
+      });
+      return;
+    }
+
+    const activeClipboard = clipboard;
+    if (activeClipboard.mode === "cut") {
+      const validation = validateMoveOperation(
+        manifestRef.current,
+        activeClipboard.items,
+        currentFolderId
+      );
+      if (!validation.valid) {
+        notify({
+          type: "error",
+          title: "No se pudo mover",
+          description: validation.error,
+        });
+        return;
+      }
+
+      const fileIds = new Set(
+        activeClipboard.items.filter((i) => i.kind === "file").map((i) => i.id)
+      );
+      const folderIds = new Set(
+        activeClipboard.items.filter((i) => i.kind === "folder").map((i) => i.id)
+      );
+
+      setClipboard(null);
+      setSelectedIds(
+        new Set(activeClipboard.items.map((i) => `${i.kind}:${i.id}`))
+      );
+
+      try {
+        await persistManifest(
+          (curr) => ({
+            ...curr,
+            folders: curr.folders.map((f) =>
+              folderIds.has(f.id) ? { ...f, parentId: currentFolderId } : f
+            ),
+            files: curr.files.map((f) =>
+              fileIds.has(f.id) ? { ...f, folderId: currentFolderId } : f
+            ),
+          }),
+          "CloudFace: move items",
+          "mover"
+        );
+        notify({ type: "success", title: "Elementos movidos" });
+      } catch (err: unknown) {
+        notify({
+          type: "error",
+          title: "Error al mover",
+          description: err instanceof Error ? err.message : "Error de red.",
+        });
+      }
+      return;
+    }
+
+    // Copy mode
+    const { manifest: nextManifest, createdKeys } = cloneItemsIntoFolder(
+      manifestRef.current,
+      activeClipboard.items,
+      currentFolderId
+    );
+    if (createdKeys.length === 0) return;
+
+    setSelectedIds(new Set(createdKeys));
+    try {
+      await persistManifest(() => nextManifest, "CloudFace: copy items", "pegar");
+      notify({
+        type: "success",
+        title: `${createdKeys.length} elemento(s) pegado(s)`,
+      });
+    } catch (err: unknown) {
+      notify({
+        type: "error",
+        title: "Error al pegar",
+        description: err instanceof Error ? err.message : "Error de red.",
+      });
+    }
+  }
+
+  async function handleBulkToggleStar(
+    items: Array<{ kind: "file" | "folder"; id: string }>
+  ) {
+    if (items.length === 0 || section === "trash") return;
+    const folderIds = new Set(
+      items.filter((i) => i.kind === "folder").map((i) => i.id)
+    );
+    const fileIds = new Set(
+      items.filter((i) => i.kind === "file").map((i) => i.id)
+    );
+    const anyUnstarred =
+      manifestRef.current.folders.some(
+        (f) => folderIds.has(f.id) && !f.starred
+      ) ||
+      manifestRef.current.files.some((f) => fileIds.has(f.id) && !f.starred);
+    const nextStarred = anyUnstarred;
+    playStarSound(nextStarred);
+
+    try {
+      await persistManifest(
+        (curr) => ({
+          ...curr,
+          folders: curr.folders.map((f) =>
+            folderIds.has(f.id) ? { ...f, starred: nextStarred } : f
+          ),
+          files: curr.files.map((f) =>
+            fileIds.has(f.id) ? { ...f, starred: nextStarred } : f
+          ),
+        }),
+        "CloudFace: toggle star",
+        "favorito"
+      );
+    } catch (err: unknown) {
+      notify({
+        type: "error",
+        title: "Error al actualizar favorito",
+        description: err instanceof Error ? err.message : "Error de red.",
+      });
+    }
+  }
+
+  function openItemContextMenu(
+    e: React.MouseEvent,
+    kind: "file" | "folder",
+    id: string
+  ) {
+    e.preventDefault();
+    e.stopPropagation();
+    const selKey = `${kind}:${id}`;
+    if (!selectedIds.has(selKey)) {
+      setSelectedIds(new Set([selKey]));
+    }
+    const menuWidth = 232;
+    const menuHeight = 360;
+    const x = Math.min(e.clientX, window.innerWidth - menuWidth - 12);
+    const y = Math.min(e.clientY, window.innerHeight - menuHeight - 12);
+    setContextMenu({
+      x: Math.max(8, x),
+      y: Math.max(8, y),
+      target: { kind, id },
+    });
+  }
+
+  function openBackgroundContextMenu(e: React.MouseEvent) {
+    const target = e.target as HTMLElement | null;
+    if (target?.closest("[data-sel-key]")) return;
+    e.preventDefault();
+    const menuWidth = 232;
+    const menuHeight = 240;
+    const x = Math.min(e.clientX, window.innerWidth - menuWidth - 12);
+    const y = Math.min(e.clientY, window.innerHeight - menuHeight - 12);
+    setContextMenu({
+      x: Math.max(8, x),
+      y: Math.max(8, y),
+      target: null,
+    });
+  }
+
+  const cutKeySet = useMemo(() => {
+    if (!clipboard || clipboard.mode !== "cut") return new Set<string>();
+    return new Set(clipboard.items.map((i) => `${i.kind}:${i.id}`));
+  }, [clipboard]);
+
+  const selectedItems = useMemo(() => {
+    const items: Array<{ kind: "file" | "folder"; id: string }> = [];
+    for (const key of selectedIds) {
+      const [kind, id] = key.split(":");
+      if ((kind === "file" || kind === "folder") && id) {
+        items.push({ kind, id });
+      }
+    }
+    return items;
+  }, [selectedIds]);
+
+  const selectedFilesList = useMemo(() => {
+    const fileIdSet = new Set(
+      selectedItems.filter((i) => i.kind === "file").map((i) => i.id)
+    );
+    return manifest.files.filter((f) => fileIdSet.has(f.id));
+  }, [selectedItems, manifest.files]);
+
+  // Keep latest keyboard shortcut handler in ref via effect (React 19 compiler-safe)
+  useEffect(() => {
+    shortcutHandlersRef.current = (e: KeyboardEvent) => {
+    const target = e.target as HTMLElement | null;
+    const isTyping =
+      target?.tagName === "INPUT" ||
+      target?.tagName === "TEXTAREA" ||
+      target?.tagName === "SELECT" ||
+      Boolean(target?.isContentEditable);
+
+    const mod = isMac ? e.metaKey : e.ctrlKey;
+    const key = e.key.toLowerCase();
+
+    if (e.key === "Escape") {
+      if (contextMenu) {
+        e.preventDefault();
+        setContextMenu(null);
+        return;
+      }
+      if (modal.type !== "none") {
+        // Preview modal handles its own Escape
+        if (modal.type !== "preview") {
+          e.preventDefault();
+          setModalError(null);
+          setModal({ type: "none" });
+        }
+        return;
+      }
+      if (isTyping && target instanceof HTMLElement) {
+        target.blur();
+        return;
+      }
+      if (selectedIds.size > 0) {
+        setSelectedIds(new Set());
+      } else if (clipboard) {
+        setClipboard(null);
+      }
+      return;
+    }
+
+    // Do not intercept typing in inputs/modals except Mod+F to focus search when no modal is open
+    if (isTyping || modal.type !== "none") {
+      if (mod && !e.shiftKey && !e.altKey && key === "f" && modal.type === "none") {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+        searchInputRef.current?.select();
+      }
+      return;
+    }
+
+    // Help modal: ?
+    if (e.key === "?" || (e.shiftKey && key === "/")) {
+      e.preventDefault();
+      setModal({ type: "shortcuts" });
+      return;
+    }
+
+    // Undo: Mod+Z
+    if (mod && !e.shiftKey && !e.altKey && key === "z") {
+      e.preventDefault();
+      handleUndo();
+      return;
+    }
+
+    // Redo: Mod+Shift+Z or Mod+Y
+    if (
+      (mod && e.shiftKey && !e.altKey && key === "z") ||
+      (mod && !e.shiftKey && !e.altKey && key === "y")
+    ) {
+      e.preventDefault();
+      handleRedo();
+      return;
+    }
+
+    // Search: / or Mod+F
+    if (
+      (e.key === "/" && !mod && !e.altKey) ||
+      (mod && !e.shiftKey && !e.altKey && key === "f")
+    ) {
+      e.preventDefault();
+      searchInputRef.current?.focus();
+      searchInputRef.current?.select();
+      return;
+    }
+
+    // Select all: Mod+A
+    if (mod && !e.shiftKey && !e.altKey && key === "a") {
+      e.preventDefault();
+      const allKeys = [
+        ...visibleFolders.map((f) => `folder:${f.id}`),
+        ...visibleFiles.map((f) => `file:${f.id}`),
+      ];
+      setSelectedIds(new Set(allKeys));
+      return;
+    }
+
+    // Copy: Mod+C
+    if (mod && !e.shiftKey && !e.altKey && key === "c") {
+      const textSelected = window.getSelection()?.toString();
+      if (textSelected) return;
+      if (selectedItems.length > 0 && section !== "trash") {
+        e.preventDefault();
+        handleCopyItems(selectedItems);
+      }
+      return;
+    }
+
+    // Cut: Mod+X
+    if (mod && !e.shiftKey && !e.altKey && key === "x") {
+      const textSelected = window.getSelection()?.toString();
+      if (textSelected) return;
+      if (selectedItems.length > 0 && section !== "trash") {
+        e.preventDefault();
+        handleCutItems(selectedItems);
+      }
+      return;
+    }
+
+    // Paste: Mod+V
+    if (mod && !e.shiftKey && !e.altKey && key === "v") {
+      if (clipboard && section === "drive") {
+        e.preventDefault();
+        handlePasteItems();
+      }
+      return;
+    }
+
+    // Rename: F2
+    if (e.key === "F2" && !mod && !e.altKey && !e.shiftKey) {
+      if (selectedItems.length === 1 && section !== "trash") {
+        e.preventDefault();
+        openRenameModalForItem(selectedItems[0]);
+      }
+      return;
+    }
+
+    // Open folder / preview file: Enter or Space
+    if (
+      (e.key === "Enter" || e.key === " ") &&
+      !mod &&
+      !e.altKey &&
+      !e.shiftKey
+    ) {
+      if (selectedItems.length === 1) {
+        const item = selectedItems[0];
+        if (item.kind === "folder" && e.key === "Enter") {
+          const folder = visibleFolders.find((f) => f.id === item.id);
+          if (folder) {
+            e.preventDefault();
+            openFolder(folder);
+          }
+        } else if (item.kind === "file") {
+          const file = visibleFiles.find((f) => f.id === item.id);
+          if (file) {
+            e.preventDefault();
+            openFilePreview(file);
+          }
+        }
+      }
+      return;
+    }
+
+    // Delete / Trash: Delete or Backspace (or Mod+Backspace on Mac)
+    if (
+      e.key === "Delete" ||
+      (e.key === "Backspace" && (!e.altKey && !e.shiftKey))
+    ) {
+      if (selectedItems.length > 0) {
+        e.preventDefault();
+        if (section === "trash") {
+          requestPermanentDelete(selectedItems);
+        } else {
+          handleTrashItems(selectedItems, true);
+        }
+      }
+      return;
+    }
+
+    // Parent folder: Cmd+ArrowUp (Mac) or Alt+ArrowUp (Win/Linux)
+    if (
+      e.key === "ArrowUp" &&
+      ((isMac && e.metaKey && !e.ctrlKey) || (!isMac && e.altKey && !e.metaKey))
+    ) {
+      if (section === "drive" && currentFolderId !== null) {
+        e.preventDefault();
+        const currentFolder = manifest.folders.find(
+          (f) => f.id === currentFolderId
+        );
+        navigateTo("drive", currentFolder?.parentId ?? null);
+      }
+      return;
+    }
+
+    // Shift-based actions (safe from browser collisions)
+    if (e.shiftKey && !mod && !e.altKey) {
+      if (key === "n") {
+        e.preventDefault();
+        setFolderNameInput("");
+        setFolderColorInput(FOLDER_COLORS[0].value);
+        setModalError(null);
+        setModal({ type: "new-folder" });
+        return;
+      }
+      if (key === "u") {
+        e.preventDefault();
+        fileInputRef.current?.click();
+        return;
+      }
+      if (key === "m" && selectedItems.length > 0 && section !== "trash") {
+        e.preventDefault();
+        setMoveTargetId(currentFolderId);
+        setModal({ type: "move", items: selectedItems });
+        return;
+      }
+      if (key === "s" && selectedItems.length > 0 && section !== "trash") {
+        e.preventDefault();
+        handleBulkToggleStar(selectedItems);
+        return;
+      }
+      if (key === "d" && selectedFilesList.length === 1) {
+        e.preventDefault();
+        handleDownloadFile(selectedFilesList[0]);
+        return;
+      }
+      if (key === "r" && selectedItems.length > 0 && section === "trash") {
+        e.preventDefault();
+        handleTrashItems(selectedItems, false);
+        return;
+      }
+      if (key === "l") {
+        e.preventDefault();
+        handleLock();
+        return;
+      }
+    }
+
+    // Single-key navigation & view shortcuts (no modifiers)
+    if (!mod && !e.altKey && !e.shiftKey) {
+      if (key === "1") {
+        e.preventDefault();
+        navigateTo("drive", null);
+      } else if (key === "2") {
+        e.preventDefault();
+        navigateTo("recent", null);
+      } else if (key === "3") {
+        e.preventDefault();
+        navigateTo("starred", null);
+      } else if (key === "4") {
+        e.preventDefault();
+        navigateTo("trash", null);
+      } else if (key === "v") {
+        e.preventDefault();
+        setViewMode((prev) =>
+          prev === "grid" ? "preview" : prev === "preview" ? "list" : "grid"
+        );
+      } else if (key === "r") {
+        e.preventDefault();
+        handleRefreshFromHf();
+      }
+    }
+    };
+  });
+
+  // Drag & Drop file upload handlers
+  function onDragEnter(e: React.DragEvent) {
+    e.preventDefault();
+    dragCounterRef.current += 1;
+    if (e.dataTransfer.types.includes("Files")) {
+      setIsDraggingOver(true);
+    }
+  }
+
+  function onDragLeave(e: React.DragEvent) {
+    e.preventDefault();
+    dragCounterRef.current -= 1;
+    if (dragCounterRef.current <= 0) {
+      dragCounterRef.current = 0;
+      setIsDraggingOver(false);
+    }
+  }
+
+  function onDrop(e: React.DragEvent) {
+    e.preventDefault();
+    dragCounterRef.current = 0;
+    setIsDraggingOver(false);
+    if (e.dataTransfer.files?.length) {
+      handleUploadFiles(e.dataTransfer.files);
+    }
+  }
+
+  const SidebarContent = (
+    <div className="flex flex-col h-full bg-[#10131C] border-r border-[#23293B] w-64 shrink-0">
+      {/* Logo */}
+      <div className="flex items-center justify-between px-5 h-16 border-b border-[#23293B]">
+        <div className="flex items-center gap-2.5">
+          <div className="flex items-center justify-center w-8 h-8 rounded-lg bg-blue-600/15 border border-blue-500/30 shrink-0">
+            <Cloud className="w-4 h-4 text-blue-400" />
+          </div>
+          <span className="text-base font-semibold tracking-tight text-[#F1F5F9]">
+            CloudFace
+          </span>
+        </div>
+        <span className="inline-flex items-center gap-1 rounded-md bg-emerald-500/10 border border-emerald-500/25 px-2 py-0.5 text-[10px] font-mono text-emerald-400">
+          <ShieldCheck className="w-3 h-3" />
+          E2EE
+        </span>
+      </div>
+
+      {/* Primary Actions */}
+      <div className="p-4 space-y-2">
+        <button
+          type="button"
+          onClick={() => fileInputRef.current?.click()}
+          title={`Subir archivos (${formatShortcut("upload", isMac)})`}
+          className="cf-press cf-btn w-full flex items-center justify-between gap-2 rounded-xl bg-blue-600 hover:bg-blue-500 px-3.5 py-2.5 text-sm font-medium text-white cursor-pointer shadow-sm"
+        >
+          <span className="flex items-center gap-2">
+            <Upload className="w-4 h-4 cf-icon-motion cf-icon-lift" />
+            <span>Subir archivos</span>
+          </span>
+          <kbd className="hidden sm:inline-flex rounded bg-blue-700/70 px-1.5 py-0.5 font-mono text-[10px] text-blue-100">
+            {formatShortcut("upload", isMac)}
+          </kbd>
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            setFolderNameInput("");
+            setFolderColorInput(FOLDER_COLORS[0].value);
+            setModalError(null);
+            setModal({ type: "new-folder" });
+          }}
+          title={`Nueva carpeta (${formatShortcut("newFolder", isMac)})`}
+          className="cf-press cf-btn w-full flex items-center justify-between gap-2 rounded-xl border border-[#23293B] bg-[#151926] hover:bg-[#1C2233] px-3.5 py-2 text-sm font-medium text-[#CBD5E1] cursor-pointer"
+        >
+          <span className="flex items-center gap-2">
+            <FolderPlus className="w-4 h-4 text-blue-400 cf-icon-motion cf-icon-tilt" />
+            <span>Nueva carpeta</span>
+          </span>
+          <kbd className="hidden sm:inline-flex rounded border border-[#23293B] bg-[#0D1017] px-1.5 py-0.5 font-mono text-[10px] text-[#64748B]">
+            {formatShortcut("newFolder", isMac)}
+          </kbd>
+        </button>
+      </div>
+
+      {/* Navigation */}
+      <nav className="flex-1 px-3 space-y-1 overflow-y-auto">
+        {[
+          { id: "drive" as const, label: "Mi Nube", icon: HardDrive, shortcut: "1" },
+          { id: "recent" as const, label: "Recientes", icon: Clock, shortcut: "2" },
+          { id: "starred" as const, label: "Favoritos", icon: Star, shortcut: "3" },
+          {
+            id: "trash" as const,
+            label: "Papelera",
+            icon: Trash2,
+            shortcut: "4",
+            badge: stats.trashCount > 0 ? stats.trashCount : undefined,
+          },
+        ].map((item) => {
+          const Icon = item.icon;
+          const active = section === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              title={`${item.label} (${item.shortcut})`}
+              onClick={() => {
+                navigateTo(item.id, null);
+                setMobileNavOpen(false);
+              }}
+              className={`cf-press cf-btn relative w-full flex items-center justify-between rounded-xl px-3 py-2.5 text-sm font-medium cursor-pointer ${
+                active
+                  ? "text-blue-300"
+                  : "text-[#94A3B8] hover:text-[#F1F5F9] hover:bg-[#151926]/70"
+              }`}
+            >
+              {active && (
+                <motion.span
+                  layoutId="sidebar-nav-pill"
+                  transition={{ type: "spring", stiffness: 420, damping: 34 }}
+                  className="absolute inset-0 rounded-xl bg-blue-600/15 border border-blue-500/25 pointer-events-none"
+                />
+              )}
+              <span className="relative z-10 flex items-center gap-3">
+                <Icon className="w-4 h-4 cf-icon-motion cf-icon-pop" />
+                <span>{item.label}</span>
+              </span>
+              {item.badge !== undefined && (
+                <span className="relative z-10 rounded-full bg-[#1C2233] px-2 py-0.5 text-xs text-[#CBD5E1] tabular-nums">
+                  {item.badge}
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </nav>
+
+      {/* Vault & Repo Status Footer */}
+      <div className="p-4 border-t border-[#23293B] space-y-3 bg-[#0D1017]">
+        <div className="space-y-2">
+          <div className="space-y-1">
+            <div className="flex items-center justify-between text-xs">
+              <span className="text-[#64748B]">Repositorio HF</span>
+              <span className="text-emerald-400 font-medium">Privado</span>
+            </div>
+            <p className="text-xs font-mono text-[#CBD5E1] truncate">
+              {session.repoId}
+            </p>
+            <p className="flex items-center gap-1.5 text-xs text-[#64748B]">
+              <Database className="w-3 h-3 text-blue-400 shrink-0" />
+              <span>
+                {stats.activeCount} archivos · {formatBytes(stats.totalBytes)}
+              </span>
+            </p>
+          </div>
+
+          <div
+            className="pt-2 border-t border-[#23293B]/60 space-y-1.5"
+            title={
+              hfStorage
+                ? `Uso privado en Hugging Face: ${formatBytes(hfStorage.privateUsedBytes)} de ${formatBytes(hfStorage.quotaBytes)} (${hfStorage.privateRepoCount} repositorios privados)`
+                : "Uso de almacenamiento privado en Hugging Face"
+            }
+          >
+            <div className="flex items-center justify-between gap-2 text-[11px]">
+              <span className="flex items-center gap-1.5 text-[#94A3B8] min-w-0 truncate">
+                <HardDrive className="w-3 h-3 text-[#64748B] shrink-0" />
+                <span className="truncate">Cuenta HF</span>
+              </span>
+              {hfStorage && (
+                <span
+                  className={`shrink-0 rounded-full border px-1.5 py-0.5 text-[10px] font-medium leading-none tabular-nums ${hfStorageMetrics.badgeClass}`}
+                >
+                  {hfStorageMetrics.percentLabel}
+                </span>
+              )}
+            </div>
+            <div className="h-1.5 w-full rounded-full bg-[#1C2233] overflow-hidden">
+              {hfStorageLoading && !hfStorage ? (
+                <div className="h-full w-1/3 rounded-full bg-[#2A334B] animate-pulse" />
+              ) : (
+                <div
+                  className={`h-full rounded-full transition-[width,background-color] duration-300 ${hfStorageMetrics.barClass}`}
+                  style={{ width: `${hfStorageMetrics.barWidth}%` }}
+                />
+              )}
+            </div>
+            <p className="text-[11px] text-[#64748B] tabular-nums truncate">
+              {hfStorage
+                ? `${formatBytes(hfStorage.privateUsedBytes)} de ${formatBytes(hfStorage.quotaBytes)} usados`
+                : hfStorageLoading
+                  ? "Calculando..."
+                  : "No disponible"}
+            </p>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            onClick={handleLock}
+            title={`Bloquear bóveda (${formatShortcut("lock", isMac)})`}
+            className="cf-press cf-btn flex items-center justify-center gap-1.5 rounded-lg border border-[#23293B] bg-[#151926] hover:bg-[#1C2233] px-2.5 py-1.5 text-xs font-medium text-[#CBD5E1] cursor-pointer"
+          >
+            <Lock className="w-3.5 h-3.5 text-amber-400 cf-icon-motion cf-icon-tilt" />
+            <span>Bloquear</span>
+          </button>
+          <button
+            type="button"
+            onClick={handleDisconnectAll}
+            className="cf-press cf-btn flex items-center justify-center gap-1.5 rounded-lg border border-[#23293B] bg-[#151926] hover:bg-red-500/15 hover:text-red-300 hover:border-red-500/30 px-2.5 py-1.5 text-xs font-medium text-[#94A3B8] cursor-pointer"
+          >
+            <LogOut className="w-3.5 h-3.5 cf-icon-motion cf-icon-right" />
+            <span>Salir</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+
+  const explorerTransitionKey = `${section}:${currentFolderId ?? "root"}:${viewMode}`;
+
+  return (
+    <div
+      className="flex h-screen bg-[#090B10] text-[#F1F5F9] overflow-hidden"
+      onDragEnter={onDragEnter}
+      onDragOver={(e) => e.preventDefault()}
+      onDragLeave={onDragLeave}
+      onDrop={onDrop}
+    >
+      {/* Hidden File Input */}
+      <input
+        ref={fileInputRef}
+        type="file"
+        multiple
+        className="hidden"
+        onChange={(e) => {
+          if (e.target.files) {
+            handleUploadFiles(e.target.files);
+            e.target.value = "";
+          }
+        }}
+      />
+
+      {/* Desktop Sidebar */}
+      <aside className="hidden lg:flex">{SidebarContent}</aside>
+
+      {/* Mobile Sidebar Drawer */}
+      <AnimatePresence>
+        {mobileNavOpen && (
+          <motion.div
+            key="mobile-nav-drawer"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.18 }}
+            className="fixed inset-0 z-40 lg:hidden flex"
+          >
+            <div
+              onClick={() => setMobileNavOpen(false)}
+              className="fixed inset-0 bg-black/60 backdrop-blur-xs"
+            />
+            <motion.div
+              initial={{ transform: "translateX(-100%)" }}
+              animate={{ transform: "translateX(0%)" }}
+              exit={{ transform: "translateX(-100%)" }}
+              transition={{ duration: 0.25, ease: [0.32, 0.72, 0, 1] }}
+              className="relative z-10 flex h-full"
+            >
+              {SidebarContent}
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Main Content */}
+      <div className="flex-1 flex flex-col min-w-0 overflow-hidden relative">
+        {/* Top Bar */}
+        <header className="px-3 sm:px-6 py-2.5 sm:py-0 sm:h-16 border-b border-[#23293B] bg-[#0D1017]/80 backdrop-blur-md flex flex-wrap sm:flex-nowrap items-center justify-between gap-2.5 sm:gap-3 shrink-0">
+          <div className="contents sm:flex sm:items-center sm:gap-3 sm:min-w-0 sm:flex-1">
+            <button
+              type="button"
+              onClick={() => setMobileNavOpen(true)}
+              aria-label="Abrir menú"
+              className="cf-press cf-btn order-1 sm:order-none lg:hidden p-2 rounded-lg text-[#94A3B8] hover:text-[#F1F5F9] hover:bg-[#151926] cursor-pointer shrink-0"
+            >
+              <Menu className="w-5 h-5 cf-icon-motion cf-icon-pop" />
+            </button>
+
+            {/* Search */}
+            <div className="relative order-3 sm:order-none w-full sm:flex-1 sm:max-w-md min-w-0">
+              <Search className="w-4 h-4 text-[#64748B] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                ref={searchInputRef}
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder={`Buscar archivos o carpetas cifradas... (${formatShortcut("search", isMac)})`}
+                className="w-full rounded-xl border border-[#23293B] bg-[#151926] pl-10 pr-8 py-2 text-xs sm:text-sm text-[#F1F5F9] placeholder:text-[#64748B] focus:border-blue-500 focus:outline-none transition-colors"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery("")}
+                  aria-label="Limpiar búsqueda"
+                  className="cf-press cf-btn absolute right-2.5 top-1/2 -translate-y-1/2 text-[#64748B] hover:text-[#F1F5F9] cursor-pointer"
+                >
+                  <X className="w-4 h-4 cf-icon-motion cf-icon-pop" />
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Right Controls */}
+          <div className="order-2 sm:order-none ml-auto sm:ml-0 flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <div
+              role="group"
+              aria-label="Deshacer y rehacer"
+              className="flex items-center rounded-xl border border-[#23293B] bg-[#151926] p-0.5"
+            >
+              <button
+                type="button"
+                onClick={handleUndo}
+                disabled={history.undoStack.length === 0}
+                aria-label="Deshacer"
+                title={
+                  history.undoStack.length > 0
+                    ? `Deshacer: ${history.undoStack[history.undoStack.length - 1].label} (${formatShortcut("undo", isMac)})`
+                    : `Deshacer (${formatShortcut("undo", isMac)})`
+                }
+                className="cf-press cf-btn p-1.5 rounded-lg text-[#CBD5E1] hover:text-[#F1F5F9] hover:bg-[#1C2233] disabled:opacity-35 disabled:pointer-events-none cursor-pointer"
+              >
+                <Undo2 className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={handleRedo}
+                disabled={history.redoStack.length === 0}
+                aria-label="Rehacer"
+                title={
+                  history.redoStack.length > 0
+                    ? `Rehacer: ${history.redoStack[history.redoStack.length - 1].label} (${formatShortcut("redo", isMac)})`
+                    : `Rehacer (${formatShortcut("redo", isMac)})`
+                }
+                className="cf-press cf-btn p-1.5 rounded-lg text-[#CBD5E1] hover:text-[#F1F5F9] hover:bg-[#1C2233] disabled:opacity-35 disabled:pointer-events-none cursor-pointer"
+              >
+                <Redo2 className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setModal({ type: "shortcuts" })}
+              aria-label="Atajos de teclado"
+              title={`Atajos de teclado (${formatShortcut("help", isMac)})`}
+              className="cf-press cf-btn inline-flex items-center gap-1.5 rounded-xl border border-[#23293B] bg-[#151926] hover:bg-[#1C2233] px-2.5 py-2 text-xs font-medium text-[#CBD5E1] cursor-pointer"
+            >
+              <Keyboard className="w-3.5 h-3.5 text-[#94A3B8]" />
+              <kbd className="hidden md:inline-flex font-mono text-[10px] text-[#64748B]">
+                ?
+              </kbd>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleRefreshFromHf}
+              disabled={syncing}
+              title={`Sincronizar desde Hugging Face (${formatShortcut("sync", isMac)})`}
+              className="cf-press cf-btn inline-flex items-center gap-1.5 rounded-xl border border-[#23293B] bg-[#151926] hover:bg-[#1C2233] px-3 py-2 text-xs font-medium text-[#CBD5E1] cursor-pointer"
+            >
+              <RefreshCw
+                className={`w-3.5 h-3.5 cf-icon-motion ${
+                  syncing ? "animate-spin text-blue-400" : "cf-icon-spin"
+                }`}
+              />
+              <span className="hidden sm:inline">Sincronizar</span>
+            </button>
+
+            {/* View Mode Switcher: Grid | Preview | List */}
+            <div
+              role="group"
+              aria-label="Modo de visualización"
+              className="flex items-center rounded-xl border border-[#23293B] bg-[#151926] p-0.5"
+            >
+              {(
+                [
+                  { id: "grid" as const, label: "Cuadrícula", icon: LayoutGrid },
+                  { id: "preview" as const, label: "Vista previa", icon: Images },
+                  { id: "list" as const, label: "Lista", icon: List },
+                ] as const
+              ).map((mode) => {
+                const Icon = mode.icon;
+                const active = viewMode === mode.id;
+                return (
+                  <button
+                    key={mode.id}
+                    type="button"
+                    onClick={() => setViewMode(mode.id)}
+                    aria-label={mode.label}
+                    title={mode.label}
+                    className={`cf-press cf-btn relative p-1.5 rounded-lg cursor-pointer ${
+                      active
+                        ? "text-[#F1F5F9]"
+                        : "text-[#64748B] hover:text-[#CBD5E1]"
+                    }`}
+                  >
+                    {active && (
+                      <motion.span
+                        layoutId="view-mode-pill"
+                        transition={{
+                          type: "spring",
+                          stiffness: 450,
+                          damping: 35,
+                        }}
+                        className="absolute inset-0 rounded-lg bg-[#23293B] pointer-events-none"
+                      />
+                    )}
+                    <Icon className="relative z-10 w-4 h-4 cf-icon-motion cf-icon-pop" />
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </header>
+
+        {/* Subheader: Breadcrumbs + Sort + Empty Trash */}
+        <div className="px-4 sm:px-6 py-3 border-b border-[#23293B]/60 flex flex-wrap items-center justify-between gap-3 shrink-0">
+          <div className="flex items-center gap-1.5 text-sm min-w-0">
+            {section === "drive" ? (
+              <>
+                <button
+                  type="button"
+                  data-drop-folder-id="__root__"
+                  onClick={() => navigateTo("drive", null)}
+                  className={`cf-press font-medium transition-all cursor-pointer ${
+                    dragMoveState?.targetFolderId === null
+                      ? "rounded-md bg-blue-500/20 px-1.5 py-0.5 text-blue-300 ring-2 ring-blue-400/70"
+                      : currentFolderId === null
+                        ? "text-[#F1F5F9]"
+                        : "text-[#94A3B8] hover:text-[#F1F5F9]"
+                  }`}
+                >
+                  Mi Nube
+                </button>
+                <AnimatePresence initial={false}>
+                  {breadcrumbs.map((folder) => (
+                    <motion.span
+                      key={folder.id}
+                      initial={{ opacity: 0, transform: "translateX(-6px)" }}
+                      animate={{ opacity: 1, transform: "translateX(0px)" }}
+                      exit={{ opacity: 0, transform: "translateX(-6px)" }}
+                      transition={{ duration: 0.16, ease: [0.23, 1, 0.32, 1] }}
+                      className="inline-flex items-center gap-1.5 min-w-0"
+                    >
+                      <ChevronRight className="w-4 h-4 text-[#475569] shrink-0" />
+                      <button
+                        type="button"
+                        data-drop-folder-id={folder.id}
+                        onClick={() => navigateTo("drive", folder.id)}
+                        className={`cf-press font-medium truncate max-w-[160px] transition-all cursor-pointer ${
+                          dragMoveState?.targetFolderId === folder.id
+                            ? "rounded-md bg-blue-500/20 px-1.5 py-0.5 text-blue-300 ring-2 ring-blue-400/70"
+                            : "text-[#CBD5E1] hover:text-[#F1F5F9]"
+                        }`}
+                      >
+                        {folder.name}
+                      </button>
+                    </motion.span>
+                  ))}
+                </AnimatePresence>
+              </>
+            ) : (
+              <span className="font-medium text-[#F1F5F9]">
+                {section === "recent" && "Archivos recientes"}
+                {section === "starred" && "Favoritos"}
+                {section === "trash" && "Papelera"}
+              </span>
+            )}
+          </div>
+
+          <div className="flex items-center gap-2">
+            {clipboard && section === "drive" && (
+              <div className="inline-flex items-center gap-1.5 rounded-lg border border-blue-500/30 bg-blue-500/10 px-2.5 py-1 text-xs text-blue-200">
+                <span>
+                  {clipboard.items.length}{" "}
+                  {clipboard.mode === "cut" ? "cortado(s)" : "copiado(s)"}
+                </span>
+                <button
+                  type="button"
+                  onClick={handlePasteItems}
+                  title={`Pegar aquí (${formatShortcut("paste", isMac)})`}
+                  className="cf-press inline-flex items-center gap-1 rounded bg-blue-600 hover:bg-blue-500 px-2 py-0.5 text-[11px] font-medium text-white cursor-pointer"
+                >
+                  <ClipboardPaste className="w-3 h-3" />
+                  <span>Pegar</span>
+                  <kbd className="hidden sm:inline font-mono text-[10px] text-blue-100">
+                    {formatShortcut("paste", isMac)}
+                  </kbd>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setClipboard(null)}
+                  aria-label="Cancelar portapapeles"
+                  title="Cancelar (Esc)"
+                  className="cf-press p-0.5 text-blue-300 hover:text-white cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
+
+            {section === "trash" && stats.trashCount > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  const trashedItems: Array<{
+                    kind: "file" | "folder";
+                    id: string;
+                  }> = [
+                    ...manifest.folders
+                      .filter((f) => f.trashed)
+                      .map((f) => ({ kind: "folder" as const, id: f.id })),
+                    ...manifest.files
+                      .filter((f) => f.trashed)
+                      .map((f) => ({ kind: "file" as const, id: f.id })),
+                  ];
+                  requestPermanentDelete(trashedItems, true);
+                }}
+                className="cf-press cf-btn inline-flex items-center gap-1.5 rounded-lg border border-red-500/30 bg-red-500/10 hover:bg-red-500/20 px-3 py-1.5 text-xs font-medium text-red-300 cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5 cf-icon-motion cf-icon-tilt" />
+                <span>Vaciar papelera</span>
+              </button>
+            )}
+
+            <div className="flex items-center gap-1.5 text-xs">
+              <CustomSelect
+                value={sortField}
+                options={SORT_OPTIONS}
+                onChange={setSortField}
+                ariaLabel="Ordenar por"
+                align="right"
+              />
+              <button
+                type="button"
+                onClick={() =>
+                  setSortDir((d) => (d === "asc" ? "desc" : "asc"))
+                }
+                aria-label="Cambiar dirección de orden"
+                title={sortDir === "asc" ? "Orden ascendente" : "Orden descendente"}
+                className="cf-press cf-btn rounded-lg border border-[#23293B] bg-[#151926] hover:bg-[#1C2233] p-1.5 text-[#CBD5E1] cursor-pointer"
+              >
+                {sortDir === "asc" ? (
+                  <ArrowUp className="w-3.5 h-3.5 cf-icon-motion cf-icon-lift" />
+                ) : (
+                  <ArrowDown className="w-3.5 h-3.5 cf-icon-motion cf-icon-down" />
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {/* Floating Bulk Selection Bar (no layout shift) */}
+        <AnimatePresence>
+          {selectedItems.length > 0 && (
+            <motion.div
+              key="bulk-selection-bar"
+              initial={{ opacity: 0, transform: "translateY(12px) scale(0.96)" }}
+              animate={{ opacity: 1, transform: "translateY(0px) scale(1)" }}
+              exit={{ opacity: 0, transform: "translateY(12px) scale(0.96)" }}
+              transition={{ duration: 0.18, ease: [0.23, 1, 0.32, 1] }}
+              className="pointer-events-auto absolute bottom-5 left-1/2 -translate-x-1/2 z-30 max-w-[calc(100%-1.5rem)] rounded-2xl border border-blue-500/40 bg-[#10131C]/95 backdrop-blur-md px-3 sm:px-4 py-2 sm:py-2.5 flex flex-wrap items-center justify-between gap-2 sm:gap-3 shadow-2xl"
+            >
+              <span className="text-xs font-medium text-blue-200 whitespace-nowrap">
+                {selectedItems.length} seleccionado(s)
+              </span>
+              <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+                {section !== "trash" ? (
+                  <>
+                    {selectedFilesList.length === 1 && (
+                      <button
+                        type="button"
+                        onClick={() => handleDownloadFile(selectedFilesList[0])}
+                        aria-label="Descargar"
+                        title={`Descargar (${formatShortcut("download", isMac)})`}
+                        className="cf-press cf-btn inline-flex items-center gap-1.5 rounded-lg bg-[#151926] hover:bg-[#1C2233] border border-[#23293B] p-2 sm:px-2.5 sm:py-1.5 text-xs text-[#F1F5F9] cursor-pointer"
+                      >
+                        <Download className="w-3.5 h-3.5 cf-icon-motion cf-icon-down" />
+                        <span className="hidden sm:inline">Descargar</span>
+                      </button>
+                    )}
+                    {selectedItems.length === 1 && (
+                      <button
+                        type="button"
+                        onClick={() => openRenameModalForItem(selectedItems[0])}
+                        aria-label="Renombrar"
+                        title={`Renombrar (${formatShortcut("rename", isMac)})`}
+                        className="cf-press cf-btn inline-flex items-center gap-1.5 rounded-lg bg-[#151926] hover:bg-[#1C2233] border border-[#23293B] p-2 sm:px-2.5 sm:py-1.5 text-xs text-[#F1F5F9] cursor-pointer"
+                      >
+                        <Pencil className="w-3.5 h-3.5 cf-icon-motion cf-icon-tilt" />
+                        <span className="hidden sm:inline">Renombrar</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => handleCopyItems(selectedItems)}
+                      aria-label="Copiar"
+                      title={`Copiar (${formatShortcut("copy", isMac)})`}
+                      className="cf-press cf-btn inline-flex items-center gap-1.5 rounded-lg bg-[#151926] hover:bg-[#1C2233] border border-[#23293B] p-2 sm:px-2.5 sm:py-1.5 text-xs text-[#F1F5F9] cursor-pointer"
+                    >
+                      <Copy className="w-3.5 h-3.5" />
+                      <span className="hidden sm:inline">Copiar</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleCutItems(selectedItems)}
+                      aria-label="Cortar"
+                      title={`Cortar (${formatShortcut("cut", isMac)})`}
+                      className="cf-press cf-btn inline-flex items-center gap-1.5 rounded-lg bg-[#151926] hover:bg-[#1C2233] border border-[#23293B] p-2 sm:px-2.5 sm:py-1.5 text-xs text-[#F1F5F9] cursor-pointer"
+                    >
+                      <Scissors className="w-3.5 h-3.5" />
+                      <span className="hidden sm:inline">Cortar</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMoveTargetId(currentFolderId);
+                        setModal({ type: "move", items: selectedItems });
+                      }}
+                      aria-label="Mover"
+                      title={`Mover (${formatShortcut("move", isMac)})`}
+                      className="cf-press cf-btn inline-flex items-center gap-1.5 rounded-lg bg-[#151926] hover:bg-[#1C2233] border border-[#23293B] p-2 sm:px-2.5 sm:py-1.5 text-xs text-[#F1F5F9] cursor-pointer"
+                    >
+                      <FolderInput className="w-3.5 h-3.5 cf-icon-motion cf-icon-right" />
+                      <span className="hidden sm:inline">Mover</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleTrashItems(selectedItems, true)}
+                      aria-label="Mover a papelera"
+                      title={`Mover a papelera (${formatShortcut("delete", isMac)})`}
+                      className="cf-press cf-btn inline-flex items-center gap-1.5 rounded-lg bg-red-500/15 hover:bg-red-500/25 border border-red-500/30 p-2 sm:px-2.5 sm:py-1.5 text-xs text-red-300 cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5 cf-icon-motion cf-icon-tilt" />
+                      <span className="hidden sm:inline">Papelera</span>
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => handleTrashItems(selectedItems, false)}
+                      aria-label="Restaurar"
+                      title={`Restaurar (${formatShortcut("restore", isMac)})`}
+                      className="cf-press cf-btn inline-flex items-center gap-1.5 rounded-lg bg-[#151926] hover:bg-[#1C2233] border border-[#23293B] p-2 sm:px-2.5 sm:py-1.5 text-xs text-[#F1F5F9] cursor-pointer"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5 cf-icon-motion cf-icon-spin" />
+                      <span className="hidden sm:inline">Restaurar</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => requestPermanentDelete(selectedItems)}
+                      aria-label="Eliminar definitivo"
+                      title={`Eliminar definitivo (${formatShortcut("delete", isMac)})`}
+                      className="cf-press cf-btn inline-flex items-center gap-1.5 rounded-lg bg-red-500/15 hover:bg-red-500/25 border border-red-500/30 p-2 sm:px-2.5 sm:py-1.5 text-xs text-red-300 cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5 cf-icon-motion cf-icon-tilt" />
+                      <span className="hidden sm:inline">Eliminar definitivo</span>
+                    </button>
+                  </>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setSelectedIds(new Set())}
+                  aria-label="Deseleccionar todo"
+                  title="Deseleccionar (Esc)"
+                  className="cf-press cf-btn p-1 text-[#94A3B8] hover:text-[#F1F5F9] cursor-pointer"
+                >
+                  <X className="w-4 h-4 cf-icon-motion cf-icon-pop" />
+                </button>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        {/* Scrollable Explorer Area with Rubber-Band Marquee Selection */}
+        <main
+          ref={mainScrollRef}
+          onPointerDown={handleMainPointerDown}
+          onContextMenu={openBackgroundContextMenu}
+          className="flex-1 overflow-y-auto relative"
+        >
+          <div className="relative min-h-full p-4 sm:p-6 pb-28">
+            {/* Marquee Selection Rectangle */}
+            {marqueeBox && (
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute z-30 rounded-md border border-blue-400/85 bg-blue-500/15 shadow-[0_0_0_1px_rgba(59,130,246,0.2)]"
+                style={{
+                  left: marqueeBox.left,
+                  top: marqueeBox.top,
+                  width: marqueeBox.width,
+                  height: marqueeBox.height,
+                }}
+              />
+            )}
+
+            <AnimatePresence mode="wait">
+              <motion.div
+                key={explorerTransitionKey}
+                initial={{ opacity: 0, transform: "translateY(8px)" }}
+                animate={{ opacity: 1, transform: "translateY(0px)" }}
+                exit={{ opacity: 0, transform: "translateY(-6px)" }}
+                transition={{ duration: 0.18, ease: [0.23, 1, 0.32, 1] }}
+                className="space-y-6"
+              >
+                {visibleFolders.length === 0 && visibleFiles.length === 0 ? (
+                  <div className="h-full min-h-[340px] flex flex-col items-center justify-center text-center px-4">
+                    <motion.div
+                      initial={{ opacity: 0, transform: "scale(0.94)" }}
+                      animate={{ opacity: 1, transform: "scale(1)" }}
+                      transition={{ duration: 0.25, ease: [0.23, 1, 0.32, 1] }}
+                      className="w-16 h-16 rounded-2xl border border-[#23293B] bg-[#10131C] flex items-center justify-center mb-4"
+                    >
+                      <Cloud className="w-8 h-8 text-[#475569]" />
+                    </motion.div>
+                    <h3 className="text-base font-medium text-[#F1F5F9]">
+                      {searchQuery
+                        ? "Sin coincidencias"
+                        : section === "trash"
+                          ? "La papelera está vacía"
+                          : "Esta carpeta está vacía"}
+                    </h3>
+                    <p className="text-sm text-[#94A3B8] mt-1 max-w-sm">
+                      {searchQuery
+                        ? "Prueba con otro término de búsqueda."
+                        : section === "trash"
+                          ? "Los elementos eliminados aparecerán aquí."
+                          : "Arrastra y suelta archivos aquí o usa el botón Subir archivos. Todo se cifrará antes de salir de tu navegador."}
+                    </p>
+                    {!searchQuery && section === "drive" && (
+                      <button
+                        type="button"
+                        onClick={() => fileInputRef.current?.click()}
+                        className="cf-press cf-btn mt-5 inline-flex items-center gap-2 rounded-xl bg-blue-600 hover:bg-blue-500 px-4 py-2 text-sm font-medium text-white cursor-pointer"
+                      >
+                        <Upload className="w-4 h-4 cf-icon-motion cf-icon-lift" />
+                        <span>Subir primer archivo</span>
+                      </button>
+                    )}
+                  </div>
+                ) : viewMode === "grid" || viewMode === "preview" ? (
+                  <>
+                    {/* Folders Grid */}
+                    {visibleFolders.length > 0 && (
+                      <section className="space-y-3">
+                        <h2 className="text-xs font-medium text-[#94A3B8]">
+                          Carpetas ({visibleFolders.length})
+                        </h2>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-3.5">
+                          {visibleFolders.map((folder, index) => {
+                            const selKey = `folder:${folder.id}`;
+                            const isSelected = selectedIds.has(selKey);
+                            const isCut = cutKeySet.has(selKey);
+                            const isNew = recentlyCreatedId === folder.id;
+                            const isDragging = dragMoveState?.itemKeys.has(selKey) ?? false;
+                            const isDropTarget = dragMoveState?.targetFolderId === folder.id;
+                            return (
+                              <motion.div
+                                key={folder.id}
+                                data-sel-key={selKey}
+                                data-drop-folder-id={
+                                  section !== "trash" ? folder.id : undefined
+                                }
+                                initial={{
+                                  opacity: 0,
+                                  transform: "translateY(8px) scale(0.97)",
+                                }}
+                                animate={{
+                                  opacity: 1,
+                                  transform: "translateY(0px) scale(1)",
+                                }}
+                                transition={{
+                                  duration: 0.22,
+                                  delay: Math.min(index, 10) * 0.024,
+                                  ease: [0.23, 1, 0.32, 1],
+                                }}
+                                onPointerDown={(e) =>
+                                  handleItemPointerDown(e, "folder", folder.id)
+                                }
+                                onClick={(e) => handleFolderClick(e, folder)}
+                                onDoubleClick={() => openFolder(folder)}
+                                onContextMenu={(e) =>
+                                  openItemContextMenu(e, "folder", folder.id)
+                                }
+                                className={`group cf-folder-card cf-card-lift relative flex items-center justify-between gap-3 rounded-xl border p-3.5 cursor-pointer select-none transition-all ${
+                                  isDragging
+                                    ? "opacity-45 scale-[0.98]"
+                                    : isCut
+                                      ? "opacity-55"
+                                      : ""
+                                } ${
+                                  isDropTarget
+                                    ? "border-blue-400 bg-blue-500/15 ring-2 ring-blue-400/70 scale-[1.02]"
+                                    : isSelected
+                                      ? "border-blue-500 bg-blue-950/25 ring-1 ring-blue-500/40"
+                                      : isNew
+                                        ? "border-blue-400/70 bg-[#151926] ring-2 ring-blue-500/35"
+                                        : "border-[#23293B] bg-[#151926] hover:bg-[#1C2233]"
+                                }`}
+                              >
+                                <div className="flex items-center gap-3 min-w-0 flex-1">
+                                  <Folder
+                                    className="w-5 h-5 shrink-0 cf-icon-motion cf-folder-icon"
+                                    style={{
+                                      color: folder.color,
+                                      fill: `${folder.color}28`,
+                                    }}
+                                  />
+                                  <div className="min-w-0">
+                                    <p className="text-sm font-medium text-[#F1F5F9] truncate">
+                                      {folder.name}
+                                    </p>
+                                    <p className="text-xs text-[#64748B]">
+                                      {formatRelativeDate(folder.updatedAt)}
+                                    </p>
+                                  </div>
+                                </div>
+
+                                <div
+                                  onClick={(e) => e.stopPropagation()}
+                                  onDoubleClick={(e) => e.stopPropagation()}
+                                  className="flex items-center gap-1 shrink-0"
+                                >
+                                  <StarButton
+                                    starred={folder.starred}
+                                    onToggle={() =>
+                                      handleToggleStar("folder", folder.id)
+                                    }
+                                    ariaLabel="Marcar favorito"
+                                    className={`p-1.5 rounded-lg transition-opacity ${
+                                      folder.starred
+                                        ? "text-amber-400 opacity-100"
+                                        : "text-[#64748B] opacity-0 group-hover:opacity-100 hover:text-[#F1F5F9]"
+                                    }`}
+                                  />
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setFolderNameInput(folder.name);
+                                      setFolderColorInput(folder.color);
+                                      setModalError(null);
+                                      setModal({
+                                        type: "rename",
+                                        kind: "folder",
+                                        id: folder.id,
+                                        currentName: folder.name,
+                                        currentColor: folder.color,
+                                      });
+                                    }}
+                                    aria-label="Editar carpeta"
+                                    className="cf-press cf-btn p-1.5 rounded-lg text-[#64748B] opacity-0 group-hover:opacity-100 hover:text-[#F1F5F9] transition-opacity cursor-pointer"
+                                  >
+                                    <Pencil className="w-3.5 h-3.5 cf-icon-motion cf-icon-tilt" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => toggleSelect(selKey)}
+                                    aria-label="Seleccionar carpeta"
+                                    className={`cf-press w-5 h-5 rounded-md border flex items-center justify-center transition-colors cursor-pointer ${
+                                      isSelected
+                                        ? "bg-blue-600 border-blue-500 text-white"
+                                        : "border-[#334155] text-transparent opacity-0 group-hover:opacity-100"
+                                    }`}
+                                  >
+                                    <Check className="w-3 h-3" />
+                                  </button>
+                                </div>
+                              </motion.div>
+                            );
+                          })}
+                        </div>
+                      </section>
+                    )}
+
+                    {/* Files Section: Standard Grid OR Thumbnail Preview Grid */}
+                    {visibleFiles.length > 0 && (
+                      <section className="space-y-3">
+                        <h2 className="text-xs font-medium text-[#94A3B8]">
+                          Archivos ({visibleFiles.length})
+                        </h2>
+
+                        {viewMode === "preview" ? (
+                          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3">
+                            {visibleFiles.map((file, index) => (
+                              <FilePreviewThumbnailCard
+                                key={file.id}
+                                file={file}
+                                masterKey={masterKey}
+                                previewCache={previewCache}
+                                isSelected={selectedIds.has(`file:${file.id}`)}
+                                isCut={cutKeySet.has(`file:${file.id}`)}
+                                isNew={recentlyCreatedId === file.id}
+                                isDragging={
+                                  dragMoveState?.itemKeys.has(`file:${file.id}`) ??
+                                  false
+                                }
+                                index={index}
+                                onDragPointerDown={(e) =>
+                                  handleItemPointerDown(e, "file", file.id)
+                                }
+                                onSelectClick={handleFileClick}
+                                onPreview={openFilePreview}
+                                onContextMenu={(e, f) =>
+                                  openItemContextMenu(e, "file", f.id)
+                                }
+                                onToggleSelect={toggleSelect}
+                                onToggleStar={(id) =>
+                                  handleToggleStar("file", id)
+                                }
+                                onDownload={handleDownloadFile}
+                                onRename={(f) => {
+                                  setFolderNameInput(f.name);
+                                  setModalError(null);
+                                  setModal({
+                                    type: "rename",
+                                    kind: "file",
+                                    id: f.id,
+                                    currentName: f.name,
+                                  });
+                                }}
+                              />
+                            ))}
+                          </div>
+                        ) : (
+                          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-3.5">
+                            {visibleFiles.map((file, index) => {
+                              const selKey = `file:${file.id}`;
+                              const isSelected = selectedIds.has(selKey);
+                              const isCut = cutKeySet.has(selKey);
+                              const isNew = recentlyCreatedId === file.id;
+                              const isDragging =
+                                dragMoveState?.itemKeys.has(selKey) ?? false;
+                              return (
+                                <motion.div
+                                  key={file.id}
+                                  data-sel-key={selKey}
+                                  onPointerDown={(e) =>
+                                    handleItemPointerDown(e, "file", file.id)
+                                  }
+                                  onClick={(e) => handleFileClick(e, file)}
+                                  onDoubleClick={() => openFilePreview(file)}
+                                  onContextMenu={(e) =>
+                                    openItemContextMenu(e, "file", file.id)
+                                  }
+                                  initial={{
+                                    opacity: 0,
+                                    transform: "translateY(8px) scale(0.97)",
+                                  }}
+                                  animate={{
+                                    opacity: 1,
+                                    transform: "translateY(0px) scale(1)",
+                                  }}
+                                  transition={{
+                                    duration: 0.22,
+                                    delay: Math.min(index, 10) * 0.024,
+                                    ease: [0.23, 1, 0.32, 1],
+                                  }}
+                                  className={`group cf-card-lift flex flex-col justify-between rounded-xl border p-4 cursor-pointer select-none ${
+                                    isDragging
+                                      ? "opacity-45 scale-[0.98]"
+                                      : isCut
+                                        ? "opacity-55"
+                                        : ""
+                                  } ${
+                                    isSelected
+                                      ? "border-blue-500 bg-blue-950/25 ring-1 ring-blue-500/40"
+                                      : isNew
+                                        ? "border-blue-400/70 bg-[#151926] ring-2 ring-blue-500/35"
+                                        : "border-[#23293B] bg-[#151926] hover:bg-[#1C2233]"
+                                  }`}
+                                >
+                                  <div className="flex items-start justify-between gap-2">
+                                    <div className="cf-btn flex items-center gap-3 min-w-0 flex-1 text-left">
+                                      <div className="w-10 h-10 rounded-xl bg-[#0D1017] border border-[#23293B] flex items-center justify-center shrink-0">
+                                        <FileIcon
+                                          extension={file.extension}
+                                          mimeType={file.mimeType}
+                                          className="w-5 h-5 cf-icon-motion cf-icon-pop"
+                                        />
+                                      </div>
+                                      <div className="min-w-0">
+                                        <p className="text-sm font-medium text-[#F1F5F9] truncate">
+                                          {file.name}
+                                        </p>
+                                        <p className="text-xs text-[#64748B]">
+                                          {formatBytes(file.size)}
+                                        </p>
+                                      </div>
+                                    </div>
+
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        toggleSelect(selKey);
+                                      }}
+                                      onDoubleClick={(e) => e.stopPropagation()}
+                                      aria-label="Seleccionar archivo"
+                                      className={`cf-press w-5 h-5 rounded-md border flex items-center justify-center shrink-0 transition-colors cursor-pointer ${
+                                        isSelected
+                                          ? "bg-blue-600 border-blue-500 text-white"
+                                          : "border-[#334155] text-transparent opacity-0 group-hover:opacity-100"
+                                      }`}
+                                    >
+                                      <Check className="w-3 h-3" />
+                                    </button>
+                                  </div>
+
+                                  <div className="mt-4 pt-3 border-t border-[#23293B]/60 flex items-center justify-between text-xs text-[#64748B]">
+                                    <span>
+                                      {formatRelativeDate(file.updatedAt)}
+                                    </span>
+                                    <div
+                                      onClick={(e) => e.stopPropagation()}
+                                      onDoubleClick={(e) => e.stopPropagation()}
+                                      className="flex items-center gap-1"
+                                    >
+                                      <StarButton
+                                        starred={file.starred}
+                                        onToggle={() =>
+                                          handleToggleStar("file", file.id)
+                                        }
+                                        ariaLabel="Favorito"
+                                        className={`p-1 rounded-md ${
+                                          file.starred
+                                            ? "text-amber-400"
+                                            : "hover:text-[#F1F5F9]"
+                                        }`}
+                                      />
+                                      <button
+                                        type="button"
+                                        onClick={() => handleDownloadFile(file)}
+                                        aria-label="Descargar descifrado"
+                                        className="cf-press cf-btn p-1 rounded-md hover:text-[#F1F5F9] cursor-pointer"
+                                      >
+                                        <Download className="w-3.5 h-3.5 cf-icon-motion cf-icon-down" />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setFolderNameInput(file.name);
+                                          setModalError(null);
+                                          setModal({
+                                            type: "rename",
+                                            kind: "file",
+                                            id: file.id,
+                                            currentName: file.name,
+                                          });
+                                        }}
+                                        aria-label="Renombrar"
+                                        className="cf-press cf-btn p-1 rounded-md hover:text-[#F1F5F9] cursor-pointer"
+                                      >
+                                        <Pencil className="w-3.5 h-3.5 cf-icon-motion cf-icon-tilt" />
+                                      </button>
+                                    </div>
+                                  </div>
+                                </motion.div>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </section>
+                    )}
+                  </>
+                ) : (
+                  /* List View */
+                  <div className="rounded-xl border border-[#23293B] bg-[#10131C] overflow-hidden">
+                    <table className="w-full text-left border-collapse">
+                      <thead>
+                        <tr className="border-b border-[#23293B] text-xs font-medium text-[#94A3B8]">
+                          <th className="py-3 px-4 w-10"></th>
+                          <th className="py-3 px-2">Nombre</th>
+                          <th className="py-3 px-4 hidden sm:table-cell">
+                            Tamaño
+                          </th>
+                          <th className="py-3 px-4 hidden md:table-cell">
+                            Modificado
+                          </th>
+                          <th className="py-3 px-4 text-right">Acciones</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#23293B]/60 text-sm">
+                        {visibleFolders.map((folder) => {
+                          const selKey = `folder:${folder.id}`;
+                          const isSelected = selectedIds.has(selKey);
+                          const isCut = cutKeySet.has(selKey);
+                          const isDragging =
+                            dragMoveState?.itemKeys.has(selKey) ?? false;
+                          const isDropTarget =
+                            dragMoveState?.targetFolderId === folder.id;
+                          return (
+                            <tr
+                              key={folder.id}
+                              data-sel-key={selKey}
+                              data-drop-folder-id={
+                                section !== "trash" ? folder.id : undefined
+                              }
+                              onPointerDown={(e) =>
+                                handleItemPointerDown(e, "folder", folder.id)
+                              }
+                              onClick={(e) => handleFolderClick(e, folder)}
+                              onDoubleClick={() => openFolder(folder)}
+                              onContextMenu={(e) =>
+                                openItemContextMenu(e, "folder", folder.id)
+                              }
+                              className={`hover:bg-[#151926] transition-colors cursor-pointer select-none ${
+                                isDragging
+                                  ? "opacity-45"
+                                  : isCut
+                                    ? "opacity-55"
+                                    : ""
+                              } ${
+                                isDropTarget
+                                  ? "bg-blue-500/15 ring-1 ring-inset ring-blue-400"
+                                  : isSelected
+                                    ? "bg-blue-950/20"
+                                    : ""
+                              }`}
+                            >
+                              <td className="py-2.5 px-4">
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    toggleSelect(selKey);
+                                  }}
+                                  onDoubleClick={(e) => e.stopPropagation()}
+                                  aria-label="Seleccionar carpeta"
+                                  className={`cf-press w-4 h-4 rounded border flex items-center justify-center cursor-pointer ${
+                                    isSelected
+                                      ? "bg-blue-600 border-blue-500 text-white"
+                                      : "border-[#334155] text-transparent"
+                                  }`}
+                                >
+                                  <Check className="w-3 h-3" />
+                                </button>
+                              </td>
+                              <td className="py-2.5 px-2">
+                                <div className="cf-btn flex items-center gap-3 font-medium text-[#F1F5F9]">
+                                  <Folder
+                                    className="w-4 h-4 shrink-0 cf-icon-motion cf-icon-tilt"
+                                    style={{
+                                      color: folder.color,
+                                      fill: `${folder.color}28`,
+                                    }}
+                                  />
+                                  <span className="truncate">
+                                    {folder.name}
+                                  </span>
+                                </div>
+                              </td>
+                              <td className="py-2.5 px-4 text-xs text-[#64748B] hidden sm:table-cell">
+                                —
+                              </td>
+                              <td className="py-2.5 px-4 text-xs text-[#94A3B8] hidden md:table-cell">
+                                {formatRelativeDate(folder.updatedAt)}
+                              </td>
+                              <td className="py-2.5 px-4 text-right">
+                                <div
+                                  onClick={(e) => e.stopPropagation()}
+                                  onDoubleClick={(e) => e.stopPropagation()}
+                                  className="inline-flex items-center gap-1"
+                                >
+                                  <StarButton
+                                    starred={folder.starred}
+                                    onToggle={() =>
+                                      handleToggleStar("folder", folder.id)
+                                    }
+                                    ariaLabel="Marcar favorito"
+                                    iconClassName="w-4 h-4"
+                                    className={`p-1.5 rounded-lg ${
+                                      folder.starred
+                                        ? "text-amber-400"
+                                        : "text-[#64748B] hover:text-[#F1F5F9]"
+                                    }`}
+                                  />
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setFolderNameInput(folder.name);
+                                      setFolderColorInput(folder.color);
+                                      setModalError(null);
+                                      setModal({
+                                        type: "rename",
+                                        kind: "folder",
+                                        id: folder.id,
+                                        currentName: folder.name,
+                                        currentColor: folder.color,
+                                      });
+                                    }}
+                                    aria-label="Editar carpeta"
+                                    className="cf-press cf-btn p-1.5 rounded-lg text-[#64748B] hover:text-[#F1F5F9] cursor-pointer"
+                                  >
+                                    <Pencil className="w-4 h-4 cf-icon-motion cf-icon-tilt" />
+                                  </button>
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })}
+
+                        {visibleFiles.map((file) => {
+                          const selKey = `file:${file.id}`;
+                          const isSelected = selectedIds.has(selKey);
+                          const isCut = cutKeySet.has(selKey);
+                          const isDragging =
+                            dragMoveState?.itemKeys.has(selKey) ?? false;
+                          return (
+                            <tr
+                              key={file.id}
+                              data-sel-key={selKey}
+                              onPointerDown={(e) =>
+                                handleItemPointerDown(e, "file", file.id)
+                              }
+                              onClick={(e) => handleFileClick(e, file)}
+                              onDoubleClick={() => openFilePreview(file)}
+                              onContextMenu={(e) =>
+                                openItemContextMenu(e, "file", file.id)
+                              }
+                              className={`hover:bg-[#151926] transition-colors cursor-pointer select-none ${
+                                isDragging
+                                  ? "opacity-45"
+                                  : isCut
+                                    ? "opacity-55"
+                                    : ""
+                              } ${
+                                isSelected ? "bg-blue-950/20" : ""
+                              }`}
+                            >
+                              <td className="py-2.5 px-4">
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    toggleSelect(selKey);
+                                  }}
+                                  onDoubleClick={(e) => e.stopPropagation()}
+                                  aria-label="Seleccionar archivo"
+                                  className={`cf-press w-4 h-4 rounded border flex items-center justify-center cursor-pointer ${
+                                    isSelected
+                                      ? "bg-blue-600 border-blue-500 text-white"
+                                      : "border-[#334155] text-transparent"
+                                  }`}
+                                >
+                                  <Check className="w-3 h-3" />
+                                </button>
+                              </td>
+                              <td className="py-2.5 px-2">
+                                <div className="cf-btn flex items-center gap-3 font-medium text-[#F1F5F9] text-left">
+                                  <FileIcon
+                                    extension={file.extension}
+                                    mimeType={file.mimeType}
+                                    className="w-4 h-4 shrink-0 cf-icon-motion cf-icon-pop"
+                                  />
+                                  <span className="truncate max-w-[240px] sm:max-w-md">
+                                    {file.name}
+                                  </span>
+                                </div>
+                              </td>
+                              <td className="py-2.5 px-4 text-xs text-[#94A3B8] hidden sm:table-cell">
+                                {formatBytes(file.size)}
+                              </td>
+                              <td className="py-2.5 px-4 text-xs text-[#94A3B8] hidden md:table-cell">
+                                {formatRelativeDate(file.updatedAt)}
+                              </td>
+                              <td className="py-2.5 px-4 text-right">
+                                <div
+                                  onClick={(e) => e.stopPropagation()}
+                                  onDoubleClick={(e) => e.stopPropagation()}
+                                  className="inline-flex items-center gap-1"
+                                >
+                                  <StarButton
+                                    starred={file.starred}
+                                    onToggle={() =>
+                                      handleToggleStar("file", file.id)
+                                    }
+                                    ariaLabel="Favorito"
+                                    iconClassName="w-4 h-4"
+                                    className={`p-1.5 rounded-lg ${
+                                      file.starred
+                                        ? "text-amber-400"
+                                        : "text-[#64748B] hover:text-[#F1F5F9]"
+                                    }`}
+                                  />
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDownloadFile(file)}
+                                    aria-label="Descargar descifrado"
+                                    className="cf-press cf-btn p-1.5 rounded-lg text-[#64748B] hover:text-[#F1F5F9] cursor-pointer"
+                                  >
+                                    <Download className="w-4 h-4 cf-icon-motion cf-icon-down" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setFolderNameInput(file.name);
+                                      setModalError(null);
+                                      setModal({
+                                        type: "rename",
+                                        kind: "file",
+                                        id: file.id,
+                                        currentName: file.name,
+                                      });
+                                    }}
+                                    aria-label="Renombrar"
+                                    className="cf-press cf-btn p-1.5 rounded-lg text-[#64748B] hover:text-[#F1F5F9] cursor-pointer"
+                                  >
+                                    <Pencil className="w-4 h-4 cf-icon-motion cf-icon-tilt" />
+                                  </button>
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </motion.div>
+            </AnimatePresence>
+          </div>
+        </main>
+
+        {/* Drag & Drop Overlay */}
+        <AnimatePresence>
+          {isDraggingOver && (
+            <motion.div
+              key="drag-upload-overlay"
+              initial={{ opacity: 0, transform: "scale(0.985)" }}
+              animate={{ opacity: 1, transform: "scale(1)" }}
+              exit={{ opacity: 0, transform: "scale(0.985)" }}
+              transition={{ duration: 0.18, ease: [0.23, 1, 0.32, 1] }}
+              className="absolute inset-0 z-30 bg-blue-950/75 backdrop-blur-sm border-2 border-dashed border-blue-400 m-3 rounded-2xl flex flex-col items-center justify-center pointer-events-none"
+            >
+              <motion.div
+                animate={{
+                  transform: [
+                    "translateY(0px)",
+                    "translateY(-6px)",
+                    "translateY(0px)",
+                  ],
+                }}
+                transition={{
+                  duration: 1.6,
+                  repeat: Infinity,
+                  ease: "easeInOut",
+                }}
+                className="w-16 h-16 rounded-2xl bg-blue-500/20 border border-blue-400/40 flex items-center justify-center mb-3 shadow-2xl"
+              >
+                <Upload className="w-8 h-8 text-blue-300" />
+              </motion.div>
+              <p className="text-lg font-medium text-white">
+                Suelta para cifrar y subir a Hugging Face
+              </p>
+              <p className="text-xs text-blue-200 mt-1">
+                AES-256-GCM en el navegador antes de subir
+              </p>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        {/* Upload Progress Queue */}
+        <AnimatePresence>
+          {uploadTasks.length > 0 && (
+            <motion.div
+              key="upload-queue"
+              initial={{ opacity: 0, transform: "translateY(16px) scale(0.96)" }}
+              animate={{ opacity: 1, transform: "translateY(0px) scale(1)" }}
+              exit={{ opacity: 0, transform: "translateY(16px) scale(0.96)" }}
+              transition={{ duration: 0.22, ease: [0.23, 1, 0.32, 1] }}
+              className="fixed bottom-4 left-4 lg:left-72 z-40 w-80 rounded-2xl border border-[#23293B] bg-[#151926]/95 backdrop-blur-md p-4 shadow-2xl space-y-3"
+            >
+              <div className="flex items-center justify-between text-xs font-medium text-[#F1F5F9]">
+                <span className="flex items-center gap-2">
+                  <ShieldCheck className="w-4 h-4 text-blue-400" />
+                  <span>Cola de cifrado y subida</span>
+                </span>
+                <span className="rounded-full bg-[#090B10] px-2 py-0.5 text-[11px] font-mono text-[#94A3B8]">
+                  {uploadTasks.length}
+                </span>
+              </div>
+              <div className="space-y-3 max-h-52 overflow-y-auto pr-0.5">
+                <AnimatePresence initial={false}>
+                  {uploadTasks.map((task) => (
+                    <motion.div
+                      key={task.id}
+                      initial={{ opacity: 0, transform: "translateY(6px)" }}
+                      animate={{ opacity: 1, transform: "translateY(0px)" }}
+                      exit={{ opacity: 0, transform: "translateY(-4px)" }}
+                      transition={{ duration: 0.18, ease: [0.23, 1, 0.32, 1] }}
+                      className="space-y-1.5"
+                    >
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        <span className="text-[#CBD5E1] truncate max-w-[170px]">
+                          {task.fileName}
+                        </span>
+                        <span
+                          className={`inline-flex items-center gap-1 text-[11px] font-medium ${
+                            task.stage === "error"
+                              ? "text-red-400"
+                              : task.stage === "done"
+                                ? "text-emerald-400"
+                                : "text-blue-300"
+                          }`}
+                        >
+                          {task.stage === "done" && (
+                            <CheckCircle2 className="w-3 h-3" />
+                          )}
+                          {task.stage === "encrypting" && "Cifrando..."}
+                          {task.stage === "uploading" && "Subiendo..."}
+                          {task.stage === "done" && "Listo"}
+                          {task.stage === "error" && "Error"}
+                        </span>
+                      </div>
+                      <div className="h-1.5 rounded-full bg-[#090B10] overflow-hidden">
+                        <div
+                          className={`h-full rounded-full transition-all duration-200 ${
+                            task.stage === "error"
+                              ? "bg-red-500"
+                              : task.stage === "done"
+                                ? "bg-emerald-500"
+                                : "bg-blue-500 cf-shimmer-bar"
+                          }`}
+                          style={{ width: `${task.progress}%` }}
+                        />
+                      </div>
+                    </motion.div>
+                  ))}
+                </AnimatePresence>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </div>
+
+      {/* Modals */}
+      <AnimatePresence>
+        {(modal.type === "new-folder" || modal.type === "rename") && (
+          <motion.div
+            key="modal-folder-rename"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.18, ease: [0.23, 1, 0.32, 1] }}
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-xs p-4"
+            onClick={() => {
+              setModalError(null);
+              setModal({ type: "none" });
+            }}
+          >
+            <motion.form
+              key="folder-rename-form"
+              initial={{ opacity: 0, transform: "scale(0.96)" }}
+              animate={
+                modalShaking
+                  ? {
+                      opacity: 1,
+                      transform: [
+                        "translateX(-6px) scale(1)",
+                        "translateX(5px) scale(1)",
+                        "translateX(-3px) scale(1)",
+                        "translateX(0px) scale(1)",
+                      ],
+                    }
+                  : { opacity: 1, transform: "scale(1)" }
+              }
+              exit={{ opacity: 0, transform: "scale(0.96)" }}
+              transition={{ duration: 0.2, ease: [0.23, 1, 0.32, 1] }}
+              onClick={(e) => e.stopPropagation()}
+              onSubmit={
+                modal.type === "new-folder"
+                  ? handleCreateFolder
+                  : handleRenameSubmit
+              }
+              className="w-full max-w-sm rounded-2xl border border-[#23293B] bg-[#10131C] p-6 space-y-4 shadow-2xl"
+            >
+              <h3 className="text-base font-medium text-[#F1F5F9]">
+                {modal.type === "new-folder"
+                  ? "Nueva carpeta"
+                  : modal.kind === "folder"
+                    ? "Editar carpeta"
+                    : "Renombrar archivo"}
+              </h3>
+
+              <div className="space-y-2">
+                <input
+                  type="text"
+                  value={folderNameInput}
+                  onChange={(e) => {
+                    setFolderNameInput(e.target.value);
+                    if (modalError) setModalError(null);
+                  }}
+                  placeholder="Nombre..."
+                  autoFocus
+                  required
+                  className={`w-full rounded-xl border bg-[#090B10] px-3.5 py-2.5 text-sm text-[#F1F5F9] focus:outline-none transition-colors ${
+                    modalError
+                      ? "border-red-500/70 focus:border-red-400"
+                      : "border-[#23293B] focus:border-blue-500"
+                  }`}
+                />
+                {modalError && (
+                  <p
+                    role="alert"
+                    className="flex items-start gap-1.5 text-xs text-red-300"
+                  >
+                    <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-red-400" />
+                    <span>{modalError}</span>
+                  </p>
+                )}
+              </div>
+
+              {(modal.type === "new-folder" ||
+                (modal.type === "rename" && modal.kind === "folder")) && (
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <p className="text-xs text-[#94A3B8]">Color de carpeta</p>
+                    <span className="text-[11px] font-mono text-[#64748B]">
+                      {FOLDER_COLORS.find(
+                        (c) =>
+                          c.value.toLowerCase() ===
+                          folderColorInput.toLowerCase()
+                      )?.name ?? folderColorInput.toUpperCase()}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-7 gap-2">
+                    {FOLDER_COLORS.map((c) => {
+                      const active =
+                        folderColorInput.toLowerCase() ===
+                        c.value.toLowerCase();
+                      return (
+                        <button
+                          key={c.value}
+                          type="button"
+                          onClick={() => setFolderColorInput(c.value)}
+                          aria-label={c.name}
+                          title={c.name}
+                          className={`cf-press w-7 h-7 rounded-full transition-transform cursor-pointer ${
+                            active
+                              ? "ring-2 ring-white ring-offset-2 ring-offset-[#10131C] scale-110"
+                              : "hover:scale-110"
+                          }`}
+                          style={{ backgroundColor: c.value }}
+                        />
+                      );
+                    })}
+                    {/* Custom color picker swatch */}
+                    <label
+                      title="Color personalizado"
+                      className="cf-press relative w-7 h-7 rounded-full border border-dashed border-[#475569] bg-[#151926] hover:border-[#94A3B8] flex items-center justify-center cursor-pointer overflow-hidden"
+                    >
+                      <Palette className="w-3.5 h-3.5 text-[#CBD5E1]" />
+                      <input
+                        type="color"
+                        value={folderColorInput}
+                        onChange={(e) => setFolderColorInput(e.target.value)}
+                        aria-label="Elegir color personalizado"
+                        className="sr-only"
+                      />
+                    </label>
+                  </div>
+                </div>
+              )}
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setModalError(null);
+                    setModal({ type: "none" });
+                  }}
+                  className="cf-press rounded-xl border border-[#23293B] px-3.5 py-2 text-xs font-medium text-[#CBD5E1] hover:bg-[#151926] cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  className="cf-press rounded-xl bg-blue-600 hover:bg-blue-500 px-4 py-2 text-xs font-medium text-white cursor-pointer"
+                >
+                  Guardar
+                </button>
+              </div>
+            </motion.form>
+          </motion.div>
+        )}
+
+        {modal.type === "move" && (
+          <motion.div
+            key="modal-move"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.18, ease: [0.23, 1, 0.32, 1] }}
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-xs p-4"
+            onClick={() => setModal({ type: "none" })}
+          >
+            <motion.div
+              initial={{ opacity: 0, transform: "scale(0.96)" }}
+              animate={{ opacity: 1, transform: "scale(1)" }}
+              exit={{ opacity: 0, transform: "scale(0.96)" }}
+              transition={{ duration: 0.18, ease: [0.23, 1, 0.32, 1] }}
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-sm rounded-2xl border border-[#23293B] bg-[#10131C] p-6 space-y-4 shadow-2xl"
+            >
+              <h3 className="text-base font-medium text-[#F1F5F9]">
+                Mover {modal.items.length} elemento(s)
+              </h3>
+              <div className="max-h-60 overflow-y-auto space-y-1 border border-[#23293B] rounded-xl p-2 bg-[#090B10]">
+                <button
+                  type="button"
+                  onClick={() => setMoveTargetId(null)}
+                  className={`cf-press w-full flex items-center gap-2 rounded-lg px-3 py-2 text-xs font-medium cursor-pointer ${
+                    moveTargetId === null
+                      ? "bg-blue-600/20 text-blue-300"
+                      : "text-[#CBD5E1] hover:bg-[#151926]"
+                  }`}
+                >
+                  <HardDrive className="w-4 h-4" />
+                  <span>Raíz (Mi Nube)</span>
+                </button>
+                {folderTreeOptions.map(({ folder: f, depth }) => (
+                  <button
+                    key={f.id}
+                    type="button"
+                    onClick={() => setMoveTargetId(f.id)}
+                    style={{ paddingLeft: `${12 + depth * 14}px` }}
+                    className={`cf-press w-full flex items-center gap-2 pr-3 py-2 rounded-lg text-xs font-medium cursor-pointer ${
+                      moveTargetId === f.id
+                        ? "bg-blue-600/20 text-blue-300"
+                        : "text-[#CBD5E1] hover:bg-[#151926]"
+                    }`}
+                  >
+                    <Folder
+                      className="w-4 h-4 shrink-0"
+                      style={{ color: f.color, fill: `${f.color}28` }}
+                    />
+                    <span className="truncate">{f.name}</span>
+                  </button>
+                ))}
+              </div>
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setModal({ type: "none" })}
+                  className="cf-press rounded-xl border border-[#23293B] px-3.5 py-2 text-xs font-medium text-[#CBD5E1] hover:bg-[#151926] cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  onClick={handleMoveSubmit}
+                  className="cf-press rounded-xl bg-blue-600 hover:bg-blue-500 px-4 py-2 text-xs font-medium text-white cursor-pointer"
+                >
+                  Mover aquí
+                </button>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+
+        {modal.type === "confirm-permanent-delete" && (
+          <motion.div
+            key="modal-confirm-permanent-delete"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.18, ease: [0.23, 1, 0.32, 1] }}
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-xs p-4"
+            onClick={() => setModal({ type: "none" })}
+          >
+            <motion.div
+              role="alertdialog"
+              aria-modal="true"
+              aria-labelledby="confirm-delete-title"
+              aria-describedby="confirm-delete-desc"
+              initial={{ opacity: 0, transform: "scale(0.95) translateY(6px)" }}
+              animate={{ opacity: 1, transform: "scale(1) translateY(0px)" }}
+              exit={{ opacity: 0, transform: "scale(0.95) translateY(6px)" }}
+              transition={{ duration: 0.18, ease: [0.23, 1, 0.32, 1] }}
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-sm rounded-2xl border border-red-500/30 bg-[#10131C] p-6 space-y-4 shadow-2xl"
+            >
+              <div className="flex items-start gap-3">
+                <div className="w-10 h-10 rounded-xl bg-red-500/15 border border-red-500/30 flex items-center justify-center shrink-0">
+                  <Trash2 className="w-5 h-5 text-red-400" />
+                </div>
+                <div className="min-w-0 space-y-1">
+                  <h3
+                    id="confirm-delete-title"
+                    className="text-base font-medium text-[#F1F5F9]"
+                  >
+                    {modal.isEmptyTrash
+                      ? "¿Vaciar toda la papelera?"
+                      : modal.items.length === 1
+                        ? "¿Eliminar definitivamente?"
+                        : `¿Eliminar ${modal.items.length} elementos?`}
+                  </h3>
+                  <p
+                    id="confirm-delete-desc"
+                    className="text-xs text-[#94A3B8] leading-relaxed"
+                  >
+                    {modal.isEmptyTrash
+                      ? `Se eliminarán de forma permanente ${modal.items.length} elemento(s) de la papelera.`
+                      : modal.items.length === 1
+                        ? (() => {
+                            const item = modal.items[0];
+                            const itemName =
+                              item.kind === "folder"
+                                ? manifest.folders.find((f) => f.id === item.id)
+                                    ?.name
+                                : manifest.files.find((f) => f.id === item.id)
+                                    ?.name;
+                            return itemName
+                              ? `Se eliminará «${itemName}» de forma permanente.`
+                              : "Se eliminará este elemento de forma permanente.";
+                          })()
+                        : `Se eliminarán ${modal.items.length} elementos de forma permanente.`}{" "}
+                    Los bloques cifrados se borrarán de Hugging Face y esta acción no se puede deshacer.
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  autoFocus
+                  onClick={() => setModal({ type: "none" })}
+                  className="cf-press rounded-xl border border-[#23293B] px-3.5 py-2 text-xs font-medium text-[#CBD5E1] hover:bg-[#151926] cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const items = modal.items;
+                    setModal({ type: "none" });
+                    void handlePermanentDelete(items);
+                  }}
+                  className="cf-press rounded-xl bg-red-600 hover:bg-red-500 px-4 py-2 text-xs font-medium text-white cursor-pointer shadow-sm"
+                >
+                  {modal.isEmptyTrash
+                    ? "Vaciar papelera"
+                    : "Eliminar definitivamente"}
+                </button>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+
+        {modal.type === "preview" && (
+          <FilePreviewModal
+            key="modal-preview"
+            file={modal.file}
+            files={visibleFiles}
+            masterKey={masterKey}
+            previewCache={previewCache}
+            onSelectFile={(nextFile) =>
+              setModal({ type: "preview", file: nextFile })
+            }
+            onClose={() => setModal({ type: "none" })}
+            onFileUpdated={async (updatedFile, oldBlobId) => {
+              await persistManifest(
+                (curr) => ({
+                  ...curr,
+                  files: curr.files.map((f) =>
+                    f.id === updatedFile.id ? updatedFile : f
+                  ),
+                }),
+                "CloudFace: update file"
+              );
+              const stillReferenced = manifestRef.current.files.some(
+                (f) => f.blobId === oldBlobId
+              );
+              if (!stillReferenced) {
+                fetch(`/api/hf/blob/${oldBlobId}`, { method: "DELETE" }).catch(
+                  () => {}
+                );
+              }
+              historyRef.current = EMPTY_VAULT_HISTORY;
+              setHistory(EMPTY_VAULT_HISTORY);
+              setModal({ type: "preview", file: updatedFile });
+            }}
+          />
+        )}
+
+        {modal.type === "shortcuts" && (
+          <ShortcutsModal
+            key="modal-shortcuts"
+            isMac={isMac}
+            onClose={() => setModal({ type: "none" })}
+          />
+        )}
+      </AnimatePresence>
+
+      {/* Right-click Context Menu */}
+      {contextMenu && (
+        <div
+          role="menu"
+          style={{ left: contextMenu.x, top: contextMenu.y }}
+          onClick={(e) => e.stopPropagation()}
+          onContextMenu={(e) => e.preventDefault()}
+          className="fixed z-50 w-58 rounded-xl border border-[#23293B] bg-[#10131C]/95 backdrop-blur-md p-1.5 shadow-2xl text-xs"
+        >
+          {contextMenu.target ? (
+            section !== "trash" ? (
+              <>
+                {selectedItems.length === 1 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const item = selectedItems[0];
+                      setContextMenu(null);
+                      if (item.kind === "folder") {
+                        const folder = visibleFolders.find(
+                          (f) => f.id === item.id
+                        );
+                        if (folder) openFolder(folder);
+                      } else {
+                        const file = visibleFiles.find((f) => f.id === item.id);
+                        if (file) openFilePreview(file);
+                      }
+                    }}
+                    className="w-full flex items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-[#F1F5F9] hover:bg-[#1C2233] cursor-pointer"
+                  >
+                    <span className="flex items-center gap-2">
+                      <Eye className="w-3.5 h-3.5 text-blue-400" />
+                      <span>
+                        {selectedItems[0].kind === "folder"
+                          ? "Abrir"
+                          : "Vista previa"}
+                      </span>
+                    </span>
+                    <kbd className="font-mono text-[10px] text-[#64748B]">
+                      {formatShortcut("open", isMac)}
+                    </kbd>
+                  </button>
+                )}
+
+                {selectedFilesList.length === 1 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const file = selectedFilesList[0];
+                      setContextMenu(null);
+                      handleDownloadFile(file);
+                    }}
+                    className="w-full flex items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-[#F1F5F9] hover:bg-[#1C2233] cursor-pointer"
+                  >
+                    <span className="flex items-center gap-2">
+                      <Download className="w-3.5 h-3.5 text-[#94A3B8]" />
+                      <span>Descargar</span>
+                    </span>
+                    <kbd className="font-mono text-[10px] text-[#64748B]">
+                      {formatShortcut("download", isMac)}
+                    </kbd>
+                  </button>
+                )}
+
+                {selectedItems.length === 1 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const item = selectedItems[0];
+                      setContextMenu(null);
+                      openRenameModalForItem(item);
+                    }}
+                    className="w-full flex items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-[#F1F5F9] hover:bg-[#1C2233] cursor-pointer"
+                  >
+                    <span className="flex items-center gap-2">
+                      <Pencil className="w-3.5 h-3.5 text-[#94A3B8]" />
+                      <span>Renombrar</span>
+                    </span>
+                    <kbd className="font-mono text-[10px] text-[#64748B]">
+                      {formatShortcut("rename", isMac)}
+                    </kbd>
+                  </button>
+                )}
+
+                <div className="my-1 border-t border-[#23293B]" />
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    const items = [...selectedItems];
+                    setContextMenu(null);
+                    handleCopyItems(items);
+                  }}
+                  className="w-full flex items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-[#F1F5F9] hover:bg-[#1C2233] cursor-pointer"
+                >
+                  <span className="flex items-center gap-2">
+                    <Copy className="w-3.5 h-3.5 text-[#94A3B8]" />
+                    <span>Copiar</span>
+                  </span>
+                  <kbd className="font-mono text-[10px] text-[#64748B]">
+                    {formatShortcut("copy", isMac)}
+                  </kbd>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    const items = [...selectedItems];
+                    setContextMenu(null);
+                    handleCutItems(items);
+                  }}
+                  className="w-full flex items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-[#F1F5F9] hover:bg-[#1C2233] cursor-pointer"
+                >
+                  <span className="flex items-center gap-2">
+                    <Scissors className="w-3.5 h-3.5 text-[#94A3B8]" />
+                    <span>Cortar</span>
+                  </span>
+                  <kbd className="font-mono text-[10px] text-[#64748B]">
+                    {formatShortcut("cut", isMac)}
+                  </kbd>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    const items = [...selectedItems];
+                    setContextMenu(null);
+                    setMoveTargetId(currentFolderId);
+                    setModal({ type: "move", items });
+                  }}
+                  className="w-full flex items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-[#F1F5F9] hover:bg-[#1C2233] cursor-pointer"
+                >
+                  <span className="flex items-center gap-2">
+                    <FolderInput className="w-3.5 h-3.5 text-[#94A3B8]" />
+                    <span>Mover a...</span>
+                  </span>
+                  <kbd className="font-mono text-[10px] text-[#64748B]">
+                    {formatShortcut("move", isMac)}
+                  </kbd>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    const items = [...selectedItems];
+                    setContextMenu(null);
+                    handleBulkToggleStar(items);
+                  }}
+                  className="w-full flex items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-[#F1F5F9] hover:bg-[#1C2233] cursor-pointer"
+                >
+                  <span className="flex items-center gap-2">
+                    <Star className="w-3.5 h-3.5 text-amber-400" />
+                    <span>Favorito</span>
+                  </span>
+                  <kbd className="font-mono text-[10px] text-[#64748B]">
+                    {formatShortcut("star", isMac)}
+                  </kbd>
+                </button>
+
+                <div className="my-1 border-t border-[#23293B]" />
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    const items = [...selectedItems];
+                    setContextMenu(null);
+                    handleTrashItems(items, true);
+                  }}
+                  className="w-full flex items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-red-300 hover:bg-red-500/15 cursor-pointer"
+                >
+                  <span className="flex items-center gap-2">
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Mover a papelera</span>
+                  </span>
+                  <kbd className="font-mono text-[10px] text-red-300/70">
+                    {formatShortcut("delete", isMac)}
+                  </kbd>
+                </button>
+              </>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const items = [...selectedItems];
+                    setContextMenu(null);
+                    handleTrashItems(items, false);
+                  }}
+                  className="w-full flex items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-[#F1F5F9] hover:bg-[#1C2233] cursor-pointer"
+                >
+                  <span className="flex items-center gap-2">
+                    <RotateCcw className="w-3.5 h-3.5 text-emerald-400" />
+                    <span>Restaurar</span>
+                  </span>
+                  <kbd className="font-mono text-[10px] text-[#64748B]">
+                    {formatShortcut("restore", isMac)}
+                  </kbd>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const items = [...selectedItems];
+                    setContextMenu(null);
+                    requestPermanentDelete(items);
+                  }}
+                  className="w-full flex items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-red-300 hover:bg-red-500/15 cursor-pointer"
+                >
+                  <span className="flex items-center gap-2">
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Eliminar definitivo</span>
+                  </span>
+                  <kbd className="font-mono text-[10px] text-red-300/70">
+                    {formatShortcut("delete", isMac)}
+                  </kbd>
+                </button>
+              </>
+            )
+          ) : (
+            <>
+              {section === "drive" && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setContextMenu(null);
+                      setFolderNameInput("");
+                      setFolderColorInput(FOLDER_COLORS[0].value);
+                      setModalError(null);
+                      setModal({ type: "new-folder" });
+                    }}
+                    className="w-full flex items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-[#F1F5F9] hover:bg-[#1C2233] cursor-pointer"
+                  >
+                    <span className="flex items-center gap-2">
+                      <FolderPlus className="w-3.5 h-3.5 text-blue-400" />
+                      <span>Nueva carpeta</span>
+                    </span>
+                    <kbd className="font-mono text-[10px] text-[#64748B]">
+                      {formatShortcut("newFolder", isMac)}
+                    </kbd>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setContextMenu(null);
+                      fileInputRef.current?.click();
+                    }}
+                    className="w-full flex items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-[#F1F5F9] hover:bg-[#1C2233] cursor-pointer"
+                  >
+                    <span className="flex items-center gap-2">
+                      <Upload className="w-3.5 h-3.5 text-blue-400" />
+                      <span>Subir archivos</span>
+                    </span>
+                    <kbd className="font-mono text-[10px] text-[#64748B]">
+                      {formatShortcut("upload", isMac)}
+                    </kbd>
+                  </button>
+                  {clipboard && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setContextMenu(null);
+                        handlePasteItems();
+                      }}
+                      className="w-full flex items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-blue-300 hover:bg-[#1C2233] cursor-pointer"
+                    >
+                      <span className="flex items-center gap-2">
+                        <ClipboardPaste className="w-3.5 h-3.5" />
+                        <span>Pegar ({clipboard.items.length})</span>
+                      </span>
+                      <kbd className="font-mono text-[10px] text-[#64748B]">
+                        {formatShortcut("paste", isMac)}
+                      </kbd>
+                    </button>
+                  )}
+                  <div className="my-1 border-t border-[#23293B]" />
+                </>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setContextMenu(null);
+                  setSelectedIds(
+                    new Set([
+                      ...visibleFolders.map((f) => `folder:${f.id}`),
+                      ...visibleFiles.map((f) => `file:${f.id}`),
+                    ])
+                  );
+                }}
+                className="w-full flex items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-[#F1F5F9] hover:bg-[#1C2233] cursor-pointer"
+              >
+                <span className="flex items-center gap-2">
+                  <Check className="w-3.5 h-3.5 text-[#94A3B8]" />
+                  <span>Seleccionar todo</span>
+                </span>
+                <kbd className="font-mono text-[10px] text-[#64748B]">
+                  {formatShortcut("selectAll", isMac)}
+                </kbd>
+              </button>
+              {(history.undoStack.length > 0 || history.redoStack.length > 0) && (
+                <>
+                  {history.undoStack.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setContextMenu(null);
+                        handleUndo();
+                      }}
+                      className="w-full flex items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-[#F1F5F9] hover:bg-[#1C2233] cursor-pointer"
+                    >
+                      <span className="flex items-center gap-2 truncate">
+                        <Undo2 className="w-3.5 h-3.5 text-[#94A3B8] shrink-0" />
+                        <span className="truncate">
+                          Deshacer ({history.undoStack[history.undoStack.length - 1].label})
+                        </span>
+                      </span>
+                      <kbd className="font-mono text-[10px] text-[#64748B] shrink-0">
+                        {formatShortcut("undo", isMac)}
+                      </kbd>
+                    </button>
+                  )}
+                  {history.redoStack.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setContextMenu(null);
+                        handleRedo();
+                      }}
+                      className="w-full flex items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-[#F1F5F9] hover:bg-[#1C2233] cursor-pointer"
+                    >
+                      <span className="flex items-center gap-2 truncate">
+                        <Redo2 className="w-3.5 h-3.5 text-[#94A3B8] shrink-0" />
+                        <span className="truncate">
+                          Rehacer ({history.redoStack[history.redoStack.length - 1].label})
+                        </span>
+                      </span>
+                      <kbd className="font-mono text-[10px] text-[#64748B] shrink-0">
+                        {formatShortcut("redo", isMac)}
+                      </kbd>
+                    </button>
+                  )}
+                  <div className="my-1 border-t border-[#23293B]" />
+                </>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setContextMenu(null);
+                  handleRefreshFromHf();
+                }}
+                className="w-full flex items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-[#F1F5F9] hover:bg-[#1C2233] cursor-pointer"
+              >
+                <span className="flex items-center gap-2">
+                  <RefreshCw className="w-3.5 h-3.5 text-[#94A3B8]" />
+                  <span>Sincronizar</span>
+                </span>
+                <kbd className="font-mono text-[10px] text-[#64748B]">
+                  {formatShortcut("sync", isMac)}
+                </kbd>
+              </button>
+            </>
+          )}
+        </div>
+      )}
+
+      {/* Cursor-following Drag-to-Move Floating Stack */}
+      <AnimatePresence>
+        {dragMoveState && (
+          <motion.div
+            key="drag-move-ghost"
+            initial={{ opacity: 0, scale: 0.9 }}
+            animate={{
+              opacity: 1,
+              scale: 1,
+              x: dragMoveState.x + 14,
+              y: dragMoveState.y + 14,
+            }}
+            exit={{ opacity: 0, scale: 0.88 }}
+            transition={{
+              x: { type: "spring", stiffness: 550, damping: 36, mass: 0.45 },
+              y: { type: "spring", stiffness: 550, damping: 36, mass: 0.45 },
+              opacity: { duration: 0.14 },
+              scale: { duration: 0.14 },
+            }}
+            className="fixed top-0 left-0 z-50 pointer-events-none select-none"
+          >
+            <div className="relative">
+              {dragMoveState.items.length > 1 && (
+                <div className="absolute inset-0 translate-x-1.5 translate-y-1.5 -rotate-3 rounded-xl border border-blue-500/35 bg-[#151926]/85 shadow-lg" />
+              )}
+              <div className="relative flex items-center gap-2.5 rounded-xl border border-blue-500/60 bg-[#10131C]/95 backdrop-blur-md px-3 py-2 shadow-2xl min-w-[160px] max-w-[240px]">
+                {(() => {
+                  const first = dragMoveState.items[0];
+                  if (first?.kind === "folder") {
+                    const folder = manifest.folders.find(
+                      (f) => f.id === first.id
+                    );
+                    return (
+                      <>
+                        <Folder
+                          className="w-4 h-4 shrink-0"
+                          style={{
+                            color: folder?.color ?? "#3B82F6",
+                            fill: `${folder?.color ?? "#3B82F6"}28`,
+                          }}
+                        />
+                        <span className="text-xs font-medium text-[#F1F5F9] truncate">
+                          {dragMoveState.items.length === 1
+                            ? folder?.name ?? "Carpeta"
+                            : `${dragMoveState.items.length} elementos`}
+                        </span>
+                      </>
+                    );
+                  }
+                  const file = manifest.files.find((f) => f.id === first?.id);
+                  return (
+                    <>
+                      <FileIcon
+                        extension={file?.extension ?? ""}
+                        mimeType={file?.mimeType ?? "application/octet-stream"}
+                        className="w-4 h-4 shrink-0"
+                      />
+                      <span className="text-xs font-medium text-[#F1F5F9] truncate">
+                        {dragMoveState.items.length === 1
+                          ? file?.name ?? "Archivo"
+                          : `${dragMoveState.items.length} elementos`}
+                      </span>
+                    </>
+                  );
+                })()}
+                {dragMoveState.items.length > 1 && (
+                  <span className="ml-auto rounded-full bg-blue-600 px-1.5 py-0.5 text-[10px] font-semibold text-white tabular-nums">
+                    {dragMoveState.items.length}
+                  </span>
+                )}
+              </div>
+              {dragMoveState.targetLabel && (
+                <div className="mt-1.5 inline-flex items-center gap-1.5 rounded-lg border border-blue-400/50 bg-blue-600/90 px-2.5 py-1 text-[11px] font-medium text-white shadow-lg">
+                  <FolderInput className="w-3 h-3 shrink-0" />
+                  <span className="truncate max-w-[180px]">
+                    Mover a &ldquo;{dragMoveState.targetLabel}&rdquo;
+                  </span>
+                </div>
+              )}
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+}
