@@ -1,26 +1,262 @@
 @import "tailwindcss";
 
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  --bg-canvas: #090b10;
+  --bg-surface: #10131c;
+  --bg-card: #151926;
+  --bg-hover: #1c2233;
+  --border-subtle: #23293b;
+  --border-strong: #334155;
+  --text-primary: #f1f5f9;
+  --text-secondary: #94a3b8;
+  --text-muted: #64748b;
+  --accent-primary: #3b82f6;
+  --accent-primary-hover: #2563eb;
+  --accent-amber: #f59e0b;
+  --accent-emerald: #10b981;
+  --accent-danger: #ef4444;
+
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
 }
 
 @theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  --color-background: var(--bg-canvas);
+  --color-foreground: var(--text-primary);
+  --font-sans: var(--font-inter);
+  --font-mono: var(--font-jetbrains-mono);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
+html,
+body {
+  background-color: var(--bg-canvas);
+  color: var(--text-primary);
+  color-scheme: dark;
+  overflow-x: hidden;
+}
+
+/* Custom sleek dark scrollbar */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #23293b;
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #334155;
+}
+
+/* Focus ring consistency for keyboard navigation */
+*:focus-visible {
+  outline: 2px solid var(--accent-primary);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
   }
 }
 
-body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+/* Tactile press feedback */
+.cf-press {
+  transition:
+    transform 150ms var(--ease-out),
+    background-color 160ms ease,
+    border-color 160ms ease,
+    color 160ms ease,
+    opacity 160ms ease,
+    box-shadow 180ms var(--ease-out);
+}
+
+.cf-press:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+/* Icon hover micro-animations (gated for fine pointers only) */
+.cf-icon-motion {
+  transition: transform 200ms var(--ease-out), color 160ms ease;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .cf-btn:hover .cf-icon-lift {
+    transform: translateY(-2px);
+  }
+  .cf-btn:hover .cf-icon-down {
+    transform: translateY(2px);
+  }
+  .cf-btn:hover .cf-icon-right {
+    transform: translateX(2.5px);
+  }
+  .cf-btn:hover .cf-icon-left {
+    transform: translateX(-2.5px);
+  }
+  .cf-btn:hover .cf-icon-tilt {
+    transform: rotate(-8deg) scale(1.08);
+  }
+  .cf-btn:hover .cf-icon-spin {
+    transform: rotate(75deg);
+  }
+  .cf-btn:hover .cf-icon-pop {
+    transform: scale(1.14);
+  }
+  .cf-folder-card:hover .cf-folder-icon {
+    transform: translateY(-1px) scale(1.08) rotate(-3deg);
+  }
+  .cf-file-card:hover .cf-file-icon {
+    transform: scale(1.14);
+  }
+  .cf-card-lift {
+    transition:
+      transform 200ms var(--ease-out),
+      background-color 160ms ease,
+      border-color 160ms ease,
+      box-shadow 200ms var(--ease-out);
+  }
+  .cf-card-lift:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 10px 26px -12px rgba(0, 0, 0, 0.7);
+  }
+}
+
+@keyframes cf-shimmer {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(200%);
+  }
+}
+
+.cf-shimmer-bar {
+  position: relative;
+  overflow: hidden;
+}
+
+.cf-shimmer-bar::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 55%;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.22) 50%,
+    transparent 100%
+  );
+  animation: cf-shimmer 1.35s var(--ease-in-out) infinite;
+}
+
+.cf-doc-prose {
+  font-family: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+  line-height: 1.65;
+  word-break: break-word;
+}
+
+.cf-doc-prose h1 {
+  font-size: 1.75em;
+  font-weight: 700;
+  margin: 0.75em 0 0.45em;
+  line-height: 1.25;
+}
+
+.cf-doc-prose h2 {
+  font-size: 1.4em;
+  font-weight: 600;
+  margin: 0.9em 0 0.4em;
+  line-height: 1.3;
+}
+
+.cf-doc-prose h3,
+.cf-doc-prose h4 {
+  font-size: 1.15em;
+  font-weight: 600;
+  margin: 0.75em 0 0.35em;
+}
+
+.cf-doc-prose p {
+  margin: 0.55em 0;
+}
+
+.cf-doc-prose ul,
+.cf-doc-prose ol {
+  margin: 0.6em 0;
+  padding-left: 1.5em;
+}
+
+.cf-doc-prose ul {
+  list-style-type: disc;
+}
+
+.cf-doc-prose ol {
+  list-style-type: decimal;
+}
+
+.cf-doc-prose li {
+  margin: 0.25em 0;
+}
+
+.cf-doc-prose table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 1em 0;
+  font-size: 0.9em;
+}
+
+.cf-doc-prose th,
+.cf-doc-prose td {
+  border: 1px solid #cbd5e1;
+  padding: 0.45em 0.65em;
+  text-align: left;
+  vertical-align: top;
+}
+
+.cf-doc-prose th {
+  background-color: #f1f5f9;
+  font-weight: 600;
+}
+
+.cf-doc-prose-dark th,
+.cf-doc-prose-dark td {
+  border-color: #23293b;
+}
+
+.cf-doc-prose-dark th {
+  background-color: #1c2233;
+}
+
+.cf-doc-prose a {
+  color: #2563eb;
+  text-decoration: underline;
+}
+
+.cf-doc-prose-dark a {
+  color: #60a5fa;
+}
+
+.cf-doc-prose img {
+  max-width: 100%;
+  height: auto;
+  border-radius: 0.5rem;
+  margin: 0.75em 0;
+}
+
+.cf-doc-prose blockquote {
+  border-left: 3px solid #3b82f6;
+  padding-left: 0.9em;
+  margin: 0.75em 0;
+  opacity: 0.85;
 }

@@ -110,3 +110,100 @@ export function playStarSound(starred: boolean): void {
     // Ignore audio playback errors in restricted environments
   }
 }
+
+/**
+ * Plays a soft step-back tone when undoing an action.
+ */
+export function playUndoSound(): void {
+  try {
+    const ctx = getAudioContext();
+    if (!ctx) return;
+
+    const now = ctx.currentTime;
+    const notes = [587.33, 440]; // D5 -> A4
+    notes.forEach((freq, idx) => {
+      const start = now + idx * 0.045;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(freq, start);
+
+      gain.gain.setValueAtTime(0.0001, start);
+      gain.gain.linearRampToValueAtTime(0.045, start + 0.01);
+      gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.09);
+
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(start);
+      osc.stop(start + 0.1);
+    });
+  } catch {
+    // Ignore audio playback errors in restricted environments
+  }
+}
+
+/**
+ * Plays a soft step-forward tone when redoing an action.
+ */
+export function playRedoSound(): void {
+  try {
+    const ctx = getAudioContext();
+    if (!ctx) return;
+
+    const now = ctx.currentTime;
+    const notes = [440, 587.33]; // A4 -> D5
+    notes.forEach((freq, idx) => {
+      const start = now + idx * 0.045;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(freq, start);
+
+      gain.gain.setValueAtTime(0.0001, start);
+      gain.gain.linearRampToValueAtTime(0.045, start + 0.01);
+      gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.09);
+
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(start);
+      osc.stop(start + 0.1);
+    });
+  } catch {
+    // Ignore audio playback errors in restricted environments
+  }
+}
+
+/**
+ * Plays a deeper decisive tone when permanently deleting items or emptying trash.
+ */
+export function playPermanentDeleteSound(): void {
+  try {
+    const ctx = getAudioContext();
+    if (!ctx) return;
+
+    const now = ctx.currentTime;
+
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = "sawtooth";
+    osc.frequency.setValueAtTime(210, now);
+    osc.frequency.exponentialRampToValueAtTime(62, now + 0.19);
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = "lowpass";
+    filter.frequency.setValueAtTime(520, now);
+    filter.frequency.exponentialRampToValueAtTime(160, now + 0.19);
+
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(0.075, now + 0.015);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.21);
+
+    osc.connect(filter);
+    filter.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.22);
+  } catch {
+    // Ignore audio playback errors in restricted environments
+  }
+}

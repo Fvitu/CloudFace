@@ -109,12 +109,16 @@ function PdfFirstPageThumbnail({ data, fileName }: PdfFirstPageThumbnailProps) {
       {status === "error" ? (
         <FileIcon extension="pdf" mimeType="application/pdf" className="w-9 h-9" />
       ) : (
-        <canvas
-          ref={canvasRef}
-          className={`rounded-sm bg-white shadow-lg transition-[opacity,transform] duration-300 ease-[cubic-bezier(0.23,1,0.32,1)] group-hover:scale-[1.04] ${
-            status === "ready" ? "opacity-100" : "opacity-0"
-          }`}
-        />
+        <div className="transition-transform duration-300 ease-[cubic-bezier(0.23,1,0.32,1)] group-hover:scale-[1.04] flex items-center justify-center">
+          <canvas
+            ref={canvasRef}
+            draggable={false}
+            onDragStart={(e) => e.preventDefault()}
+            className={`rounded-sm bg-white shadow-lg transition-opacity duration-200 select-none ${
+              status === "ready" ? "opacity-100" : "opacity-0"
+            }`}
+          />
+        </div>
       )}
       {status === "loading" && (
         <div className="absolute inset-0 flex items-center justify-center">
@@ -240,6 +244,7 @@ export function FilePreviewThumbnailCard({
   return (
     <motion.div
       ref={cardRef}
+      layout="position"
       data-sel-key={selKey}
       onPointerDown={onDragPointerDown}
       onClick={(e) => onSelectClick(e, file)}
@@ -248,11 +253,12 @@ export function FilePreviewThumbnailCard({
       initial={{ opacity: 0, transform: "translateY(10px) scale(0.97)" }}
       animate={{ opacity: 1, transform: "translateY(0px) scale(1)" }}
       transition={{
+        layout: { duration: 0.28, ease: [0.23, 1, 0.32, 1] },
         duration: 0.24,
         delay: staggerDelay,
         ease: [0.23, 1, 0.32, 1],
       }}
-      className={`group cf-card-lift relative flex flex-col rounded-xl border overflow-hidden cursor-pointer select-none ${
+      className={`group cf-file-card cf-card-lift relative flex flex-col rounded-xl border overflow-hidden cursor-pointer select-none ${
         isDragging ? "opacity-45 scale-[0.98]" : isCut ? "opacity-55" : ""
       } ${
         isSelected
@@ -286,7 +292,9 @@ export function FilePreviewThumbnailCard({
               src={cached.objectUrl}
               alt={file.name}
               loading="lazy"
-              className="w-full h-full object-cover transition-transform duration-300 ease-[cubic-bezier(0.23,1,0.32,1)] group-hover:scale-[1.04]"
+              draggable={false}
+              onDragStart={(e) => e.preventDefault()}
+              className="w-full h-full object-cover select-none transition-transform duration-300 ease-[cubic-bezier(0.23,1,0.32,1)] group-hover:scale-[1.04]"
             />
           ) : cached && category === "video" && cached.objectUrl ? (
             <div className="relative w-full h-full bg-black">
@@ -295,7 +303,9 @@ export function FilePreviewThumbnailCard({
                 muted
                 playsInline
                 preload="metadata"
-                className="w-full h-full object-cover"
+                draggable={false}
+                onDragStart={(e) => e.preventDefault()}
+                className="w-full h-full object-cover select-none"
               />
               <span className="absolute bottom-2 left-2 inline-flex items-center gap-1 rounded-md bg-black/70 backdrop-blur-xs px-1.5 py-0.5 text-[10px] font-medium text-violet-300">
                 <Film className="w-3 h-3" />
@@ -378,7 +388,7 @@ export function FilePreviewThumbnailCard({
           <FileIcon
             extension={file.extension}
             mimeType={file.mimeType}
-            className="w-3.5 h-3.5 shrink-0"
+            className="w-3.5 h-3.5 shrink-0 cf-icon-motion cf-file-icon"
           />
           <div className="min-w-0 flex-1">
             <p className="text-xs font-medium text-[#F1F5F9] truncate">

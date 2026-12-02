@@ -90,7 +90,13 @@ import { FilePreviewThumbnailCard } from "./FilePreviewThumbnailCard";
 import { ShortcutsModal } from "./ShortcutsModal";
 import { StarButton } from "./StarButton";
 import { useToast } from "./ToastProvider";
-import { playStarSound, playTrashSound } from "@/lib/audio/ui-sounds";
+import {
+  playPermanentDeleteSound,
+  playRedoSound,
+  playStarSound,
+  playTrashSound,
+  playUndoSound,
+} from "@/lib/audio/ui-sounds";
 
 interface CloudDashboardProps {
   session: HfSessionInfo;
@@ -421,6 +427,7 @@ export function CloudDashboard({
     const { entry, nextState } = popUndoEntry(prevHistory);
     if (!entry) return;
 
+    playUndoSound();
     historyRef.current = nextState;
     setHistory(nextState);
     setSelectedIds(new Set());
@@ -455,6 +462,7 @@ export function CloudDashboard({
     const { entry, nextState } = popRedoEntry(prevHistory);
     if (!entry) return;
 
+    playRedoSound();
     historyRef.current = nextState;
     setHistory(nextState);
     setSelectedIds(new Set());
@@ -1223,6 +1231,7 @@ export function CloudDashboard({
   async function handlePermanentDelete(
     items: Array<{ kind: "file" | "folder"; id: string }>
   ) {
+    playPermanentDeleteSound();
     const directFileIds = new Set(
       items.filter((i) => i.kind === "file").map((i) => i.id)
     );
@@ -2793,6 +2802,7 @@ export function CloudDashboard({
                             return (
                               <motion.div
                                 key={folder.id}
+                                layout="position"
                                 data-sel-key={selKey}
                                 data-drop-folder-id={
                                   section !== "trash" ? folder.id : undefined
@@ -2806,6 +2816,10 @@ export function CloudDashboard({
                                   transform: "translateY(0px) scale(1)",
                                 }}
                                 transition={{
+                                  layout: {
+                                    duration: 0.28,
+                                    ease: [0.23, 1, 0.32, 1],
+                                  },
                                   duration: 0.22,
                                   delay: Math.min(index, 10) * 0.024,
                                   ease: [0.23, 1, 0.32, 1],
@@ -2969,6 +2983,7 @@ export function CloudDashboard({
                               return (
                                 <motion.div
                                   key={file.id}
+                                  layout="position"
                                   data-sel-key={selKey}
                                   onPointerDown={(e) =>
                                     handleItemPointerDown(e, "file", file.id)
@@ -2987,11 +3002,15 @@ export function CloudDashboard({
                                     transform: "translateY(0px) scale(1)",
                                   }}
                                   transition={{
+                                    layout: {
+                                      duration: 0.28,
+                                      ease: [0.23, 1, 0.32, 1],
+                                    },
                                     duration: 0.22,
                                     delay: Math.min(index, 10) * 0.024,
                                     ease: [0.23, 1, 0.32, 1],
                                   }}
-                                  className={`group cf-card-lift flex flex-col justify-between rounded-xl border p-4 cursor-pointer select-none ${
+                                  className={`group cf-file-card cf-card-lift flex flex-col justify-between rounded-xl border p-4 cursor-pointer select-none ${
                                     isDragging
                                       ? "opacity-45 scale-[0.98]"
                                       : isCut
@@ -3006,12 +3025,12 @@ export function CloudDashboard({
                                   }`}
                                 >
                                   <div className="flex items-start justify-between gap-2">
-                                    <div className="cf-btn flex items-center gap-3 min-w-0 flex-1 text-left">
+                                    <div className="flex items-center gap-3 min-w-0 flex-1 text-left">
                                       <div className="w-10 h-10 rounded-xl bg-[#0D1017] border border-[#23293B] flex items-center justify-center shrink-0">
                                         <FileIcon
                                           extension={file.extension}
                                           mimeType={file.mimeType}
-                                          className="w-5 h-5 cf-icon-motion cf-icon-pop"
+                                          className="w-5 h-5 cf-icon-motion cf-file-icon"
                                         />
                                       </div>
                                       <div className="min-w-0">
@@ -3125,8 +3144,15 @@ export function CloudDashboard({
                           const isDropTarget =
                             dragMoveState?.targetFolderId === folder.id;
                           return (
-                            <tr
+                            <motion.tr
                               key={folder.id}
+                              layout="position"
+                              transition={{
+                                layout: {
+                                  duration: 0.26,
+                                  ease: [0.23, 1, 0.32, 1],
+                                },
+                              }}
                               data-sel-key={selKey}
                               data-drop-folder-id={
                                 section !== "trash" ? folder.id : undefined
@@ -3139,7 +3165,7 @@ export function CloudDashboard({
                               onContextMenu={(e) =>
                                 openItemContextMenu(e, "folder", folder.id)
                               }
-                              className={`hover:bg-[#151926] transition-colors cursor-pointer select-none ${
+                              className={`cf-folder-card hover:bg-[#151926] transition-colors cursor-pointer select-none ${
                                 isDragging
                                   ? "opacity-45"
                                   : isCut
@@ -3172,9 +3198,9 @@ export function CloudDashboard({
                                 </button>
                               </td>
                               <td className="py-2.5 px-2">
-                                <div className="cf-btn flex items-center gap-3 font-medium text-[#F1F5F9]">
+                                <div className="flex items-center gap-3 font-medium text-[#F1F5F9]">
                                   <Folder
-                                    className="w-4 h-4 shrink-0 cf-icon-motion cf-icon-tilt"
+                                    className="w-4 h-4 shrink-0 cf-icon-motion cf-folder-icon"
                                     style={{
                                       color: folder.color,
                                       fill: `${folder.color}28`,
@@ -3231,7 +3257,7 @@ export function CloudDashboard({
                                   </button>
                                 </div>
                               </td>
-                            </tr>
+                            </motion.tr>
                           );
                         })}
 
@@ -3242,8 +3268,15 @@ export function CloudDashboard({
                           const isDragging =
                             dragMoveState?.itemKeys.has(selKey) ?? false;
                           return (
-                            <tr
+                            <motion.tr
                               key={file.id}
+                              layout="position"
+                              transition={{
+                                layout: {
+                                  duration: 0.26,
+                                  ease: [0.23, 1, 0.32, 1],
+                                },
+                              }}
                               data-sel-key={selKey}
                               onPointerDown={(e) =>
                                 handleItemPointerDown(e, "file", file.id)
@@ -3253,7 +3286,7 @@ export function CloudDashboard({
                               onContextMenu={(e) =>
                                 openItemContextMenu(e, "file", file.id)
                               }
-                              className={`hover:bg-[#151926] transition-colors cursor-pointer select-none ${
+                              className={`cf-file-card hover:bg-[#151926] transition-colors cursor-pointer select-none ${
                                 isDragging
                                   ? "opacity-45"
                                   : isCut
@@ -3282,11 +3315,11 @@ export function CloudDashboard({
                                 </button>
                               </td>
                               <td className="py-2.5 px-2">
-                                <div className="cf-btn flex items-center gap-3 font-medium text-[#F1F5F9] text-left">
+                                <div className="flex items-center gap-3 font-medium text-[#F1F5F9] text-left">
                                   <FileIcon
                                     extension={file.extension}
                                     mimeType={file.mimeType}
-                                    className="w-4 h-4 shrink-0 cf-icon-motion cf-icon-pop"
+                                    className="w-4 h-4 shrink-0 cf-icon-motion cf-file-icon"
                                   />
                                   <span className="truncate max-w-[240px] sm:max-w-md">
                                     {file.name}
@@ -3345,7 +3378,7 @@ export function CloudDashboard({
                                   </button>
                                 </div>
                               </td>
-                            </tr>
+                            </motion.tr>
                           );
                         })}
                       </tbody>
@@ -4197,14 +4230,24 @@ export function CloudDashboard({
         {dragMoveState && (
           <motion.div
             key="drag-move-ghost"
-            initial={{ opacity: 0, scale: 0.9 }}
+            initial={{
+              opacity: 0,
+              scale: 0.9,
+              x: dragMoveState.x + 14,
+              y: dragMoveState.y + 14,
+            }}
             animate={{
               opacity: 1,
               scale: 1,
               x: dragMoveState.x + 14,
               y: dragMoveState.y + 14,
             }}
-            exit={{ opacity: 0, scale: 0.88 }}
+            exit={{
+              opacity: 0,
+              scale: 0.88,
+              x: dragMoveState.x + 14,
+              y: dragMoveState.y + 14,
+            }}
             transition={{
               x: { type: "spring", stiffness: 550, damping: 36, mass: 0.45 },
               y: { type: "spring", stiffness: 550, damping: 36, mass: 0.45 },
