@@ -207,3 +207,34 @@ export function playPermanentDeleteSound(): void {
     // Ignore audio playback errors in restricted environments
   }
 }
+
+/**
+ * Plays a soft ascending chime when restoring items from the trash.
+ */
+export function playRestoreSound(): void {
+  try {
+    const ctx = getAudioContext();
+    if (!ctx) return;
+
+    const now = ctx.currentTime;
+    const notes = [392, 523.25]; // G4 -> C5
+    notes.forEach((freq, idx) => {
+      const start = now + idx * 0.05;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = "triangle";
+      osc.frequency.setValueAtTime(freq, start);
+
+      gain.gain.setValueAtTime(0.0001, start);
+      gain.gain.linearRampToValueAtTime(0.055, start + 0.012);
+      gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.13);
+
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(start);
+      osc.stop(start + 0.14);
+    });
+  } catch {
+    // Ignore audio playback errors in restricted environments
+  }
+}

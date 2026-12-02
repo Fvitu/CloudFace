@@ -93,6 +93,7 @@ import { useToast } from "./ToastProvider";
 import {
   playPermanentDeleteSound,
   playRedoSound,
+  playRestoreSound,
   playStarSound,
   playTrashSound,
   playUndoSound,
@@ -1188,6 +1189,8 @@ export function CloudDashboard({
     setSelectedIds(new Set());
     if (trashed) {
       playTrashSound();
+    } else {
+      playRestoreSound();
     }
     try {
       await persistManifest(
