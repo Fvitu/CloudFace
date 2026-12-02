@@ -2796,7 +2796,7 @@ export function CloudDashboard({
                                     className={`p-1.5 rounded-lg transition-opacity ${
                                       folder.starred
                                         ? "text-amber-400 opacity-100"
-                                        : "text-[#64748B] opacity-0 group-hover:opacity-100 hover:text-[#F1F5F9]"
+                                        : "text-[#64748B] opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto focus-visible:opacity-100 focus-visible:pointer-events-auto hover:text-[#F1F5F9]"
                                     }`}
                                   />
                                   <button
@@ -2814,7 +2814,7 @@ export function CloudDashboard({
                                       });
                                     }}
                                     aria-label="Editar carpeta"
-                                    className="cf-press cf-btn p-1.5 rounded-lg text-[#64748B] opacity-0 group-hover:opacity-100 hover:text-[#F1F5F9] transition-opacity cursor-pointer"
+                                    className="cf-press cf-btn p-1.5 rounded-lg text-[#64748B] opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto focus-visible:opacity-100 focus-visible:pointer-events-auto hover:text-[#F1F5F9] transition-opacity cursor-pointer"
                                   >
                                     <Pencil className="w-3.5 h-3.5 cf-icon-motion cf-icon-tilt" />
                                   </button>
@@ -2825,7 +2825,7 @@ export function CloudDashboard({
                                     className={`cf-press w-5 h-5 rounded-md border flex items-center justify-center transition-colors cursor-pointer ${
                                       isSelected
                                         ? "bg-blue-600 border-blue-500 text-white"
-                                        : "border-[#334155] text-transparent opacity-0 group-hover:opacity-100"
+                                        : "border-[#334155] text-transparent opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto focus-visible:opacity-100 focus-visible:pointer-events-auto"
                                     }`}
                                   >
                                     <Check className="w-3 h-3" />
