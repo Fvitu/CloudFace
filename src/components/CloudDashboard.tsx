@@ -135,7 +135,7 @@ interface CloudDashboardProps {
     manifest: VaultManifest;
   }) => Promise<void>;
   onVaultDeleted: (deletedRepoId: string, fallbackRepoId?: string) => Promise<void>;
-  onLockVault: () => void;
+  onLockVault: (repoId?: string) => void;
   onDisconnect: () => void;
 }
 
@@ -455,10 +455,15 @@ export function CloudDashboard({
     };
   }, [session.connected, session.repoId]);
 
-  const handleLock = useCallback(() => {
-    previewCache.clear();
-    onLockVault();
-  }, [previewCache, onLockVault]);
+  const handleLock = useCallback(
+    (repoId?: string) => {
+      if (!repoId || repoId === session.repoId) {
+        previewCache.clear();
+      }
+      onLockVault(repoId);
+    },
+    [previewCache, onLockVault, session.repoId]
+  );
 
   const handleDisconnectAll = useCallback(() => {
     previewCache.clear();
@@ -2911,10 +2916,29 @@ export function CloudDashboard({
                             <span className="flex items-center gap-1.5 shrink-0">
                               {isUnlockedInMemory ? (
                                 <span
-                                  title="Desbloqueada en memoria"
-                                  className="inline-flex items-center justify-center rounded-full bg-emerald-500/15 border border-emerald-500/30 p-0.5 text-emerald-400"
+                                  role="button"
+                                  tabIndex={0}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleLock(ds.id);
+                                  }}
+                                  onKeyDown={(e) => {
+                                    if (e.key === "Enter" || e.key === " ") {
+                                      e.preventDefault();
+                                      e.stopPropagation();
+                                      handleLock(ds.id);
+                                    }
+                                  }}
+                                  title={
+                                    isActive
+                                      ? `Bloquear bóveda (${formatShortcut("lock", isMac)})`
+                                      : `Bloquear ${ds.name}`
+                                  }
+                                  aria-label={`Bloquear ${ds.name}`}
+                                  className="group/lock inline-flex items-center justify-center rounded-full bg-emerald-500/15 border border-emerald-500/30 p-0.5 text-emerald-400 hover:bg-amber-500/20 hover:border-amber-500/40 hover:text-amber-400 transition-colors cursor-pointer"
                                 >
-                                  <Unlock className="w-2.5 h-2.5" />
+                                  <Unlock className="w-2.5 h-2.5 group-hover/lock:hidden" />
+                                  <Lock className="w-2.5 h-2.5 hidden group-hover/lock:block" />
                                 </span>
                               ) : (
                                 <span
@@ -3039,25 +3063,14 @@ export function CloudDashboard({
           </div>
         </div>
 
-        <div className="grid grid-cols-2 gap-2">
-          <button
-            type="button"
-            onClick={handleLock}
-            title={`Bloquear bóveda (${formatShortcut("lock", isMac)})`}
-            className="cf-press cf-btn flex items-center justify-center gap-1.5 rounded-lg border border-[#23293B] bg-[#151926] hover:bg-[#1C2233] px-2.5 py-1.5 text-xs font-medium text-[#CBD5E1] cursor-pointer"
-          >
-            <Lock className="w-3.5 h-3.5 text-amber-400 cf-icon-motion cf-icon-tilt" />
-            <span>Bloquear</span>
-          </button>
-          <button
-            type="button"
-            onClick={handleDisconnectAll}
-            className="cf-press cf-btn flex items-center justify-center gap-1.5 rounded-lg border border-[#23293B] bg-[#151926] hover:bg-red-500/15 hover:text-red-300 hover:border-red-500/30 px-2.5 py-1.5 text-xs font-medium text-[#94A3B8] cursor-pointer"
-          >
-            <LogOut className="w-3.5 h-3.5 cf-icon-motion cf-icon-right" />
-            <span>Salir</span>
-          </button>
-        </div>
+        <button
+          type="button"
+          onClick={handleDisconnectAll}
+          className="cf-press cf-btn w-full flex items-center justify-center gap-1.5 rounded-lg border border-[#23293B] bg-[#151926] hover:bg-red-500/15 hover:text-red-300 hover:border-red-500/30 px-2.5 py-1.5 text-xs font-medium text-[#94A3B8] cursor-pointer"
+        >
+          <LogOut className="w-3.5 h-3.5 cf-icon-motion cf-icon-right" />
+          <span>Salir</span>
+        </button>
       </div>
     </div>
   );

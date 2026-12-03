@@ -117,15 +117,24 @@ function CloudFaceShell() {
     []
   );
 
-  const handleLockVault = useCallback(async () => {
-    const activeRepoId =
-      state.status === "unlocked" ? state.session.repoId : undefined;
-    if (activeRepoId) {
-      unlockedVaultsRef.current.delete(activeRepoId);
+  const handleLockVault = useCallback(async (targetRepoId?: string) => {
+    const repoIdToLock =
+      targetRepoId ??
+      (state.status === "unlocked" ? state.session.repoId : undefined);
+    if (repoIdToLock) {
+      unlockedVaultsRef.current.delete(repoIdToLock);
     } else {
       unlockedVaultsRef.current.clear();
     }
     syncUnlockedIds();
+
+    if (
+      targetRepoId &&
+      state.status === "unlocked" &&
+      targetRepoId !== state.session.repoId
+    ) {
+      return;
+    }
 
     const nextRepoId = unlockedVaultsRef.current.keys().next().value as
       | string
