@@ -56,7 +56,7 @@ body {
 }
 
 /* Focus ring consistency for keyboard navigation */
-*:focus-visible {
+*:not(input):not(textarea):not(select):focus-visible {
   outline: 2px solid var(--accent-primary);
   outline-offset: 2px;
 }
