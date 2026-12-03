@@ -16,12 +16,17 @@ import {
   formatRelativeDate,
   getFileCategory,
 } from "@/lib/vault/formatters";
+import { getPreviewKind } from "@/lib/vault/document-preview";
 import {
   CachedDecryptedFile,
   DecryptedPreviewCache,
 } from "@/lib/vault/preview-cache";
 import { VaultFile } from "@/lib/vault/types";
 import { FileIcon } from "./FileIcon";
+import {
+  OfficeFirstPageThumbnail,
+  OfficeThumbKind,
+} from "./OfficeFirstPageThumbnail";
 import { StarButton } from "./StarButton";
 
 interface PdfFirstPageThumbnailProps {
@@ -172,6 +177,13 @@ export function FilePreviewThumbnailCard({
   const selKey = `file:${file.id}`;
   const cardRef = useRef<HTMLDivElement | null>(null);
   const category = getFileCategory(file.extension, file.mimeType);
+  const previewKind = getPreviewKind(file.extension, file.mimeType);
+  const isOfficeThumb =
+    previewKind === "docx" ||
+    previewKind === "odt" ||
+    previewKind === "rtf" ||
+    previewKind === "spreadsheet" ||
+    previewKind === "presentation";
 
   const [cached, setCached] = useState<CachedDecryptedFile | null>(() =>
     previewCache.get(file.blobId)
@@ -184,7 +196,8 @@ export function FilePreviewThumbnailCard({
     category === "image" ||
     category === "video" ||
     category === "pdf" ||
-    category === "code";
+    category === "code" ||
+    isOfficeThumb;
 
   // Observe visibility so offscreen files do not eagerly download
   useEffect(() => {
@@ -316,6 +329,14 @@ export function FilePreviewThumbnailCard({
             <PdfFirstPageThumbnail
               data={cached.plainBytes}
               fileName={file.name}
+            />
+          ) : cached && isOfficeThumb && cached.plainBytes ? (
+            <OfficeFirstPageThumbnail
+              kind={previewKind as OfficeThumbKind}
+              data={cached.plainBytes}
+              fileName={file.name}
+              extension={file.extension}
+              mimeType={file.mimeType}
             />
           ) : cached && category === "code" && cached.textSnippet !== undefined ? (
             <div className="w-full h-full p-3 bg-[#0B0E15] overflow-hidden flex flex-col justify-between">

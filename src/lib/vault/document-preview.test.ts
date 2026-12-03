@@ -97,6 +97,16 @@ describe("parseSpreadsheet", () => {
       ["CloudFace", "42"],
     ]);
     expect(result.sheets[0].rows[1][1].isNumeric).toBe(true);
+
+    const fastThumb = await parseSpreadsheet(new Uint8Array(buf), {
+      firstSheetOnly: true,
+      maxRows: 1,
+      maxCols: 1,
+    });
+    expect(fastThumb.sheets).toHaveLength(1);
+    expect(fastThumb.sheets[0].rows).toHaveLength(1);
+    expect(fastThumb.sheets[0].rows[0]).toHaveLength(1);
+    expect(fastThumb.sheets[0].rows[0][0].value).toBe("Nombre");
   });
 });
 

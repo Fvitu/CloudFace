@@ -1,11 +1,10 @@
 "use client";
 
-import React, { useEffect, useId, useRef, useState } from "react";
+import React, { useCallback, useEffect, useId, useRef, useState } from "react";
 import {
   ChevronLeft,
   ChevronRight,
   FileWarning,
-  PanelLeft,
   Presentation,
   StickyNote,
 } from "lucide-react";
@@ -867,7 +866,7 @@ function SlideElementView({ el }: { el: PptxElement }) {
   );
 }
 
-function SlideCanvas({
+export function SlideCanvas({
   slide,
   width,
   height,
@@ -907,6 +906,7 @@ export function PresentationViewer({
   onContentReady,
 }: PresentationViewerProps) {
   const stageRef = useRef<HTMLDivElement>(null);
+  const slideRefs = useRef<Array<HTMLDivElement | null>>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [presentation, setPresentation] = useState<PptxPresentation | null>(
@@ -914,8 +914,15 @@ export function PresentationViewer({
   );
   const [currentIdx, setCurrentIdx] = useState(0);
   const [showNotes, setShowNotes] = useState(false);
-  const [showSidebar, setShowSidebar] = useState(true);
   const [scale, setScale] = useState(0.65);
+
+  const scrollToSlide = useCallback((idx: number) => {
+    setCurrentIdx(idx);
+    const target = slideRefs.current[idx];
+    if (target) {
+      target.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -990,7 +997,42 @@ export function PresentationViewer({
     const observer = new ResizeObserver(updateScale);
     observer.observe(el);
     return () => observer.disconnect();
-  }, [presentation, showSidebar, showNotes]);
+  }, [presentation, showNotes]);
+
+  // Track which slide is currently most visible while scrolling
+  useEffect(() => {
+    const root = stageRef.current;
+    if (!root || !presentation) return;
+
+    const ratios = new Map<number, number>();
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          const idx = Number((entry.target as HTMLElement).dataset.slideIdx);
+          if (!Number.isNaN(idx)) {
+            ratios.set(idx, entry.intersectionRatio);
+          }
+        }
+        let bestIdx = -1;
+        let bestRatio = 0;
+        for (const [idx, ratio] of ratios) {
+          if (ratio > bestRatio) {
+            bestRatio = ratio;
+            bestIdx = idx;
+          }
+        }
+        if (bestIdx >= 0 && bestRatio > 0.15) {
+          setCurrentIdx(bestIdx);
+        }
+      },
+      { root, threshold: [0, 0.25, 0.5, 0.75, 1] }
+    );
+
+    for (const refEl of slideRefs.current) {
+      if (refEl) observer.observe(refEl);
+    }
+    return () => observer.disconnect();
+  }, [presentation, scale]);
 
   useEffect(() => {
     if (!presentation) return;
@@ -1000,15 +1042,15 @@ export function PresentationViewer({
       if (tag === "INPUT" || tag === "TEXTAREA") return;
       if (e.key === "ArrowDown" || e.key === "PageDown") {
         e.preventDefault();
-        setCurrentIdx((i) => Math.min(total - 1, i + 1));
+        scrollToSlide(Math.min(total - 1, currentIdx + 1));
       } else if (e.key === "ArrowUp" || e.key === "PageUp") {
         e.preventDefault();
-        setCurrentIdx((i) => Math.max(0, i - 1));
+        scrollToSlide(Math.max(0, currentIdx - 1));
       }
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [presentation]);
+  }, [presentation, currentIdx, scrollToSlide]);
 
   if (loading) {
     return (
@@ -1044,9 +1086,6 @@ export function PresentationViewer({
   const scaledW = Math.round(presentation.width * scale);
   const scaledH = Math.round(presentation.height * scale);
 
-  const thumbScale = 148 / presentation.width;
-  const thumbH = Math.round(presentation.height * thumbScale);
-
   return (
     <div
       onClick={(e) => e.stopPropagation()}
@@ -1055,20 +1094,6 @@ export function PresentationViewer({
       {/* Toolbar */}
       <div className="flex items-center justify-between gap-3 px-3.5 py-2 rounded-xl border border-[#23293B] bg-[#10131C]/90 backdrop-blur-xl shrink-0">
         <div className="flex items-center gap-2 text-xs text-[#94A3B8]">
-          {slides.length > 1 && (
-            <button
-              type="button"
-              onClick={() => setShowSidebar((s) => !s)}
-              title="Mostrar/ocultar miniaturas"
-              className={`cf-press cf-btn rounded-lg p-1.5 cursor-pointer ${
-                showSidebar
-                  ? "bg-orange-500/20 text-orange-300 border border-orange-500/30"
-                  : "border border-[#23293B] bg-[#151926] text-[#CBD5E1] hover:bg-[#1C2233]"
-              }`}
-            >
-              <PanelLeft className="w-3.5 h-3.5" />
-            </button>
-          )}
           <Presentation className="w-4 h-4 text-orange-400 shrink-0" />
           <span className="font-mono text-[#F1F5F9]">
             Diapositiva {currentIdx + 1} / {slides.length}
@@ -1093,7 +1118,7 @@ export function PresentationViewer({
           <button
             type="button"
             disabled={currentIdx === 0}
-            onClick={() => setCurrentIdx((i) => Math.max(0, i - 1))}
+            onClick={() => scrollToSlide(Math.max(0, currentIdx - 1))}
             aria-label="Diapositiva anterior"
             className="cf-press cf-btn rounded-lg border border-[#23293B] bg-[#151926] hover:bg-[#1C2233] disabled:opacity-40 p-1.5 text-[#CBD5E1] cursor-pointer"
           >
@@ -1103,7 +1128,7 @@ export function PresentationViewer({
             type="button"
             disabled={currentIdx === slides.length - 1}
             onClick={() =>
-              setCurrentIdx((i) => Math.min(slides.length - 1, i + 1))
+              scrollToSlide(Math.min(slides.length - 1, currentIdx + 1))
             }
             aria-label="Diapositiva siguiente"
             className="cf-press cf-btn rounded-lg border border-[#23293B] bg-[#151926] hover:bg-[#1C2233] disabled:opacity-40 p-1.5 text-[#CBD5E1] cursor-pointer"
@@ -1113,95 +1138,41 @@ export function PresentationViewer({
         </div>
       </div>
 
-      {/* Main PowerPoint Stage (Normal View: Left Thumbnails + Center Slide) */}
-      <div className="flex-1 min-h-0 flex rounded-2xl border border-slate-300/40 bg-[#E8EAED] overflow-hidden shadow-2xl">
-        {slides.length > 1 && showSidebar && (
-          <aside className="hidden md:flex w-48 shrink-0 flex-col gap-2.5 overflow-y-auto border-r border-slate-300/80 bg-[#F3F4F6] p-3 cf-paper-stage">
-            {slides.map((s, idx) => {
-              const active = idx === currentIdx;
-              return (
-                <button
-                  key={s.number}
-                  type="button"
-                  onClick={() => setCurrentIdx(idx)}
-                  className={`group flex items-start gap-2 rounded-lg p-1.5 text-left transition-all cursor-pointer ${
-                    active
-                      ? "bg-orange-50 ring-2 ring-[#D24726]"
-                      : "hover:bg-slate-200/70"
-                  }`}
-                >
-                  <span
-                    className={`w-4 text-right font-mono text-[10px] pt-0.5 shrink-0 ${
-                      active ? "text-[#D24726] font-bold" : "text-slate-500"
-                    }`}
-                  >
-                    {idx + 1}
-                  </span>
-                  <div
-                    style={{ width: 148, height: thumbH }}
-                    className="relative rounded overflow-hidden shadow-sm ring-1 ring-slate-900/15 bg-white shrink-0 pointer-events-none"
-                  >
-                    <SlideCanvas
-                      slide={s}
-                      width={presentation.width}
-                      height={presentation.height}
-                      scale={thumbScale}
-                    />
-                  </div>
-                </button>
-              );
-            })}
-          </aside>
-        )}
-
-        <div className="flex-1 min-w-0 min-h-0 flex flex-col">
-          <div
-            ref={stageRef}
-            className="cf-paper-stage flex-1 min-h-0 overflow-auto p-4 sm:p-6 flex items-center justify-center"
-          >
+      {/* Scrollable Vertical Slides Stage (no sidebar) */}
+      <div className="flex-1 min-h-0 flex flex-col rounded-2xl border border-slate-300/40 bg-[#E8EAED] overflow-hidden shadow-2xl">
+        <div
+          ref={stageRef}
+          className="cf-paper-stage flex-1 min-h-0 overflow-auto p-4 sm:p-6 flex flex-col items-center gap-6"
+        >
+          {slides.map((s, idx) => (
             <div
+              key={s.number}
+              ref={(el) => {
+                slideRefs.current[idx] = el;
+              }}
+              data-slide-idx={idx}
               style={{ width: scaledW, height: scaledH }}
               className="relative rounded-md overflow-hidden shadow-[0_4px_20px_rgba(15,23,42,0.18),0_1px_3px_rgba(15,23,42,0.12)] ring-1 ring-slate-900/10 shrink-0 bg-white"
             >
               <SlideCanvas
-                slide={slide}
+                slide={s}
                 width={presentation.width}
                 height={presentation.height}
                 scale={scale}
               />
             </div>
-          </div>
-
-          {showNotes && slide.notes && (
-            <div className="border-t border-slate-300 bg-[#F8FAFC] px-5 py-3 text-xs text-slate-700 whitespace-pre-wrap max-h-36 overflow-y-auto shrink-0">
-              <p className="font-semibold text-[#D24726] mb-1">
-                Notas del orador
-              </p>
-              {slide.notes}
-            </div>
-          )}
-        </div>
-      </div>
-
-      {/* Mobile Slide Strip */}
-      {slides.length > 1 && (
-        <div className="flex md:hidden items-center gap-1.5 overflow-x-auto px-1 py-0.5 shrink-0">
-          {slides.map((s, idx) => (
-            <button
-              key={s.number}
-              type="button"
-              onClick={() => setCurrentIdx(idx)}
-              className={`cf-press rounded-lg px-2.5 py-1 text-xs font-mono whitespace-nowrap cursor-pointer transition-colors ${
-                idx === currentIdx
-                  ? "bg-orange-600 text-white"
-                  : "border border-[#23293B] bg-[#10131C] text-[#94A3B8] hover:text-[#F1F5F9] hover:bg-[#1C2233]"
-              }`}
-            >
-              #{s.number}
-            </button>
           ))}
         </div>
-      )}
+
+        {showNotes && slide.notes && (
+          <div className="border-t border-slate-300 bg-[#F8FAFC] px-5 py-3 text-xs text-slate-700 whitespace-pre-wrap max-h-36 overflow-y-auto shrink-0">
+            <p className="font-semibold text-[#D24726] mb-1">
+              Notas del orador (Diapositiva {slide.number})
+            </p>
+            {slide.notes}
+          </div>
+        )}
+      </div>
     </div>
   );
 }

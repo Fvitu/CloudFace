@@ -432,7 +432,8 @@ interface OoxmlWorkbookExtras {
 }
 
 async function parseOoxmlWorkbookExtras(
-  bytes: Uint8Array
+  bytes: Uint8Array,
+  onlySheetName?: string
 ): Promise<OoxmlWorkbookExtras | null> {
   if (typeof DOMParser === "undefined") return null;
   let zip: JSZip;
@@ -715,6 +716,7 @@ async function parseOoxmlWorkbookExtras(
 
   for (const sheetEl of Array.from(wbDoc.getElementsByTagName("sheet"))) {
     const name = sheetEl.getAttribute("name");
+    if (onlySheetName && name !== onlySheetName) continue;
     const rId =
       sheetEl.getAttribute("r:id") ??
       sheetEl.getAttributeNS(
@@ -992,22 +994,28 @@ function hasNegativeRedFormat(z: unknown, val: unknown): boolean {
 }
 
 export async function parseSpreadsheet(
-  bytes: Uint8Array
+  bytes: Uint8Array,
+  options?: { firstSheetOnly?: boolean; maxRows?: number; maxCols?: number }
 ): Promise<SpreadsheetData> {
   const XLSX = await import("xlsx");
-  const [workbook, extras] = await Promise.all([
-    Promise.resolve(
-      XLSX.read(bytes, {
-        type: "array",
-        cellStyles: true,
-        cellFormula: true,
-        cellNF: true,
-      })
-    ),
-    parseOoxmlWorkbookExtras(bytes),
-  ]);
+  const workbook = XLSX.read(bytes, {
+    type: "array",
+    cellStyles: true,
+    cellFormula: !options?.firstSheetOnly,
+    cellNF: true,
+    sheetRows: options?.maxRows,
+    sheets: options?.firstSheetOnly ? 0 : undefined,
+  });
+  const firstSheetName = options?.firstSheetOnly ? workbook.SheetNames[0] : undefined;
+  const extras = await parseOoxmlWorkbookExtras(bytes, firstSheetName);
 
-  const sheets: SpreadsheetSheet[] = workbook.SheetNames.map((name) => {
+  const maxRows = options?.maxRows ?? MAX_PREVIEW_ROWS;
+  const maxCols = options?.maxCols ?? MAX_PREVIEW_COLS;
+  const targetNames = options?.firstSheetOnly
+    ? workbook.SheetNames.slice(0, 1)
+    : workbook.SheetNames;
+
+  const sheets: SpreadsheetSheet[] = targetNames.map((name) => {
     const sheet = workbook.Sheets[name];
     const sheetExtras = extras?.sheetsByName.get(name);
     const ref = sheet["!ref"];
@@ -1017,8 +1025,8 @@ export async function parseSpreadsheet(
 
     const totalRows = Math.max(0, range.e.r - range.s.r + 1);
     const totalCols = Math.max(0, range.e.c - range.s.c + 1);
-    const cappedRows = Math.min(totalRows, MAX_PREVIEW_ROWS);
-    const cappedCols = Math.min(totalCols, MAX_PREVIEW_COLS);
+    const cappedRows = Math.min(totalRows, maxRows);
+    const cappedCols = Math.min(totalCols, maxCols);
 
     const colMeta = sheet["!cols"] ?? [];
     const colWidths: number[] = Array.from({ length: cappedCols }, (_, c) => {

@@ -1583,7 +1583,8 @@ async function parseNodesRecursive(
 }
 
 export async function parsePptxPresentation(
-  bytes: Uint8Array
+  bytes: Uint8Array,
+  options?: { maxSlides?: number }
 ): Promise<PptxPresentation> {
   const JSZip = (await import("jszip")).default;
   const zip = await JSZip.loadAsync(bytes);
@@ -1710,9 +1711,14 @@ export async function parsePptxPresentation(
     return r;
   }
 
+  const targetSlidePaths =
+    options?.maxSlides && options.maxSlides > 0
+      ? slidePaths.slice(0, options.maxSlides)
+      : slidePaths;
+
   const slides: PptxSlide[] = [];
 
-  for (const slidePath of slidePaths) {
+  for (const slidePath of targetSlidePaths) {
     const slideNum = Number(slidePath.match(/slide(\d+)\.xml/i)?.[1] ?? 0);
     const slideDoc = (await getDoc(slidePath))!;
     const slideRels = await getRels(slidePath);
