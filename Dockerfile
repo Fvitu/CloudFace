@@ -20,9 +20,12 @@ ENV NEXT_TELEMETRY_DISABLED=1
 ENV NODE_OPTIONS="--max-old-space-size=256"
 ENV PORT=3000
 ENV HOSTNAME="0.0.0.0"
+ENV CLOUDFACE_TMP_DIR="/app/tmp"
 
 RUN addgroup --system --gid 1001 nodejs && \
-    adduser --system --uid 1001 nextjs
+    adduser --system --uid 1001 nextjs && \
+    mkdir -p /app/tmp && \
+    chown nextjs:nodejs /app/tmp
 
 COPY --from=builder /app/public ./public
 COPY --from=builder --chown=nextjs:nodejs /app/.next/standalone ./
