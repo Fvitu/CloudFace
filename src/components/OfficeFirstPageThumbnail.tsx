@@ -243,6 +243,7 @@ export function OfficeFirstPageThumbnail({
         </div>
       ) : (
         <>
+          <div className="w-full h-full flex items-center justify-center transition-transform duration-300 ease-[cubic-bezier(0.23,1,0.32,1)] group-hover:scale-[1.04]">
           {kind === "docx" && (
             <div
               className={`w-full h-full flex justify-center pt-2 overflow-hidden transition-opacity duration-200 ${
@@ -360,6 +361,7 @@ export function OfficeFirstPageThumbnail({
               />
             </div>
           )}
+          </div>
 
           {status === "loading" && (
             <div className="absolute inset-0 bg-[#0E121C] flex items-center justify-center">
