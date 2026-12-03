@@ -1,9 +1,18 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, type CSSProperties } from "react";
 import { Toaster } from "sonner";
 import { useOptionalSettings } from "./SettingsContext";
 import { setToastFilterMode } from "@/lib/toast";
+
+const toasterThemeVars = {
+  "--normal-bg": "#151926",
+  "--normal-bg-hover": "#1C2233",
+  "--normal-border": "#2A324B",
+  "--normal-border-hover": "#3B4769",
+  "--normal-text": "#F1F5F9",
+  "--border-radius": "12px",
+} as CSSProperties;
 
 export function SonnerToaster() {
   const settingsCtx = useOptionalSettings();
@@ -23,7 +32,17 @@ export function SonnerToaster() {
       duration={toastDurationMs}
       visibleToasts={4}
       gap={10}
+      style={toasterThemeVars}
       toastOptions={{
+        style: {
+          background: "rgba(21, 25, 38, 0.96)",
+          border: "1px solid #2A324B",
+          color: "#F1F5F9",
+          borderRadius: "12px",
+          backdropFilter: "blur(12px)",
+          boxShadow:
+            "0 18px 40px -12px rgba(0, 0, 0, 0.78), 0 0 0 1px rgba(59, 130, 246, 0.08)",
+        },
         classNames: {
           toast: "cf-sonner-toast",
           title: "cf-sonner-title",
