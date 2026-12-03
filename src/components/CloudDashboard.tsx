@@ -113,7 +113,7 @@ import { SettingsModal } from "./SettingsModal";
 import { useSettings } from "./SettingsContext";
 import { formatCommitTitle } from "@/lib/vault/settings";
 import { StarButton } from "./StarButton";
-import { useToast } from "./ToastProvider";
+import { toast } from "@/lib/toast";
 import {
   playPermanentDeleteSound,
   playRedoSound,
@@ -220,7 +220,6 @@ export function CloudDashboard({
   onLockVault,
   onDisconnect,
 }: CloudDashboardProps) {
-  const { notify } = useToast();
   const { settings } = useSettings();
   const [manifest, setManifest] = useState<VaultManifest>(initialManifest);
   const manifestRef = useRef<VaultManifest>(initialManifest);
@@ -611,17 +610,15 @@ export function CloudDashboard({
       ) {
         navigateTo("drive", null, { replace: true });
       }
-      notify({ type: "info", title: `Deshecho: ${entry.label}` });
+      toast.info(`Deshecho: ${entry.label}`);
     } catch (err: unknown) {
       historyRef.current = prevHistory;
       setHistory(prevHistory);
-      notify({
-        type: "error",
-        title: "Error al deshacer",
+      toast.error("Error al deshacer", {
         description: err instanceof Error ? err.message : "Error de red.",
       });
     }
-  }, [currentFolderId, navigateTo, notify, persistManifest, settings]);
+  }, [currentFolderId, navigateTo, persistManifest, settings]);
 
   const handleRedo = useCallback(async () => {
     const prevHistory = historyRef.current;
@@ -646,17 +643,15 @@ export function CloudDashboard({
       ) {
         navigateTo("drive", null, { replace: true });
       }
-      notify({ type: "info", title: `Rehecho: ${entry.label}` });
+      toast.info(`Rehecho: ${entry.label}`);
     } catch (err: unknown) {
       historyRef.current = prevHistory;
       setHistory(prevHistory);
-      notify({
-        type: "error",
-        title: "Error al rehacer",
+      toast.error("Error al rehacer", {
         description: err instanceof Error ? err.message : "Error de red.",
       });
     }
-  }, [currentFolderId, navigateTo, notify, persistManifest, settings]);
+  }, [currentFolderId, navigateTo, persistManifest, settings]);
 
   async function handleRefreshFromHf() {
     setSyncing(true);
@@ -673,15 +668,11 @@ export function CloudDashboard({
       onManifestChange(decrypted);
       historyRef.current = EMPTY_VAULT_HISTORY;
       setHistory(EMPTY_VAULT_HISTORY);
-      notify({
-        type: "success",
-        title: "Bóveda sincronizada",
+      toast.success("Bóveda sincronizada", {
         description: "Índice descifrado actualizado desde Hugging Face.",
       });
     } catch (err: unknown) {
-      notify({
-        type: "error",
-        title: "Error al sincronizar",
+      toast.error("Error al sincronizar", {
         description: err instanceof Error ? err.message : "Fallo de red.",
       });
     } finally {
@@ -843,9 +834,7 @@ export function CloudDashboard({
 
   function openCreateDatasetModal() {
     if (hasBusyTransfer) {
-      notify({
-        type: "info",
-        title: "Operación en curso",
+      toast.info("Operación en curso", {
         description:
           "Esperá a que terminen las subidas o sincronización antes de cambiar de dataset.",
       });
@@ -866,9 +855,7 @@ export function CloudDashboard({
       return;
     }
     if (hasBusyTransfer) {
-      notify({
-        type: "info",
-        title: "Operación en curso",
+      toast.info("Operación en curso", {
         description:
           "Esperá a que terminen las subidas o sincronización antes de cambiar de dataset.",
       });
@@ -882,17 +869,13 @@ export function CloudDashboard({
         if (switched) {
           previewCache.clear();
           setMobileNavOpen(false);
-          notify({
-            type: "success",
-            title: "Unidad cambiada",
+          toast.success("Unidad cambiada", {
             description: `Dataset activo: ${dataset.id}`,
           });
           return;
         }
       } catch (err: unknown) {
-        notify({
-          type: "error",
-          title: "No se pudo cambiar de unidad",
+        toast.error("No se pudo cambiar de unidad", {
           description: err instanceof Error ? err.message : "Error de red.",
         });
         return;
@@ -1019,13 +1002,14 @@ export function CloudDashboard({
       setDatasetPassword("");
       setDatasetConfirmPassword("");
       setModal({ type: "none" });
-      notify({
-        type: "success",
-        title: created.private
+      toast.success(
+        created.private
           ? "Dataset privado creado"
           : "Dataset público creado",
-        description: `Unidad activa: ${created.id}`,
-      });
+        {
+          description: `Unidad activa: ${created.id}`,
+        }
+      );
     } catch (err: unknown) {
       setDatasetError(
         err instanceof Error ? err.message : "Error al crear el dataset."
@@ -1149,9 +1133,7 @@ export function CloudDashboard({
       setDatasetPassword("");
       setDatasetConfirmPassword("");
       setModal({ type: "none" });
-      notify({
-        type: "success",
-        title: "Unidad desbloqueada",
+      toast.success("Unidad desbloqueada", {
         description: `Dataset activo: ${target.id}`,
       });
     } catch (err: unknown) {
@@ -1173,9 +1155,7 @@ export function CloudDashboard({
 
   function openDeleteDatasetModal(dataset: HfDatasetSummary) {
     if (hasBusyTransfer) {
-      notify({
-        type: "info",
-        title: "Operación en curso",
+      toast.info("Operación en curso", {
         description:
           "Esperá a que terminen las subidas o sincronización antes de eliminar un dataset.",
       });
@@ -1254,9 +1234,7 @@ export function CloudDashboard({
       setDatasetPassword("");
       setDeleteDatasetConfirmChecked(false);
       setModal({ type: "none" });
-      notify({
-        type: "success",
-        title: "Dataset eliminado",
+      toast.success("Dataset eliminado", {
         description: `Se eliminó permanentemente ${target.id}.`,
       });
       void refreshHfStorage();
@@ -1618,9 +1596,7 @@ export function CloudDashboard({
             t.id === taskId ? { ...t, stage: "error", error: msg } : t
           )
         );
-        notify({
-          type: "error",
-          title: `Error al subir ${file.name}`,
+        toast.error(`Error al subir ${file.name}`, {
           description: msg,
         });
       }
@@ -1641,20 +1617,18 @@ export function CloudDashboard({
           uploadedRecords.length === 1 ? "subir archivo" : "subir archivos"
         );
         highlightNewItem(uploadedRecords[uploadedRecords.length - 1].id);
-        notify({
-          type: "success",
-          title:
-            uploadedRecords.length === 1
-              ? "Archivo cifrado y subido"
-              : `${uploadedRecords.length} archivos cifrados y subidos`,
-          description: "Respaldo actualizado en tu repositorio de Hugging Face.",
-        });
+        toast.success(
+          uploadedRecords.length === 1
+            ? "Archivo cifrado y subido"
+            : `${uploadedRecords.length} archivos cifrados y subidos`,
+          {
+            description: "Respaldo actualizado en tu repositorio de Hugging Face.",
+          }
+        );
         void refreshHfStorage();
         void refreshDatasets();
       } catch (err: unknown) {
-        notify({
-          type: "error",
-          title: "Error al actualizar índice",
+        toast.error("Error al actualizar índice", {
           description:
             err instanceof Error ? err.message : "Intenta sincronizar.",
         });
@@ -1672,9 +1646,7 @@ export function CloudDashboard({
       let plainBytes = cached?.plainBytes;
 
       if (!plainBytes) {
-        notify({
-          type: "info",
-          title: "Descifrando archivo...",
+        toast.info("Descifrando archivo...", {
           description: file.name,
         });
         const entry = await previewCache.getOrLoad(file, masterKey);
@@ -1695,9 +1667,7 @@ export function CloudDashboard({
       a.remove();
       URL.revokeObjectURL(url);
     } catch (err: unknown) {
-      notify({
-        type: "error",
-        title: "Error al descargar",
+      toast.error("Error al descargar", {
         description:
           err instanceof Error ? err.message : "No se pudo descifrar.",
       });
@@ -1752,11 +1722,9 @@ export function CloudDashboard({
         formatCommitTitle(settings, "create_folder"),
         "crear carpeta"
       );
-      notify({ type: "success", title: "Carpeta creada", description: name });
+      toast.success("Carpeta creada", { description: name });
     } catch (err: unknown) {
-      notify({
-        type: "error",
-        title: "Error al crear carpeta",
+      toast.error("Error al crear carpeta", {
         description: err instanceof Error ? err.message : "Error de red.",
       });
     }
@@ -1839,11 +1807,9 @@ export function CloudDashboard({
         formatCommitTitle(settings, "rename_item"),
         "renombrar"
       );
-      notify({ type: "success", title: "Elemento actualizado" });
+      toast.success("Elemento actualizado");
     } catch (err: unknown) {
-      notify({
-        type: "error",
-        title: "Error al renombrar",
+      toast.error("Error al renombrar", {
         description: err instanceof Error ? err.message : "Error de red.",
       });
     }
@@ -1876,9 +1842,7 @@ export function CloudDashboard({
         "favorito"
       );
     } catch (err: unknown) {
-      notify({
-        type: "error",
-        title: "Error al actualizar favorito",
+      toast.error("Error al actualizar favorito", {
         description: err instanceof Error ? err.message : "Error de red.",
       });
     }
@@ -1918,14 +1882,9 @@ export function CloudDashboard({
         ),
         trashed ? "mover a papelera" : "restaurar"
       );
-      notify({
-        type: "info",
-        title: trashed ? "Movido a la papelera" : "Elementos restaurados",
-      });
+      toast.info(trashed ? "Movido a la papelera" : "Elementos restaurados");
     } catch (err: unknown) {
-      notify({
-        type: "error",
-        title: "Error al actualizar papelera",
+      toast.error("Error al actualizar papelera", {
         description: err instanceof Error ? err.message : "Error de red.",
       });
     }
@@ -2034,9 +1993,7 @@ export function CloudDashboard({
         }),
         formatCommitTitle(settings, "permanent_delete")
       );
-      notify({
-        type: "success",
-        title: "Eliminado definitivamente",
+      toast.success("Eliminado definitivamente", {
         description: "Los bloques cifrados fueron borrados de Hugging Face.",
       });
       if (blobIdsToDelete.length > 0) {
@@ -2044,9 +2001,7 @@ export function CloudDashboard({
         void refreshDatasets();
       }
     } catch (err: unknown) {
-      notify({
-        type: "error",
-        title: "Error al eliminar",
+      toast.error("Error al eliminar", {
         description: err instanceof Error ? err.message : "Error de red.",
       });
     }
@@ -2062,9 +2017,7 @@ export function CloudDashboard({
       targetId
     );
     if (!validation.valid) {
-      notify({
-        type: "error",
-        title: "Movimiento inválido",
+      toast.error("Movimiento inválido", {
         description: validation.error,
       });
       return false;
@@ -2093,12 +2046,10 @@ export function CloudDashboard({
         formatCommitTitle(settings, "move_items"),
         "mover"
       );
-      notify({ type: "success", title: "Elementos movidos" });
+      toast.success("Elementos movidos");
       return true;
     } catch (err: unknown) {
-      notify({
-        type: "error",
-        title: "Error al mover",
+      toast.error("Error al mover", {
         description: err instanceof Error ? err.message : "Error de red.",
       });
       return false;
@@ -2301,9 +2252,7 @@ export function CloudDashboard({
   function handleCopyItems(items: Array<{ kind: "file" | "folder"; id: string }>) {
     if (items.length === 0) return;
     setClipboard({ mode: "copy", items });
-    notify({
-      type: "info",
-      title: `${items.length} elemento(s) copiado(s)`,
+    toast.info(`${items.length} elemento(s) copiado(s)`, {
       description: `Usa ${formatShortcut("paste", isMac)} en una carpeta para pegar.`,
     });
   }
@@ -2311,9 +2260,7 @@ export function CloudDashboard({
   function handleCutItems(items: Array<{ kind: "file" | "folder"; id: string }>) {
     if (items.length === 0 || section === "trash") return;
     setClipboard({ mode: "cut", items });
-    notify({
-      type: "info",
-      title: `${items.length} elemento(s) cortado(s)`,
+    toast.info(`${items.length} elemento(s) cortado(s)`, {
       description: `Usa ${formatShortcut("paste", isMac)} en una carpeta para mover.`,
     });
   }
@@ -2321,9 +2268,7 @@ export function CloudDashboard({
   async function handlePasteItems() {
     if (!clipboard || clipboard.items.length === 0) return;
     if (section !== "drive") {
-      notify({
-        type: "error",
-        title: "No se puede pegar aquí",
+      toast.error("No se puede pegar aquí", {
         description: "Navega a Mi Nube para pegar elementos.",
       });
       return;
@@ -2337,9 +2282,7 @@ export function CloudDashboard({
         currentFolderId
       );
       if (!validation.valid) {
-        notify({
-          type: "error",
-          title: "No se pudo mover",
+        toast.error("No se pudo mover", {
           description: validation.error,
         });
         return;
@@ -2371,11 +2314,9 @@ export function CloudDashboard({
           "CloudFace: move items",
           "mover"
         );
-        notify({ type: "success", title: "Elementos movidos" });
+        toast.success("Elementos movidos");
       } catch (err: unknown) {
-        notify({
-          type: "error",
-          title: "Error al mover",
+        toast.error("Error al mover", {
           description: err instanceof Error ? err.message : "Error de red.",
         });
       }
@@ -2397,14 +2338,9 @@ export function CloudDashboard({
         formatCommitTitle(settings, "copy_items"),
         "pegar"
       );
-      notify({
-        type: "success",
-        title: `${createdKeys.length} elemento(s) pegado(s)`,
-      });
+      toast.success(`${createdKeys.length} elemento(s) pegado(s)`);
     } catch (err: unknown) {
-      notify({
-        type: "error",
-        title: "Error al pegar",
+      toast.error("Error al pegar", {
         description: err instanceof Error ? err.message : "Error de red.",
       });
     }
@@ -2443,9 +2379,7 @@ export function CloudDashboard({
         "favorito"
       );
     } catch (err: unknown) {
-      notify({
-        type: "error",
-        title: "Error al actualizar favorito",
+      toast.error("Error al actualizar favorito", {
         description: err instanceof Error ? err.message : "Error de red.",
       });
     }

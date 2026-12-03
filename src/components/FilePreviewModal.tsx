@@ -39,7 +39,7 @@ import { FluidImageViewer } from "./FluidImageViewer";
 import { PdfViewer } from "./PdfViewer";
 import { PresentationViewer } from "./PresentationViewer";
 import { SpreadsheetViewer } from "./SpreadsheetViewer";
-import { useToast } from "./ToastProvider";
+import { toast } from "@/lib/toast";
 
 interface FilePreviewModalProps {
   file: VaultFile;
@@ -84,7 +84,6 @@ function FilePreviewSession({
   onClose,
   onFileUpdated,
 }: FilePreviewSessionProps) {
-  const { notify } = useToast();
   const category = getFileCategory(file.extension, file.mimeType);
   const previewKind = getPreviewKind(file.extension, file.mimeType);
   const editable = isTextEditable(file.extension, file.mimeType);
@@ -273,15 +272,11 @@ function FilePreviewSession({
       await onFileUpdated(updatedFile, file.blobId);
       setOriginalText(textContent);
       setPlainBytes(encoded);
-      notify({
-        type: "success",
-        title: "Archivo guardado y re-cifrado",
+      toast.success("Archivo guardado y re-cifrado", {
         description: `${file.name} se actualizó en Hugging Face.`,
       });
     } catch (err: unknown) {
-      notify({
-        type: "error",
-        title: "Error al guardar",
+      toast.error("Error al guardar", {
         description:
           err instanceof Error ? err.message : "No se pudo guardar el cambio.",
       });

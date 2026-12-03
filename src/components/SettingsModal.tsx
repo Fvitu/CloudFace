@@ -60,7 +60,7 @@ import {
 } from "@/lib/vault/types";
 import { CustomSlider, CustomSwitch } from "./CustomControls";
 import { useSettings } from "./SettingsContext";
-import { useToast } from "./ToastProvider";
+import { toast } from "@/lib/toast";
 
 export type SettingsTabId =
   | "repos"
@@ -165,7 +165,6 @@ export function SettingsModal({
   onDisconnect,
 }: SettingsModalProps) {
   const { settings, updateSettings, resetSettings } = useSettings();
-  const { notify } = useToast();
 
   const [activeTab, setActiveTab] = useState<SettingsTabId>("repos");
 
@@ -330,9 +329,7 @@ export function SettingsModal({
         void loadUsage(newId);
       }
 
-      notify({
-        type: "success",
-        title: "Repositorio renombrado",
+      toast.success("Repositorio renombrado", {
         description: `${oldId} → ${newId}`,
       });
     } catch (err: unknown) {
@@ -366,13 +363,14 @@ export function SettingsModal({
       }
       onRepoVisibilityChanged(selectedRepoId, targetPrivate);
       await Promise.all([onRefreshDatasets(), onRefreshStorage()]);
-      notify({
-        type: "success",
-        title: targetPrivate
+      toast.success(
+        targetPrivate
           ? "Repositorio marcado como privado"
           : "Repositorio marcado como público",
-        description: selectedRepoId,
-      });
+        {
+          description: selectedRepoId,
+        }
+      );
     } catch (err: unknown) {
       setRepoError(
         err instanceof Error
@@ -403,9 +401,7 @@ export function SettingsModal({
     a.click();
     a.remove();
     URL.revokeObjectURL(url);
-    notify({
-      type: "success",
-      title: "Índice exportado",
+    toast.success("Índice exportado", {
       description: "Se descargó una copia JSON local del catálogo descifrado.",
     });
   }
@@ -546,9 +542,7 @@ export function SettingsModal({
                   DEFAULT_APP_SETTINGS.explorer.defaultSortField,
                   DEFAULT_APP_SETTINGS.explorer.defaultSortDir
                 );
-                notify({
-                  type: "info",
-                  title: "Preferencias restablecidas",
+                toast.info("Preferencias restablecidas", {
                   description: "Se restauraron los valores predeterminados.",
                 });
               }}
@@ -1429,9 +1423,7 @@ export function SettingsModal({
                     <button
                       type="button"
                       onClick={() =>
-                        notify({
-                          type: "success",
-                          title: "Notificación de prueba",
+                        toast.success("Notificación de prueba", {
                           description:
                             "Así se muestran los avisos con tu configuración actual.",
                         })
@@ -1640,9 +1632,7 @@ export function SettingsModal({
                           settings.explorer.defaultSortField,
                           settings.explorer.defaultSortDir
                         );
-                        notify({
-                          type: "success",
-                          title: "Vista aplicada",
+                        toast.success("Vista aplicada", {
                           description: "Se actualizó el explorador actual.",
                         });
                       }}
@@ -1781,9 +1771,7 @@ export function SettingsModal({
                       disabled={previewCacheCount === 0}
                       onClick={() => {
                         onClearPreviewCache();
-                        notify({
-                          type: "info",
-                          title: "Caché limpiada",
+                        toast.info("Caché limpiada", {
                           description: "Se liberaron las vistas previas descifradas de RAM.",
                         });
                       }}

@@ -6,7 +6,7 @@ import { Cloud } from "lucide-react";
 import { HfSessionInfo, VaultManifest, VaultMeta } from "@/lib/vault/types";
 import { CloudDashboard } from "./CloudDashboard";
 import { SettingsProvider } from "./SettingsContext";
-import { ToastProvider } from "./ToastProvider";
+import { SonnerToaster } from "./SonnerToaster";
 import { VaultSetupScreen } from "./VaultSetupScreen";
 
 interface UnlockedVaultRecord {
@@ -380,9 +380,8 @@ export function CloudFaceApp() {
   return (
     <MotionConfig reducedMotion="user">
       <SettingsProvider>
-        <ToastProvider>
-          <CloudFaceShell />
-        </ToastProvider>
+        <SonnerToaster />
+        <CloudFaceShell />
       </SettingsProvider>
     </MotionConfig>
   );

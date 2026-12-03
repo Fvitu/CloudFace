@@ -15,7 +15,7 @@ import {
   ZipEntryInfo,
 } from "@/lib/vault/document-preview";
 import { formatBytes } from "@/lib/vault/formatters";
-import { useToast } from "./ToastProvider";
+import { toast } from "@/lib/toast";
 
 interface ArchiveViewerProps {
   data: Uint8Array;
@@ -23,7 +23,6 @@ interface ArchiveViewerProps {
 }
 
 export function ArchiveViewer({ data, fileName }: ArchiveViewerProps) {
-  const { notify } = useToast();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [entries, setEntries] = useState<ZipEntryInfo[]>([]);
@@ -92,9 +91,7 @@ export function ArchiveViewer({ data, fileName }: ArchiveViewerProps) {
       a.remove();
       URL.revokeObjectURL(url);
     } catch (err: unknown) {
-      notify({
-        type: "error",
-        title: "Error al extraer archivo",
+      toast.error("Error al extraer archivo", {
         description:
           err instanceof Error
             ? err.message

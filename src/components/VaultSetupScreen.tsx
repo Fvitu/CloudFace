@@ -45,7 +45,7 @@ import {
   VaultManifest,
   VaultMeta,
 } from "@/lib/vault/types";
-import { useToast } from "./ToastProvider";
+import { toast } from "@/lib/toast";
 import { CustomSelect } from "./CustomSelect";
 
 interface VaultSetupScreenProps {
@@ -150,8 +150,6 @@ export function VaultSetupScreen({
   onSessionChange,
   onUnlocked,
 }: VaultSetupScreenProps) {
-  const { notify } = useToast();
-
   // Step 1: HF Connection
   const [token, setToken] = useState("");
   const [showToken, setShowToken] = useState(false);
@@ -337,15 +335,16 @@ export function VaultSetupScreen({
         throw new Error(data.error ?? "Error al conectar con Hugging Face.");
       }
       setToken("");
-      notify({
-        type: "success",
-        title: data.isNewRepo
+      toast.success(
+        data.isNewRepo
           ? data.repoPrivate === false
             ? "Repositorio público creado"
             : "Repositorio privado creado"
           : "Conectado a Hugging Face",
-        description: `Repositorio activo: ${data.repoId}`,
-      });
+        {
+          description: `Repositorio activo: ${data.repoId}`,
+        }
+      );
       onSessionChange({
         connected: true,
         username: data.username,
@@ -442,9 +441,7 @@ export function VaultSetupScreen({
         remoteVaultEncRef.current = null;
         encPrefetchRef.current = null;
         setPassword("");
-        notify({
-          type: "success",
-          title: "Bóveda desbloqueada",
+        toast.success("Bóveda desbloqueada", {
           description: `${manifest.files.length} archivos y ${manifest.folders.length} carpetas descifradas localmente.`,
         });
         onUnlocked({ key, meta: remoteMeta, manifest });
@@ -487,9 +484,7 @@ export function VaultSetupScreen({
 
         setPassword("");
         setConfirmPassword("");
-        notify({
-          type: "success",
-          title: "Bóveda E2EE creada",
+        toast.success("Bóveda E2EE creada", {
           description: "Tu clave AES-256-GCM se derivó solo en tu navegador.",
         });
         onUnlocked({ key, meta, manifest });
