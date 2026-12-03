@@ -122,19 +122,44 @@ export function printTextDocument(text: string, title: string): void {
 }
 
 /**
- * Prints a sanitized HTML document (e.g. converted DOCX/ODT) locally.
+ * Prints a sanitized HTML document (e.g. converted DOCX/ODT/RTF/XLSX/PPTX) locally.
  */
-export function printHtmlDocument(html: string, title: string): void {
+export function printHtmlDocument(
+  html: string,
+  title: string,
+  options?: { extraCss?: string; rawDocument?: boolean }
+): void {
   const { iframe, scheduleCleanup } = createHiddenPrintFrame();
 
   iframe.onload = () => {
     window.setTimeout(() => {
       iframe.contentWindow?.focus();
       iframe.contentWindow?.print();
-    }, 80);
+    }, 100);
   };
 
-  iframe.srcdoc = `<!doctype html>
+  if (options?.rawDocument) {
+    iframe.srcdoc = `<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <title>${escapeHtml(title)}</title>
+    <style>
+      @page { margin: 0; }
+      html, body {
+        margin: 0;
+        padding: 0;
+        background: #ffffff;
+        color: #000000;
+        color-scheme: light;
+      }
+      ${options.extraCss ?? ""}
+    </style>
+  </head>
+  <body>${html}</body>
+</html>`;
+  } else {
+    iframe.srcdoc = `<!doctype html>
 <html lang="es">
   <head>
     <meta charset="utf-8" />
@@ -144,7 +169,8 @@ export function printHtmlDocument(html: string, title: string): void {
         margin: 28px;
         color: #0f172a;
         background: #ffffff;
-        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        color-scheme: light;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Calibri", sans-serif;
         font-size: 13px;
         line-height: 1.6;
       }
@@ -152,10 +178,12 @@ export function printHtmlDocument(html: string, title: string): void {
       th, td { border: 1px solid #cbd5e1; padding: 6px 8px; text-align: left; }
       th { background: #f1f5f9; }
       img { max-width: 100%; height: auto; }
+      ${options?.extraCss ?? ""}
     </style>
   </head>
   <body>${html}</body>
 </html>`;
+  }
 
   scheduleCleanup();
 }

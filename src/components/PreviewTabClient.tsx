@@ -40,6 +40,7 @@ export function PreviewTabClient() {
   const [docPrintContent, setDocPrintContent] = useState<{
     html?: string;
     text?: string;
+    rawDocument?: boolean;
   } | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
@@ -142,7 +143,7 @@ export function PreviewTabClient() {
   );
 
   const handleDocContentReady = useCallback(
-    (content: { html?: string; text?: string }) => {
+    (content: { html?: string; text?: string; rawDocument?: boolean }) => {
       setDocPrintContent(content);
     },
     []
@@ -176,7 +177,9 @@ export function PreviewTabClient() {
     } else if (editable) {
       printTextDocument(textContent, fileName);
     } else if (docPrintContent?.html) {
-      printHtmlDocument(docPrintContent.html, fileName);
+      printHtmlDocument(docPrintContent.html, fileName, {
+        rawDocument: docPrintContent.rawDocument,
+      });
     } else if (docPrintContent?.text !== undefined) {
       printTextDocument(docPrintContent.text, fileName);
     }
@@ -310,9 +313,17 @@ export function PreviewTabClient() {
                 onContentReady={handleDocContentReady}
               />
             ) : previewKind === "spreadsheet" ? (
-              <SpreadsheetViewer data={bytes} fileName={fileName} />
+              <SpreadsheetViewer
+                data={bytes}
+                fileName={fileName}
+                onContentReady={handleDocContentReady}
+              />
             ) : previewKind === "presentation" ? (
-              <PresentationViewer data={bytes} fileName={fileName} />
+              <PresentationViewer
+                data={bytes}
+                fileName={fileName}
+                onContentReady={handleDocContentReady}
+              />
             ) : previewKind === "archive" ? (
               <ArchiveViewer data={bytes} fileName={fileName} />
             ) : (

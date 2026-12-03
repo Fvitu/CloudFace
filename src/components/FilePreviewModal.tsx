@@ -115,10 +115,11 @@ function FilePreviewSession({
   const [docPrintContent, setDocPrintContent] = useState<{
     html?: string;
     text?: string;
+    rawDocument?: boolean;
   } | null>(null);
 
   const handleDocContentReady = useCallback(
-    (content: { html?: string; text?: string }) => {
+    (content: { html?: string; text?: string; rawDocument?: boolean }) => {
       setDocPrintContent(content);
     },
     []
@@ -207,7 +208,9 @@ function FilePreviewSession({
     } else if (editable) {
       printTextDocument(textContent, file.name);
     } else if (docPrintContent?.html) {
-      printHtmlDocument(docPrintContent.html, file.name);
+      printHtmlDocument(docPrintContent.html, file.name, {
+        rawDocument: docPrintContent.rawDocument,
+      });
     } else if (docPrintContent?.text !== undefined) {
       printTextDocument(docPrintContent.text, file.name);
     }
@@ -548,12 +551,14 @@ function FilePreviewSession({
                 key={file.blobId}
                 data={plainBytes}
                 fileName={file.name}
+                onContentReady={handleDocContentReady}
               />
             ) : previewKind === "presentation" && plainBytes ? (
               <PresentationViewer
                 key={file.blobId}
                 data={plainBytes}
                 fileName={file.name}
+                onContentReady={handleDocContentReady}
               />
             ) : previewKind === "archive" && plainBytes ? (
               <ArchiveViewer

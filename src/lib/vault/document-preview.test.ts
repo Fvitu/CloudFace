@@ -4,10 +4,12 @@ import * as XLSX from "xlsx";
 import {
   extractZipEntryBytes,
   getPreviewKind,
+  parseRtfToHtml,
   parseRtfToText,
   parseSpreadsheet,
   parseZipEntries,
 } from "./document-preview";
+import { lengthToPx } from "./odt-parser";
 
 describe("getPreviewKind", () => {
   it("classifies office, archive, and text extensions accurately", () => {
@@ -41,6 +43,39 @@ describe("parseRtfToText", () => {
     const rtf = "{\\rtf1\\uc1\\u243?la}";
     const bytes = new TextEncoder().encode(rtf);
     expect(parseRtfToText(bytes)).toBe("óla");
+  });
+});
+
+describe("parseRtfToHtml", () => {
+  it("preserves bold, italic, font size, colors, alignment, and tables", () => {
+    const rtf =
+      "{\\rtf1\\ansi{\\fonttbl{\\f0 Calibri;}}{\\colortbl;\\red255\\green0\\blue0;}\\pard\\qc\\f0\\fs28\\b Título\\b0 \\cf1\\i Rojo\\i0\\par\\trowd\\intbl Celda 1\\cell Celda 2\\cell\\row}";
+    const bytes = new TextEncoder().encode(rtf);
+    const html = parseRtfToHtml(bytes);
+    expect(html).toContain("text-align:center");
+    expect(html).toContain("font-weight:700");
+    expect(html).toContain("font-style:italic");
+    expect(html).toContain("font-size:14pt");
+    expect(html).toContain("color:rgb(255,0,0)");
+    expect(html).toContain("<table>");
+    expect(html).toContain("<td>");
+    expect(html).toContain("Celda 1");
+    expect(html).toContain("Celda 2");
+  });
+
+  it("decodes Windows-1252 smart punctuation", () => {
+    const rtf = "{\\rtf1\\ansi \\'93Hola\\'94 \\'97 Mundo}";
+    const bytes = new TextEncoder().encode(rtf);
+    const html = parseRtfToHtml(bytes);
+    expect(html).toContain("“Hola” — Mundo");
+  });
+});
+
+describe("lengthToPx", () => {
+  it("converts ODF CSS lengths to 96dpi pixels", () => {
+    expect(Math.round(lengthToPx("1in"))).toBe(96);
+    expect(Math.round(lengthToPx("210mm"))).toBe(794);
+    expect(Math.round(lengthToPx("72pt"))).toBe(96);
   });
 });
 

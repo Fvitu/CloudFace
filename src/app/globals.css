@@ -169,23 +169,73 @@ select:focus-visible {
   animation: cf-shimmer 1.35s var(--ease-in-out) infinite;
 }
 
+/* Authentic Word / Writer / Excel light paper surfaces (never dark mode) */
+.cf-paper-stage {
+  background-color: #e8eaed;
+  color-scheme: light;
+}
+
+.cf-paper-stage::-webkit-scrollbar-thumb {
+  background: #cbd5e1;
+}
+
+.cf-paper-stage::-webkit-scrollbar-thumb:hover {
+  background: #94a3b8;
+}
+
+.cf-docx-host .cf-docx-wrapper {
+  background: transparent !important;
+  padding: 24px 16px 32px !important;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 24px;
+  color-scheme: light;
+}
+
+.cf-docx-host .cf-docx-wrapper > section.cf-docx {
+  background: #ffffff !important;
+  color: #000000 !important;
+  box-shadow:
+    0 1px 3px rgba(15, 23, 42, 0.12),
+    0 10px 28px -4px rgba(15, 23, 42, 0.14) !important;
+  outline: 1px solid rgba(15, 23, 42, 0.08);
+  margin-bottom: 0 !important;
+  color-scheme: light;
+}
+
+/* Protect docx-preview inline images & SVG drawings from Tailwind Preflight block rule */
+.cf-docx-host .cf-docx img,
+.cf-docx-host .cf-docx svg {
+  display: inline-block;
+  vertical-align: baseline;
+}
+
+.cf-docx-host .cf-docx table {
+  border-collapse: collapse;
+}
+
 .cf-doc-prose {
-  font-family: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
-  line-height: 1.65;
+  font-family: Calibri, "Segoe UI", var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+  color: #111827;
+  line-height: 1.5;
   word-break: break-word;
+  color-scheme: light;
 }
 
 .cf-doc-prose h1 {
-  font-size: 1.75em;
+  font-size: 1.85em;
   font-weight: 700;
-  margin: 0.75em 0 0.45em;
+  color: #1e3a8a;
+  margin: 0.75em 0 0.4em;
   line-height: 1.25;
 }
 
 .cf-doc-prose h2 {
   font-size: 1.4em;
   font-weight: 600;
-  margin: 0.9em 0 0.4em;
+  color: #1e40af;
+  margin: 0.85em 0 0.35em;
   line-height: 1.3;
 }
 
@@ -193,17 +243,18 @@ select:focus-visible {
 .cf-doc-prose h4 {
   font-size: 1.15em;
   font-weight: 600;
-  margin: 0.75em 0 0.35em;
+  color: #1f2937;
+  margin: 0.7em 0 0.3em;
 }
 
 .cf-doc-prose p {
-  margin: 0.55em 0;
+  margin: 0.35em 0;
 }
 
 .cf-doc-prose ul,
 .cf-doc-prose ol {
-  margin: 0.6em 0;
-  padding-left: 1.5em;
+  margin: 0.5em 0;
+  padding-left: 1.6em;
 }
 
 .cf-doc-prose ul {
@@ -215,14 +266,14 @@ select:focus-visible {
 }
 
 .cf-doc-prose li {
-  margin: 0.25em 0;
+  margin: 0.2em 0;
 }
 
 .cf-doc-prose table {
   width: 100%;
   border-collapse: collapse;
-  margin: 1em 0;
-  font-size: 0.9em;
+  margin: 0.85em 0;
+  font-size: 0.92em;
 }
 
 .cf-doc-prose th,
@@ -238,36 +289,41 @@ select:focus-visible {
   font-weight: 600;
 }
 
-.cf-doc-prose-dark th,
-.cf-doc-prose-dark td {
-  border-color: #23293b;
-}
-
-.cf-doc-prose-dark th {
-  background-color: #1c2233;
-}
-
 .cf-doc-prose a {
   color: #2563eb;
   text-decoration: underline;
 }
 
-.cf-doc-prose-dark a {
-  color: #60a5fa;
-}
-
 .cf-doc-prose img {
+  display: inline-block;
   max-width: 100%;
   height: auto;
-  border-radius: 0.5rem;
-  margin: 0.75em 0;
+  margin: 0.5em 0;
 }
 
 .cf-doc-prose blockquote {
-  border-left: 3px solid #3b82f6;
+  border-left: 3px solid #2563eb;
   padding-left: 0.9em;
   margin: 0.75em 0;
-  opacity: 0.85;
+  color: #374151;
+}
+
+.cf-doc-prose hr.cf-odt-page-break {
+  border: 0;
+  border-top: 2px dashed #cbd5e1;
+  margin: 2em -24px;
+}
+
+.cf-excel-grid-scroll {
+  color-scheme: light;
+}
+
+.cf-excel-grid-scroll::-webkit-scrollbar-thumb {
+  background: #cbd5e1;
+}
+
+.cf-excel-grid-scroll::-webkit-scrollbar-thumb:hover {
+  background: #94a3b8;
 }
 
 /* Sonner toast notifications (CloudFace Obsidian & Sapphire theme) */
