@@ -612,7 +612,14 @@ export function CloudDashboard({
     const trashCount =
       manifest.files.filter((f) => f.trashed).length +
       manifest.folders.filter((f) => f.trashed).length;
-    const totalBytes = activeFiles.reduce((acc, f) => acc + f.size, 0);
+    const seenBlobs = new Set<string>();
+    let totalBytes = 0;
+    for (const f of activeFiles) {
+      if (!seenBlobs.has(f.blobId)) {
+        seenBlobs.add(f.blobId);
+        totalBytes += f.size;
+      }
+    }
     return {
       activeCount: activeFiles.length,
       totalBytes,
