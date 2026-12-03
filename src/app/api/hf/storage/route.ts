@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { toFriendlyApiErrorResponse } from "@/lib/server/api-error";
 import { getHfSession } from "@/lib/server/session";
 import { getHfAccountStorage } from "@/lib/server/hf-client";
 
@@ -21,13 +22,10 @@ export async function GET() {
       headers: { "Cache-Control": "no-store" },
     });
   } catch (err: unknown) {
-    const message =
-      err instanceof Error
-        ? err.message
-        : "No se pudo obtener el almacenamiento de Hugging Face.";
-    return NextResponse.json(
-      { error: message },
-      { status: 502, headers: { "Cache-Control": "no-store" } }
+    return toFriendlyApiErrorResponse(
+      err,
+      "No se pudo obtener el almacenamiento de Hugging Face.",
+      { defaultStatus: 502, headers: { "Cache-Control": "no-store" } }
     );
   }
 }

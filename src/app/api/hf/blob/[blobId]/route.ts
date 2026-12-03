@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { toFriendlyApiErrorResponse } from "@/lib/server/api-error";
 import { deleteRepoFiles, downloadRepoFile } from "@/lib/server/hf-client";
 import { getHfSession } from "@/lib/server/session";
 import { UUID_REGEX } from "@/lib/vault/types";
@@ -39,9 +40,7 @@ export async function GET(_request: Request, context: RouteContext) {
 
     return new NextResponse(blob.stream(), { status: 200, headers });
   } catch (err: unknown) {
-    const message =
-      err instanceof Error ? err.message : "Error al descargar el archivo";
-    return NextResponse.json({ error: message }, { status: 500 });
+    return toFriendlyApiErrorResponse(err, "Error al descargar el archivo.");
   }
 }
 
@@ -73,8 +72,6 @@ export async function DELETE(request: Request, context: RouteContext) {
     );
     return NextResponse.json({ ok: true });
   } catch (err: unknown) {
-    const message =
-      err instanceof Error ? err.message : "Error al eliminar el archivo";
-    return NextResponse.json({ error: message }, { status: 500 });
+    return toFriendlyApiErrorResponse(err, "Error al eliminar el archivo.");
   }
 }

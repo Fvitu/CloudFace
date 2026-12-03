@@ -45,6 +45,7 @@ import {
   VaultManifest,
   VaultMeta,
 } from "@/lib/vault/types";
+import { getFriendlyErrorMessage } from "@/lib/errors";
 import { toast } from "@/lib/toast";
 import { CustomSelect } from "./CustomSelect";
 
@@ -353,7 +354,7 @@ export function VaultSetupScreen({
       });
     } catch (err: unknown) {
       setErrorMsg(
-        err instanceof Error ? err.message : "Error al conectar con Hugging Face."
+        getFriendlyErrorMessage(err, "Error al conectar con Hugging Face.")
       );
     } finally {
       setConnecting(false);
@@ -496,9 +497,7 @@ export function VaultSetupScreen({
         );
       } else {
         setErrorMsg(
-          err instanceof Error
-            ? err.message
-            : "Error al desbloquear la bóveda."
+          getFriendlyErrorMessage(err, "Error al desbloquear la bóveda.")
         );
       }
     } finally {

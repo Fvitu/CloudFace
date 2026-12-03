@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { toFriendlyApiErrorResponse } from "@/lib/server/api-error";
 import { uploadRepoFiles } from "@/lib/server/hf-client";
 import { getHfSession } from "@/lib/server/session";
 import { UUID_REGEX } from "@/lib/vault/types";
@@ -42,8 +43,6 @@ export async function POST(request: Request) {
 
     return NextResponse.json({ ok: true, blobId });
   } catch (err: unknown) {
-    const message =
-      err instanceof Error ? err.message : "Error al subir el archivo cifrado";
-    return NextResponse.json({ error: message }, { status: 500 });
+    return toFriendlyApiErrorResponse(err, "Error al subir el archivo cifrado.");
   }
 }

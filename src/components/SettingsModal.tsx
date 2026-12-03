@@ -60,6 +60,7 @@ import {
 } from "@/lib/vault/types";
 import { CustomSlider, CustomSwitch } from "./CustomControls";
 import { useSettings } from "./SettingsContext";
+import { getFriendlyErrorMessage } from "@/lib/errors";
 import { toast } from "@/lib/toast";
 
 export type SettingsTabId =
@@ -213,9 +214,10 @@ export function SettingsModal({
       setNowMs(Date.now());
     } catch (err: unknown) {
       setUsageError(
-        err instanceof Error
-          ? err.message
-          : "No se pudo obtener el estado de API de Hugging Face."
+        getFriendlyErrorMessage(
+          err,
+          "No se pudo obtener el estado de API de Hugging Face."
+        )
       );
     } finally {
       setUsageLoading(false);
@@ -243,9 +245,10 @@ export function SettingsModal({
       } catch (err: unknown) {
         if (active) {
           setUsageError(
-            err instanceof Error
-              ? err.message
-              : "No se pudo obtener el estado de API de Hugging Face."
+            getFriendlyErrorMessage(
+              err,
+              "No se pudo obtener el estado de API de Hugging Face."
+            )
           );
         }
       } finally {
@@ -334,7 +337,7 @@ export function SettingsModal({
       });
     } catch (err: unknown) {
       setRepoError(
-        err instanceof Error ? err.message : "Error al renombrar repositorio."
+        getFriendlyErrorMessage(err, "Error al renombrar repositorio.")
       );
     } finally {
       setRenamingBusy(false);
@@ -373,9 +376,10 @@ export function SettingsModal({
       );
     } catch (err: unknown) {
       setRepoError(
-        err instanceof Error
-          ? err.message
-          : "Error al cambiar visibilidad del repositorio."
+        getFriendlyErrorMessage(
+          err,
+          "Error al cambiar visibilidad del repositorio."
+        )
       );
     } finally {
       setVisibilityBusy(false);

@@ -1,6 +1,7 @@
 "use client";
 
 import { toast as sonnerToast, type ExternalToast } from "sonner";
+import { getFriendlyErrorMessage } from "./errors";
 import type { ToastFilterMode } from "./vault/settings";
 
 let activeToastMode: ToastFilterMode = "all";
@@ -22,7 +23,17 @@ export const toast = {
     return sonnerToast.success(message, data);
   },
   error(message: string, data?: ExternalToast) {
-    return sonnerToast.error(message, data);
+    const sanitizedData =
+      data && typeof data.description === "string"
+        ? {
+            ...data,
+            description: getFriendlyErrorMessage(
+              data.description,
+              "Ocurrió un error inesperado. Intentá de nuevo."
+            ),
+          }
+        : data;
+    return sonnerToast.error(message, sanitizedData);
   },
   info(message: string, data?: ExternalToast) {
     if (activeToastMode !== "all") return;

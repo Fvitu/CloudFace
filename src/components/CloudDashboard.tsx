@@ -113,6 +113,7 @@ import { SettingsModal } from "./SettingsModal";
 import { useSettings } from "./SettingsContext";
 import { formatCommitTitle } from "@/lib/vault/settings";
 import { StarButton } from "./StarButton";
+import { getFriendlyErrorMessage } from "@/lib/errors";
 import { toast } from "@/lib/toast";
 import {
   playPermanentDeleteSound,
@@ -1143,9 +1144,7 @@ export function CloudDashboard({
         );
       } else {
         setDatasetError(
-          err instanceof Error
-            ? err.message
-            : "Error al desbloquear la unidad."
+          getFriendlyErrorMessage(err, "Error al desbloquear la unidad.")
         );
       }
     } finally {
@@ -1246,9 +1245,7 @@ export function CloudDashboard({
         );
       } else {
         setDatasetError(
-          err instanceof Error
-            ? err.message
-            : "Error al eliminar el dataset."
+          getFriendlyErrorMessage(err, "Error al eliminar el dataset.")
         );
       }
     } finally {
@@ -1590,7 +1587,7 @@ export function CloudDashboard({
           )
         );
       } catch (err: unknown) {
-        const msg = err instanceof Error ? err.message : "Error de subida.";
+        const msg = getFriendlyErrorMessage(err, "Error de subida.");
         setUploadTasks((prev) =>
           prev.map((t) =>
             t.id === taskId ? { ...t, stage: "error", error: msg } : t

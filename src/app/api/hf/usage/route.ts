@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { toFriendlyApiErrorResponse } from "@/lib/server/api-error";
 import { getHfApiUsage } from "@/lib/server/hf-client";
 import { getHfSession } from "@/lib/server/session";
 
@@ -23,13 +24,10 @@ export async function GET(request: Request) {
       headers: { "Cache-Control": "no-store" },
     });
   } catch (err: unknown) {
-    const message =
-      err instanceof Error
-        ? err.message
-        : "No se pudo consultar el uso de API de Hugging Face.";
-    return NextResponse.json(
-      { error: message },
-      { status: 502, headers: { "Cache-Control": "no-store" } }
+    return toFriendlyApiErrorResponse(
+      err,
+      "No se pudo consultar el uso de API de Hugging Face.",
+      { defaultStatus: 502, headers: { "Cache-Control": "no-store" } }
     );
   }
 }

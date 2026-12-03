@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { repoExists } from "@huggingface/hub";
 import { z } from "zod";
+import { toFriendlyApiErrorResponse } from "@/lib/server/api-error";
 import { fetchRepoMeta, validateOwnedRepoId } from "@/lib/server/hf-client";
 import { getHfSession, setHfSessionCookie } from "@/lib/server/session";
 
@@ -61,10 +62,8 @@ export async function POST(request: Request) {
       { headers: { "Cache-Control": "no-store" } }
     );
   } catch (err: unknown) {
-    const message =
-      err instanceof Error
-        ? err.message
-        : "No se pudo cambiar de dataset.";
-    return NextResponse.json({ error: message }, { status: 400 });
+    return toFriendlyApiErrorResponse(err, "No se pudo cambiar de dataset.", {
+      defaultStatus: 400,
+    });
   }
 }

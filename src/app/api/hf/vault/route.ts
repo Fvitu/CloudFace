@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import { toFriendlyApiErrorResponse } from "@/lib/server/api-error";
 import {
   downloadRepoFile,
   uploadRepoFiles,
@@ -122,9 +123,7 @@ export async function GET(request: Request) {
       { headers: { "Cache-Control": "no-store" } }
     );
   } catch (err: unknown) {
-    const message =
-      err instanceof Error ? err.message : "Error al leer la bóveda";
-    return NextResponse.json({ error: message }, { status: 500 });
+    return toFriendlyApiErrorResponse(err, "Error al leer la bóveda.");
   }
 }
 
@@ -224,8 +223,6 @@ export async function PUT(request: Request) {
 
     return NextResponse.json({ ok: true });
   } catch (err: unknown) {
-    const message =
-      err instanceof Error ? err.message : "Error al guardar la bóveda";
-    return NextResponse.json({ error: message }, { status: 500 });
+    return toFriendlyApiErrorResponse(err, "Error al guardar la bóveda.");
   }
 }

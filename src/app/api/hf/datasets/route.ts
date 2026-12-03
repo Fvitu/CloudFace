@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import { toFriendlyApiErrorResponse } from "@/lib/server/api-error";
 import {
   createUserDataset,
   deleteUserDataset,
@@ -53,13 +54,10 @@ export async function GET() {
       { headers: { "Cache-Control": "no-store" } }
     );
   } catch (err: unknown) {
-    const message =
-      err instanceof Error
-        ? err.message
-        : "No se pudieron listar los datasets de Hugging Face.";
-    return NextResponse.json(
-      { error: message },
-      { status: 502, headers: { "Cache-Control": "no-store" } }
+    return toFriendlyApiErrorResponse(
+      err,
+      "No se pudieron listar los datasets de Hugging Face.",
+      { defaultStatus: 502, headers: { "Cache-Control": "no-store" } }
     );
   }
 }
@@ -96,11 +94,11 @@ export async function POST(request: Request) {
       { status: 201, headers: { "Cache-Control": "no-store" } }
     );
   } catch (err: unknown) {
-    const message =
-      err instanceof Error
-        ? err.message
-        : "No se pudo crear el dataset en Hugging Face.";
-    return NextResponse.json({ error: message }, { status: 400 });
+    return toFriendlyApiErrorResponse(
+      err,
+      "No se pudo crear el dataset en Hugging Face.",
+      { defaultStatus: 400 }
+    );
   }
 }
 
@@ -134,11 +132,11 @@ export async function DELETE(request: Request) {
       { headers: { "Cache-Control": "no-store" } }
     );
   } catch (err: unknown) {
-    const message =
-      err instanceof Error
-        ? err.message
-        : "No se pudo eliminar el dataset en Hugging Face.";
-    return NextResponse.json({ error: message }, { status: 400 });
+    return toFriendlyApiErrorResponse(
+      err,
+      "No se pudo eliminar el dataset en Hugging Face.",
+      { defaultStatus: 400 }
+    );
   }
 }
 
@@ -196,10 +194,10 @@ export async function PATCH(request: Request) {
       { headers: { "Cache-Control": "no-store" } }
     );
   } catch (err: unknown) {
-    const message =
-      err instanceof Error
-        ? err.message
-        : "No se pudo actualizar el dataset en Hugging Face.";
-    return NextResponse.json({ error: message }, { status: 400 });
+    return toFriendlyApiErrorResponse(
+      err,
+      "No se pudo actualizar el dataset en Hugging Face.",
+      { defaultStatus: 400 }
+    );
   }
 }

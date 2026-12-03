@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import { toFriendlyApiErrorResponse } from "@/lib/server/api-error";
 import { verifyAndPrepareRepo } from "@/lib/server/hf-client";
 import { setHfSessionCookie } from "@/lib/server/session";
 
@@ -41,10 +42,10 @@ export async function POST(request: Request) {
       repoPrivate: isPrivate,
     });
   } catch (err: unknown) {
-    const message =
-      err instanceof Error
-        ? err.message
-        : "No se pudo conectar con Hugging Face.";
-    return NextResponse.json({ error: message }, { status: 400 });
+    return toFriendlyApiErrorResponse(
+      err,
+      "No se pudo conectar con Hugging Face.",
+      { defaultStatus: 400 }
+    );
   }
 }
