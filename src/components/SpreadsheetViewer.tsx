@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   FileWarning,
   Search,
@@ -8,6 +8,7 @@ import {
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
+import { sanitizeCssValue } from "@/lib/vault/sanitize";
 import {
   parseSpreadsheet,
   SpreadsheetCell,
@@ -59,15 +60,15 @@ function buildPrintableSheetHtml(
         .map((cell) => {
           if (cell.hidden) return "";
           const styles: string[] = [];
-          if (cell.bg) styles.push(`background:${cell.bg}`);
-          if (cell.color) styles.push(`color:${cell.color}`);
+          if (cell.bg) styles.push(`background:${sanitizeCssValue(cell.bg)}`);
+          if (cell.color) styles.push(`color:${sanitizeCssValue(cell.color)}`);
           if (cell.bold) styles.push("font-weight:700");
           if (cell.italic) styles.push("font-style:italic");
-          if (cell.align) styles.push(`text-align:${cell.align}`);
-          if (cell.borders?.top) styles.push(`border-top:${cell.borders.top}`);
-          if (cell.borders?.right) styles.push(`border-right:${cell.borders.right}`);
-          if (cell.borders?.bottom) styles.push(`border-bottom:${cell.borders.bottom}`);
-          if (cell.borders?.left) styles.push(`border-left:${cell.borders.left}`);
+          if (cell.align) styles.push(`text-align:${sanitizeCssValue(cell.align)}`);
+          if (cell.borders?.top) styles.push(`border-top:${sanitizeCssValue(cell.borders.top)}`);
+          if (cell.borders?.right) styles.push(`border-right:${sanitizeCssValue(cell.borders.right)}`);
+          if (cell.borders?.bottom) styles.push(`border-bottom:${sanitizeCssValue(cell.borders.bottom)}`);
+          if (cell.borders?.left) styles.push(`border-left:${sanitizeCssValue(cell.borders.left)}`);
           const rs = cell.rowSpan && cell.rowSpan > 1 ? ` rowspan="${cell.rowSpan}"` : "";
           const cs = cell.colSpan && cell.colSpan > 1 ? ` colspan="${cell.colSpan}"` : "";
           const st = styles.length > 0 ? ` style="${styles.join(";")}"` : "";
@@ -164,6 +165,22 @@ export function SpreadsheetViewer({
     return offsets;
   }, [currentSheet, query]);
 
+  const gridScrollRef = useRef<HTMLDivElement | null>(null);
+  const [scrollTop, setScrollTop] = useState(0);
+  const [viewportHeight, setViewportHeight] = useState(600);
+
+  useEffect(() => {
+    const el = gridScrollRef.current;
+    if (!el) return;
+    setViewportHeight(el.clientHeight || 600);
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => {
+      setViewportHeight(el.clientHeight || 600);
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [activeSheet, workbook]);
+
   const freezeLeftOffsets = useMemo(() => {
     if (!currentSheet || currentSheet.freezeCols <= 0) return [];
     const offsets: number[] = [];
@@ -176,6 +193,60 @@ export function SpreadsheetViewer({
     }
     return offsets;
   }, [currentSheet]);
+
+  const scale = zoom / 100;
+  const freezeRowsCount = query.trim() ? 0 : currentSheet?.freezeRows ?? 0;
+
+  const { visibleRows, topSpacerPx, bottomSpacerPx } = useMemo(() => {
+    if (filteredRows.length <= 100) {
+      return { visibleRows: filteredRows, topSpacerPx: 0, bottomSpacerPx: 0 };
+    }
+    const frozenPart: typeof filteredRows = [];
+    const bodyPart: typeof filteredRows = [];
+    for (const row of filteredRows) {
+      if (row.idx < freezeRowsCount) frozenPart.push(row);
+      else bodyPart.push(row);
+    }
+
+    const effectiveScrollTop = Math.max(0, scrollTop / Math.max(0.25, scale) - 24);
+    const effectiveViewH = viewportHeight / Math.max(0.25, scale);
+    const overscan = 25;
+
+    let acc = 0;
+    let startIdx = 0;
+    let endIdx = bodyPart.length;
+    let foundStart = false;
+    const cumHeights: number[] = new Array(bodyPart.length + 1);
+    cumHeights[0] = 0;
+
+    for (let i = 0; i < bodyPart.length; i++) {
+      const h = currentSheet?.rowHeights[bodyPart[i].idx] ?? 21;
+      if (!foundStart && acc + h >= effectiveScrollTop) {
+        startIdx = Math.max(0, i - overscan);
+        foundStart = true;
+      }
+      acc += h;
+      cumHeights[i + 1] = acc;
+      if (foundStart && acc >= effectiveScrollTop + effectiveViewH) {
+        endIdx = Math.min(bodyPart.length, i + 1 + overscan);
+        for (let j = i + 1; j < bodyPart.length; j++) {
+          cumHeights[j + 1] =
+            cumHeights[j] + (currentSheet?.rowHeights[bodyPart[j].idx] ?? 21);
+        }
+        break;
+      }
+    }
+
+    const totalBodyHeight = cumHeights[bodyPart.length] ?? 0;
+    const topPx = cumHeights[startIdx] ?? 0;
+    const bottomPx = Math.max(0, totalBodyHeight - (cumHeights[endIdx] ?? totalBodyHeight));
+
+    return {
+      visibleRows: [...frozenPart, ...bodyPart.slice(startIdx, endIdx)],
+      topSpacerPx: topPx,
+      bottomSpacerPx: bottomPx,
+    };
+  }, [filteredRows, freezeRowsCount, scrollTop, viewportHeight, scale, currentSheet]);
 
   if (loading) {
     return (
@@ -212,7 +283,6 @@ export function SpreadsheetViewer({
   const activeCellRef = `${columnLabel(selectedCell.c)}${selectedCell.r + 1}`;
   const formulaBarText =
     activeCellObj?.formula ?? activeCellObj?.value ?? "";
-  const scale = zoom / 100;
 
   return (
     <div
@@ -288,7 +358,11 @@ export function SpreadsheetViewer({
         </div>
 
         {/* Light-mode Spreadsheet Grid */}
-        <div className="cf-excel-grid-scroll flex-1 min-h-0 overflow-auto bg-white">
+        <div
+          ref={gridScrollRef}
+          onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}
+          className="cf-excel-grid-scroll flex-1 min-h-0 overflow-auto bg-white"
+        >
           {colCount === 0 ? (
             <div className="h-full flex items-center justify-center text-sm text-slate-500">
               Esta hoja está vacía.
@@ -370,7 +444,12 @@ export function SpreadsheetViewer({
                   </tr>
                 </thead>
                 <tbody>
-                  {filteredRows.map(({ idx, cells }) => {
+                  {topSpacerPx > 0 && (
+                    <tr aria-hidden="true" style={{ height: topSpacerPx }}>
+                      <td colSpan={colCount + 1} />
+                    </tr>
+                  )}
+                  {visibleRows.map(({ idx, cells }) => {
                     const rowHeight = currentSheet?.rowHeights[idx] ?? 21;
                     const isRowActive = selectedCell.r === idx;
                     const isFrozenRow =
@@ -527,6 +606,11 @@ export function SpreadsheetViewer({
                       </tr>
                     );
                   })}
+                  {bottomSpacerPx > 0 && (
+                    <tr aria-hidden="true" style={{ height: bottomSpacerPx }}>
+                      <td colSpan={colCount + 1} />
+                    </tr>
+                  )}
                 </tbody>
               </table>
             </div>

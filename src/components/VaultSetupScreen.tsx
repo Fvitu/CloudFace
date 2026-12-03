@@ -44,6 +44,7 @@ import {
   RepoVisibility,
   VaultManifest,
   VaultMeta,
+  VaultMetaSchema,
 } from "@/lib/vault/types";
 import { getFriendlyErrorMessage } from "@/lib/errors";
 import { toast } from "@/lib/toast";
@@ -176,6 +177,7 @@ export function VaultSetupScreen({
 
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
+  const [ackNoRecovery, setAckNoRecovery] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [unlocking, setUnlocking] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -412,17 +414,24 @@ export function VaultSetupScreen({
         setErrorMsg("Las contraseñas no coinciden.");
         return;
       }
+      if (!ackNoRecovery) {
+        setErrorMsg(
+          "Confirmá que entendés que CloudFace no puede recuperar una contraseña maestra olvidada."
+        );
+        return;
+      }
     }
 
     setUnlocking(true);
     setUnlockStage("deriving");
     try {
       if (vaultExists && remoteMeta) {
-        const salt = fromBase64(remoteMeta.salt);
+        const validatedMeta = VaultMetaSchema.parse(remoteMeta);
+        const salt = fromBase64(validatedMeta.salt);
         const keyPromise = deriveMasterKey(
           password,
           salt,
-          remoteMeta.iterations
+          validatedMeta.iterations
         );
         const encPromise = ensureEncryptedVaultBytes();
 
@@ -438,7 +447,9 @@ export function VaultSetupScreen({
         const [key, encBytes] = await Promise.all([keyPromise, encPromise]);
         setUnlockStage("decrypting");
 
-        const manifest = await decryptManifestOffMainThread(key, encBytes);
+        const manifest = await decryptManifestOffMainThread(key, encBytes, {
+          repoId: session.repoId,
+        });
         remoteVaultEncRef.current = null;
         encPrefetchRef.current = null;
         setPassword("");
@@ -458,7 +469,9 @@ export function VaultSetupScreen({
         };
         const key = await deriveMasterKey(password, salt, meta.iterations);
         const manifest = createEmptyManifest();
-        const encrypted = await encryptManifestOffMainThread(key, manifest);
+        const encrypted = await encryptManifestOffMainThread(key, manifest, {
+          repoId: session.repoId,
+        });
 
         const formData = new FormData();
         formData.append(
@@ -872,6 +885,24 @@ export function VaultSetupScreen({
                           required
                           className="w-full rounded-xl border border-[#23293B] bg-[#090B10] px-3.5 py-2.5 text-sm text-[#F1F5F9] placeholder:text-[#475569] focus:border-blue-500 focus:outline-none transition-colors"
                         />
+                      </div>
+
+                      <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 space-y-2">
+                        <p className="text-[11px] text-amber-200 leading-relaxed">
+                          <strong className="font-semibold">Zero-Knowledge:</strong>{" "}
+                          Tu contraseña maestra nunca se envía ni se guarda en el servidor. Si la olvidás, no existe recuperación posible.
+                        </p>
+                        <label className="flex items-start gap-2 text-xs text-[#E2E8F0] cursor-pointer select-none">
+                          <input
+                            type="checkbox"
+                            checked={ackNoRecovery}
+                            onChange={(e) => setAckNoRecovery(e.target.checked)}
+                            className="mt-0.5 rounded border-[#334155] bg-[#090B10] accent-amber-500 cursor-pointer"
+                          />
+                          <span>
+                            Entiendo que no hay recuperación de contraseña y guardé una copia segura.
+                          </span>
+                        </label>
                       </div>
                     </>
                   )}

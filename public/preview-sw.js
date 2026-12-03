@@ -41,7 +41,13 @@ self.addEventListener("activate", (event) => {
 
 self.addEventListener("message", (event) => {
   const data = event.data;
-  if (!data || data.type !== "REGISTER_PREVIEW" || !data.id || !data.bytes) {
+  if (!data) return;
+  if (data.type === "PURGE_PREVIEWS") {
+    previews.clear();
+    waiters.clear();
+    return;
+  }
+  if (data.type !== "REGISTER_PREVIEW" || !data.id || !data.bytes) {
     return;
   }
 
@@ -116,14 +122,27 @@ self.addEventListener("fetch", (event) => {
         });
       }
 
+      const lowerMime = String(entry.mime || "").toLowerCase();
+      const isActiveExecutable =
+        lowerMime.includes("html") ||
+        lowerMime.includes("svg") ||
+        lowerMime.includes("xml") ||
+        lowerMime.includes("javascript");
+
+      const contentType = isActiveExecutable
+        ? "text/plain; charset=utf-8"
+        : entry.mime;
+
       return new Response(entry.blob, {
         status: 200,
         headers: {
-          "Content-Type": entry.mime,
+          "Content-Type": contentType,
           "Content-Length": String(entry.blob.size),
           "Content-Disposition": buildContentDisposition(entry.fileName),
+          "Content-Security-Policy":
+            "default-src 'none'; sandbox; style-src 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:;",
           "X-Content-Type-Options": "nosniff",
-          "Cache-Control": "private, max-age=900",
+          "Cache-Control": "no-store",
         },
       });
     })()

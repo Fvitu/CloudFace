@@ -17,12 +17,12 @@ export const AppSettingsSchema = z.object({
   version: z.literal(1).default(1),
   commitMessages: z
     .object({
-      mode: CommitMessageModeSchema.default("descriptive"),
+      mode: CommitMessageModeSchema.default("minimal"),
       prefix: z.string().max(40).default("CloudFace"),
       customSyncMessage: z.string().max(80).default("sync encrypted vault"),
     })
     .default({
-      mode: "descriptive",
+      mode: "minimal",
       prefix: "CloudFace",
       customSyncMessage: "sync encrypted vault",
     }),
@@ -65,12 +65,14 @@ export const AppSettingsSchema = z.object({
         .default("updatedAt"),
       defaultSortDir: z.enum(["asc", "desc"]).default("desc"),
       previewCacheMaxMb: z.number().int().min(25).max(1024).default(150),
+      inactivityLockMinutes: z.number().int().min(0).max(240).default(15),
     })
     .default({
       defaultViewMode: "grid",
       defaultSortField: "updatedAt",
       defaultSortDir: "desc",
       previewCacheMaxMb: 150,
+      inactivityLockMinutes: 15,
     }),
 });
 

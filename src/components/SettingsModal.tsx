@@ -1840,6 +1840,49 @@ export function SettingsModal({
                       ))}
                     </div>
                   </div>
+
+                  {/* Inactivity auto-lock */}
+                  <div className="rounded-xl border border-[#23293B] bg-[#090B10]/70 p-3.5 space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <div>
+                        <p className="text-xs font-medium text-[#F1F5F9]">
+                          Bloqueo automático por inactividad
+                        </p>
+                        <p className="text-[11px] text-[#94A3B8]">
+                          Limpia la clave maestra y las previews en memoria tras inactividad.
+                        </p>
+                      </div>
+                      <span className="text-[11px] font-mono text-blue-300 shrink-0">
+                        {settings.explorer.inactivityLockMinutes === 0
+                          ? "Desactivado"
+                          : `${settings.explorer.inactivityLockMinutes} min`}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-5 gap-2">
+                      {[5, 15, 30, 60, 0].map((mins) => (
+                        <button
+                          key={mins}
+                          type="button"
+                          onClick={() =>
+                            updateSettings((prev) => ({
+                              ...prev,
+                              explorer: {
+                                ...prev.explorer,
+                                inactivityLockMinutes: mins,
+                              },
+                            }))
+                          }
+                          className={`cf-press rounded-lg border py-2 text-xs font-mono cursor-pointer ${
+                            settings.explorer.inactivityLockMinutes === mins
+                              ? "border-blue-500/50 bg-blue-600/15 text-blue-300"
+                              : "border-[#23293B] bg-[#090B10] text-[#94A3B8] hover:text-[#F1F5F9]"
+                          }`}
+                        >
+                          {mins === 0 ? "Nunca" : `${mins}m`}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
                 </div>
 
                 {/* Shortcuts link */}

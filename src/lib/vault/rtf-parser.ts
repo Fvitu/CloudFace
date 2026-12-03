@@ -1,3 +1,5 @@
+import { sanitizeFontFamily } from "./sanitize";
+
 const RTF_SKIP_DESTINATIONS = new Set([
   "stylesheet",
   "info",
@@ -74,24 +76,6 @@ function escapeHtml(value: string): string {
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;");
-}
-
-function sanitizeHtml(html: string): string {
-  if (typeof window === "undefined") return html;
-  // eslint-disable-next-line @typescript-eslint/no-require-imports
-  const createDOMPurify = require("dompurify");
-  const purifier =
-    typeof createDOMPurify === "function"
-      ? createDOMPurify(window)
-      : createDOMPurify.default?.(window) ?? createDOMPurify;
-  if (typeof purifier?.sanitize === "function") {
-    return purifier.sanitize(html, {
-      USE_PROFILES: { html: true },
-      ADD_ATTR: ["style"],
-      FORBID_TAGS: ["script", "iframe", "object", "embed"],
-    });
-  }
-  return html;
 }
 
 /**
@@ -669,9 +653,9 @@ export function parseRtfToHtml(bytes: Uint8Array): string {
       .map((span) => {
         const s = span.state;
         const css: string[] = [`font-size:${s.fontSizePt}pt`];
-        const fontName = fontTable.get(s.fontId);
+        const fontName = sanitizeFontFamily(fontTable.get(s.fontId));
         if (fontName) {
-          css.push(`font-family:"${fontName.replaceAll('"', "")}",serif`);
+          css.push(`font-family:"${fontName}",serif`);
         }
         if (s.bold) css.push("font-weight:700");
         if (s.italic) css.push("font-style:italic");
@@ -717,5 +701,5 @@ export function parseRtfToHtml(bytes: Uint8Array): string {
     return `<table><tbody>${rowsHtml}</tbody></table>`;
   });
 
-  return sanitizeHtml(htmlParts.join("\n") || "<p>(Documento vacío)</p>");
+  return htmlParts.join("\n") || "<p>(Documento vacío)</p>";
 }

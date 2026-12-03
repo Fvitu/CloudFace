@@ -102,14 +102,32 @@ import {
   VaultFolder,
   VaultManifest,
   VaultMeta,
+  VaultMetaSchema,
   ViewMode,
 } from "@/lib/vault/types";
 import { CustomSelect, CustomSelectOption } from "./CustomSelect";
 import { FileIcon } from "./FileIcon";
-import { FilePreviewModal } from "./FilePreviewModal";
-import { FilePreviewThumbnailCard } from "./FilePreviewThumbnailCard";
-import { ShortcutsModal } from "./ShortcutsModal";
-import { SettingsModal } from "./SettingsModal";
+import dynamic from "next/dynamic";
+
+const FilePreviewModal = dynamic(
+  () => import("./FilePreviewModal").then((m) => m.FilePreviewModal),
+  { ssr: false }
+);
+const FilePreviewThumbnailCard = dynamic(
+  () =>
+    import("./FilePreviewThumbnailCard").then(
+      (m) => m.FilePreviewThumbnailCard
+    ),
+  { ssr: false }
+);
+const ShortcutsModal = dynamic(
+  () => import("./ShortcutsModal").then((m) => m.ShortcutsModal),
+  { ssr: false }
+);
+const SettingsModal = dynamic(
+  () => import("./SettingsModal").then((m) => m.SettingsModal),
+  { ssr: false }
+);
 import { useSettings } from "./SettingsContext";
 import { formatCommitTitle } from "@/lib/vault/settings";
 import { StarButton } from "./StarButton";
@@ -505,6 +523,43 @@ export function CloudDashboard({
     onDisconnect();
   }, [previewCache, onDisconnect]);
 
+  // Automatic inactivity lock (Zero-Knowledge memory protection)
+  useEffect(() => {
+    const minutes = settings.explorer.inactivityLockMinutes;
+    if (!minutes || minutes <= 0) return;
+
+    const timeoutMs = minutes * 60_000;
+    let timerId: number | undefined;
+
+    const resetTimer = () => {
+      if (timerId !== undefined) window.clearTimeout(timerId);
+      timerId = window.setTimeout(() => {
+        toast.info("Bóveda bloqueada por inactividad", {
+          description: `Se cerró automáticamente tras ${minutes} minutos sin actividad.`,
+        });
+        handleLock();
+      }, timeoutMs);
+    };
+
+    const events: Array<keyof WindowEventMap> = [
+      "pointerdown",
+      "keydown",
+      "wheel",
+      "touchstart",
+    ];
+    for (const ev of events) {
+      window.addEventListener(ev, resetTimer, { passive: true });
+    }
+    resetTimer();
+
+    return () => {
+      if (timerId !== undefined) window.clearTimeout(timerId);
+      for (const ev of events) {
+        window.removeEventListener(ev, resetTimer);
+      }
+    };
+  }, [settings.explorer.inactivityLockMinutes, handleLock]);
+
   // Global keyboard shortcuts (delegated to ref for always-fresh state)
   useEffect(() => {
     function handleKeyDown(e: KeyboardEvent) {
@@ -527,6 +582,7 @@ export function CloudDashboard({
       const previous = manifestRef.current;
       const updated: VaultManifest = {
         ...updater(previous),
+        seq: (previous.seq ?? 0) + 1,
         updatedAt: new Date().toISOString(),
       };
       manifestRef.current = updated;
@@ -549,7 +605,8 @@ export function CloudDashboard({
         try {
           const encrypted = await encryptManifestOffMainThread(
             masterKey,
-            updated
+            updated,
+            { repoId: session.repoId }
           );
           const formData = new FormData();
           formData.append(
@@ -585,7 +642,7 @@ export function CloudDashboard({
       await task;
       return updated;
     },
-    [masterKey, onManifestChange]
+    [masterKey, onManifestChange, session.repoId]
   );
 
   const handleUndo = useCallback(async () => {
@@ -663,7 +720,10 @@ export function CloudDashboard({
         throw new Error(data.error ?? "No se pudo leer la bóveda remota.");
       }
       const encBytes = new Uint8Array(await res.arrayBuffer());
-      const decrypted = await decryptManifestOffMainThread(masterKey, encBytes);
+      const decrypted = await decryptManifestOffMainThread(masterKey, encBytes, {
+        repoId: session.repoId,
+        minSeq: manifestRef.current.seq,
+      });
       manifestRef.current = decrypted;
       setManifest(decrypted);
       onManifestChange(decrypted);
@@ -903,7 +963,7 @@ export function CloudDashboard({
       if (!res.ok) {
         throw new Error(data.error ?? "No se pudo consultar la bóveda.");
       }
-      setUnlockTargetMeta(data.exists ? (data.meta as VaultMeta) : null);
+      setUnlockTargetMeta(data.exists ? VaultMetaSchema.parse(data.meta) : null);
     } catch (err: unknown) {
       setDatasetError(
         err instanceof Error ? err.message : "Error al verificar bóveda."
@@ -963,7 +1023,9 @@ export function CloudDashboard({
       };
       const key = await deriveMasterKey(datasetPassword, salt, meta.iterations);
       const emptyManifest = createEmptyManifest();
-      const encrypted = await encryptManifestOffMainThread(key, emptyManifest);
+      const encrypted = await encryptManifestOffMainThread(key, emptyManifest, {
+        repoId: created.id,
+      });
 
       const formData = new FormData();
       formData.append(
@@ -1064,7 +1126,8 @@ export function CloudDashboard({
         const encBytes = new Uint8Array(await encRes.arrayBuffer());
         const decryptedManifest = await decryptManifestOffMainThread(
           key,
-          encBytes
+          encBytes,
+          { repoId: target.id }
         );
 
         previewCache.clear();
@@ -1092,7 +1155,8 @@ export function CloudDashboard({
         const emptyManifest = createEmptyManifest();
         const encrypted = await encryptManifestOffMainThread(
           key,
-          emptyManifest
+          emptyManifest,
+          { repoId: target.id }
         );
 
         const formData = new FormData();
@@ -1197,7 +1261,7 @@ export function CloudDashboard({
       }
 
       if (metaData.exists && metaData.meta) {
-        const meta = metaData.meta as VaultMeta;
+        const meta = VaultMetaSchema.parse(metaData.meta);
         const salt = fromBase64(meta.salt);
         const [key, encRes] = await Promise.all([
           deriveMasterKey(datasetPassword, salt, meta.iterations),
@@ -1213,7 +1277,9 @@ export function CloudDashboard({
           );
         }
         const encBytes = new Uint8Array(await encRes.arrayBuffer());
-        await decryptManifestOffMainThread(key, encBytes);
+        await decryptManifestOffMainThread(key, encBytes, {
+          repoId: target.id,
+        });
       }
 
       const delRes = await fetch("/api/hf/datasets", {
@@ -1468,136 +1534,166 @@ export function CloudDashboard({
       return candidate;
     }
 
-    for (const file of filesArray) {
+    const queuedEntries = filesArray.map((file) => {
       const uniqueName = getUniqueFileName(file.name);
       const taskId = crypto.randomUUID();
-      setUploadTasks((prev) => [
-        ...prev,
-        {
-          id: taskId,
-          fileName: uniqueName,
-          size: file.size,
-          stage: "encrypting",
-          progress: 0,
-        },
-      ]);
+      knownFiles.push({
+        id: taskId,
+        blobId: taskId,
+        name: uniqueName,
+        extension: "",
+        mimeType: file.type || "application/octet-stream",
+        size: file.size,
+        encryptedSize: file.size,
+        folderId: targetFolderId,
+        starred: false,
+        trashed: false,
+        createdAt: "",
+        updatedAt: "",
+      });
+      return { file, uniqueName, taskId };
+    });
 
-      try {
-        const blobId = crypto.randomUUID();
-        const { encryptFileChunked } = await import("@/lib/crypto/e2ee");
-        const encrypted = await encryptFileChunked(
-          masterKey,
-          file,
-          blobId,
-          (pct) => {
-            setUploadTasks((prev) =>
-              prev.map((t) =>
-                t.id === taskId
-                  ? {
-                      ...t,
-                      stage: "encrypting",
-                      progress: Math.min(1, Math.round(pct * 0.01)),
-                    }
-                  : t
-              )
-            );
-          }
-        );
+    setUploadTasks((prev) => [
+      ...prev,
+      ...queuedEntries.map(({ file, uniqueName, taskId }) => ({
+        id: taskId,
+        fileName: uniqueName,
+        size: file.size,
+        stage: "encrypting" as const,
+        progress: 0,
+      })),
+    ]);
 
-        setUploadTasks((prev) =>
-          prev.map((t) =>
-            t.id === taskId ? { ...t, stage: "uploading", progress: 1 } : t
-          )
-        );
+    const UPLOAD_CONCURRENCY = 2;
+    let nextQueueIdx = 0;
 
-        const formData = new FormData();
-        formData.append("blobId", blobId);
-        const encCopy = new Uint8Array(encrypted.byteLength);
-        encCopy.set(encrypted);
-        formData.append(
-          "file",
-          new Blob([encCopy], { type: "application/octet-stream" })
-        );
-        formData.append(
-          "commitTitle",
-          formatCommitTitle(settings, "upload_blob", blobId)
-        );
+    async function processOneUpload() {
+      while (true) {
+        const idx = nextQueueIdx++;
+        if (idx >= queuedEntries.length) break;
+        const { file, uniqueName, taskId } = queuedEntries[idx];
 
-        await new Promise<void>((resolve, reject) => {
-          const xhr = new XMLHttpRequest();
-          xhr.open("POST", "/api/hf/blob");
-          xhr.upload.onprogress = (ev) => {
-            if (!ev.lengthComputable || ev.total <= 0) return;
-            const uploadPct = Math.min(
-              99,
-              Math.max(1, 1 + Math.round((ev.loaded / ev.total) * 98))
-            );
-            setUploadTasks((prev) =>
-              prev.map((t) =>
-                t.id === taskId
-                  ? { ...t, stage: "uploading", progress: uploadPct }
-                  : t
-              )
-            );
-          };
-          xhr.onload = () => {
-            if (xhr.status >= 200 && xhr.status < 300) {
-              resolve();
-              return;
+        try {
+          const blobId = crypto.randomUUID();
+          const { encryptFileOffMainThread } = await import(
+            "@/lib/crypto/file-worker-client"
+          );
+          const encrypted = await encryptFileOffMainThread(
+            masterKey,
+            file,
+            blobId,
+            (pct) => {
+              setUploadTasks((prev) =>
+                prev.map((t) =>
+                  t.id === taskId
+                    ? {
+                        ...t,
+                        stage: "encrypting",
+                        progress: Math.min(25, Math.round(pct * 0.25)),
+                      }
+                    : t
+                )
+              );
             }
-            try {
-              const data = JSON.parse(xhr.responseText);
-              reject(new Error(data.error ?? "Fallo al subir blob cifrado."));
-            } catch {
-              reject(new Error("Fallo al subir blob cifrado."));
-            }
-          };
-          xhr.onerror = () => {
-            reject(new Error("Error de red al subir blob cifrado."));
-          };
-          xhr.onabort = () => {
-            reject(new Error("Subida cancelada."));
-          };
-          xhr.send(formData);
-        });
+          );
 
-        const extMatch = uniqueName.match(/(\.[^.]+)$/);
-        const now = new Date().toISOString();
+          setUploadTasks((prev) =>
+            prev.map((t) =>
+              t.id === taskId ? { ...t, stage: "uploading", progress: 25 } : t
+            )
+          );
 
-        const record: VaultFile = {
-          id: crypto.randomUUID(),
-          blobId,
-          name: uniqueName,
-          extension: extMatch ? extMatch[1].toLowerCase() : "",
-          mimeType: file.type || "application/octet-stream",
-          size: file.size,
-          encryptedSize: encrypted.byteLength,
-          folderId: targetFolderId,
-          starred: false,
-          trashed: false,
-          createdAt: now,
-          updatedAt: now,
-        };
-        uploadedRecords.push(record);
-        knownFiles.push(record);
+          const encryptedBlob = new Blob([encrypted as Uint8Array<ArrayBuffer>], {
+            type: "application/octet-stream",
+          });
+          const commitTitle = formatCommitTitle(settings, "upload_blob", blobId);
 
-        setUploadTasks((prev) =>
-          prev.map((t) =>
-            t.id === taskId ? { ...t, stage: "done", progress: 100 } : t
-          )
-        );
-      } catch (err: unknown) {
-        const msg = getFriendlyErrorMessage(err, "Error de subida.");
-        setUploadTasks((prev) =>
-          prev.map((t) =>
-            t.id === taskId ? { ...t, stage: "error", error: msg } : t
-          )
-        );
-        toast.error(`Error al subir ${file.name}`, {
-          description: msg,
-        });
+          await new Promise<void>((resolve, reject) => {
+            const xhr = new XMLHttpRequest();
+            xhr.open("POST", "/api/hf/blob");
+            xhr.setRequestHeader("Content-Type", "application/octet-stream");
+            xhr.setRequestHeader("X-Blob-Id", blobId);
+            xhr.setRequestHeader("X-Commit-Title", commitTitle);
+            xhr.upload.onprogress = (ev) => {
+              if (!ev.lengthComputable || ev.total <= 0) return;
+              const uploadPct = Math.min(
+                99,
+                Math.max(25, 25 + Math.round((ev.loaded / ev.total) * 74))
+              );
+              setUploadTasks((prev) =>
+                prev.map((t) =>
+                  t.id === taskId
+                    ? { ...t, stage: "uploading", progress: uploadPct }
+                    : t
+                )
+              );
+            };
+            xhr.onload = () => {
+              if (xhr.status >= 200 && xhr.status < 300) {
+                resolve();
+                return;
+              }
+              try {
+                const data = JSON.parse(xhr.responseText);
+                reject(new Error(data.error ?? "Fallo al subir blob cifrado."));
+              } catch {
+                reject(new Error("Fallo al subir blob cifrado."));
+              }
+            };
+            xhr.onerror = () => {
+              reject(new Error("Error de red al subir blob cifrado."));
+            };
+            xhr.onabort = () => {
+              reject(new Error("Subida cancelada."));
+            };
+            xhr.send(encryptedBlob);
+          });
+
+          const extMatch = uniqueName.match(/(\.[^.]+)$/);
+          const now = new Date().toISOString();
+
+          const record: VaultFile = {
+            id: crypto.randomUUID(),
+            blobId,
+            name: uniqueName,
+            extension: extMatch ? extMatch[1].toLowerCase() : "",
+            mimeType: file.type || "application/octet-stream",
+            size: file.size,
+            encryptedSize: encrypted.byteLength,
+            folderId: targetFolderId,
+            starred: false,
+            trashed: false,
+            createdAt: now,
+            updatedAt: now,
+          };
+          uploadedRecords.push(record);
+
+          setUploadTasks((prev) =>
+            prev.map((t) =>
+              t.id === taskId ? { ...t, stage: "done", progress: 100 } : t
+            )
+          );
+        } catch (err: unknown) {
+          const msg = getFriendlyErrorMessage(err, "Error de subida.");
+          setUploadTasks((prev) =>
+            prev.map((t) =>
+              t.id === taskId ? { ...t, stage: "error", error: msg } : t
+            )
+          );
+          toast.error(`Error al subir ${file.name}`, {
+            description: msg,
+          });
+        }
       }
     }
+
+    await Promise.all(
+      Array.from(
+        { length: Math.min(UPLOAD_CONCURRENCY, queuedEntries.length) },
+        () => processOneUpload()
+      )
+    );
 
     if (uploadedRecords.length > 0) {
       try {
@@ -2308,7 +2404,7 @@ export function CloudDashboard({
               fileIds.has(f.id) ? { ...f, folderId: currentFolderId } : f
             ),
           }),
-          "CloudFace: move items",
+          formatCommitTitle(settings, "move_items"),
           "mover"
         );
         toast.success("Elementos movidos");
@@ -3789,7 +3885,7 @@ export function CloudDashboard({
                                       className={`cf-press w-5 h-5 rounded-md border flex items-center justify-center shrink-0 transition-colors cursor-pointer ${
                                         isSelected
                                           ? "bg-blue-600 border-blue-500 text-white"
-                                          : "border-[#334155] text-transparent opacity-0 group-hover:opacity-100"
+                                          : "border-[#334155] text-transparent opacity-80 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100"
                                       }`}
                                     >
                                       <Check className="w-3 h-3" />

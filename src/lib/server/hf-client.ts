@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import {
   createRepo,
   deleteFiles,
@@ -8,6 +9,11 @@ import {
   uploadFiles,
   whoAmI,
 } from "@huggingface/hub";
+import {
+  downloadSemaphore,
+  mapWithConcurrency,
+  uploadSemaphore,
+} from "./concurrency";
 import {
   REPO_NAME_REGEX,
   type HfAccountStorageInfo,
@@ -113,17 +119,95 @@ export async function downloadRepoFile(
   }
 }
 
+export async function downloadRepoFileStreamWithPermit(
+  accessToken: string,
+  repoId: string,
+  filePath: string
+): Promise<{ size: number; stream: ReadableStream<Uint8Array> } | null> {
+  const release = await downloadSemaphore.acquire();
+  try {
+    const blob = await downloadRepoFile(accessToken, repoId, filePath);
+    if (!blob) {
+      release();
+      return null;
+    }
+
+    const upstream = blob.stream() as ReadableStream<Uint8Array>;
+    const reader = upstream.getReader();
+    let released = false;
+    const safeRelease = () => {
+      if (!released) {
+        released = true;
+        release();
+      }
+    };
+
+    const guardedStream = new ReadableStream<Uint8Array>({
+      async pull(controller) {
+        try {
+          const { done, value } = await reader.read();
+          if (done) {
+            safeRelease();
+            controller.close();
+            return;
+          }
+          if (value) controller.enqueue(value);
+        } catch (err) {
+          safeRelease();
+          controller.error(err);
+        }
+      },
+      async cancel(reason) {
+        try {
+          await reader.cancel(reason);
+        } finally {
+          safeRelease();
+        }
+      },
+    });
+
+    return { size: blob.size, stream: guardedStream };
+  } catch (err) {
+    release();
+    throw err;
+  }
+}
+
 export async function uploadRepoFiles(
   accessToken: string,
   repoId: string,
   files: Array<{ path: string; content: Blob }>,
   commitTitle: string
 ): Promise<void> {
-  await uploadFiles({
-    repo: { type: "dataset", name: repoId },
-    accessToken,
-    files,
-    commitTitle,
+  await uploadSemaphore.run(async () => {
+    await uploadFiles({
+      repo: { type: "dataset", name: repoId },
+      accessToken,
+      files,
+      commitTitle,
+      useXet: false,
+    });
+  });
+}
+
+export async function uploadRepoFileFromDisk(
+  accessToken: string,
+  repoId: string,
+  targetPath: string,
+  diskPath: string,
+  commitTitle: string
+): Promise<void> {
+  await uploadSemaphore.run(async () => {
+    const fileBlob = await fs.openAsBlob(diskPath, {
+      type: "application/octet-stream",
+    });
+    await uploadFiles({
+      repo: { type: "dataset", name: repoId },
+      accessToken,
+      files: [{ path: targetPath, content: fileBlob }],
+      commitTitle,
+      useXet: false,
+    });
   });
 }
 
@@ -376,8 +460,10 @@ export async function listCloudFaceDatasets(
       typeof entry.id === "string" && entry.id.length > 0
   );
 
-  const vaultChecks = await Promise.allSettled(
-    validEntries.map(async (entry) => {
+  const vaultChecks = await mapWithConcurrency(
+    validEntries,
+    3,
+    async (entry) => {
       const hasVault = await fileExists({
         repo: { type: "dataset", name: entry.id },
         path: "vault.meta.json",
@@ -403,7 +489,7 @@ export async function listCloudFaceDatasets(
             : undefined,
       };
       return summary;
-    })
+    }
   );
 
   const datasets: HfDatasetSummary[] = [];

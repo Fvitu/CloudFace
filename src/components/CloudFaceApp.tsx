@@ -1,13 +1,18 @@
 "use client";
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
+import dynamic from "next/dynamic";
 import { MotionConfig, motion } from "motion/react";
 import { Cloud } from "lucide-react";
 import { HfSessionInfo, VaultManifest, VaultMeta } from "@/lib/vault/types";
-import { CloudDashboard } from "./CloudDashboard";
 import { SettingsProvider } from "./SettingsContext";
 import { SonnerToaster } from "./SonnerToaster";
 import { VaultSetupScreen } from "./VaultSetupScreen";
+
+const CloudDashboard = dynamic(
+  () => import("./CloudDashboard").then((m) => m.CloudDashboard),
+  { ssr: false }
+);
 
 interface UnlockedVaultRecord {
   instanceId: string;
@@ -64,12 +69,19 @@ function CloudFaceShell() {
     };
   }, []);
 
+  const purgeServiceWorkerPreviews = useCallback(() => {
+    if (typeof navigator !== "undefined" && navigator.serviceWorker?.controller) {
+      navigator.serviceWorker.controller.postMessage({ type: "PURGE_PREVIEWS" });
+    }
+  }, []);
+
   const handleDisconnect = useCallback(async () => {
     unlockedVaultsRef.current.clear();
     syncUnlockedIds();
+    purgeServiceWorkerPreviews();
     await fetch("/api/hf/disconnect", { method: "POST" });
     setState({ status: "locked", session: { connected: false } });
-  }, [syncUnlockedIds]);
+  }, [syncUnlockedIds, purgeServiceWorkerPreviews]);
 
   const handleManifestChange = useCallback(
     (repoId: string, updatedManifest: VaultManifest) => {
@@ -131,6 +143,7 @@ function CloudFaceShell() {
       unlockedVaultsRef.current.clear();
     }
     syncUnlockedIds();
+    purgeServiceWorkerPreviews();
 
     if (
       targetRepoId &&
@@ -157,7 +170,7 @@ function CloudFaceShell() {
         ? { status: "locked", session: prev.session }
         : prev
     );
-  }, [state, syncUnlockedIds, handleSwitchToUnlockedVault]);
+  }, [state, syncUnlockedIds, handleSwitchToUnlockedVault, purgeServiceWorkerPreviews]);
 
   const handleVaultDeleted = useCallback(
     async (deletedRepoId: string, fallbackRepoId?: string) => {

@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
+import dynamic from "next/dynamic";
 import type { RenderTask } from "pdfjs-dist";
 import { motion } from "motion/react";
 import {
@@ -22,11 +23,16 @@ import {
 } from "@/lib/vault/preview-cache";
 import { VaultFile } from "@/lib/vault/types";
 import { FileIcon } from "./FileIcon";
-import {
-  OfficeFirstPageThumbnail,
-  OfficeThumbKind,
-} from "./OfficeFirstPageThumbnail";
+import type { OfficeThumbKind } from "./OfficeFirstPageThumbnail";
 import { StarButton } from "./StarButton";
+
+const OfficeFirstPageThumbnail = dynamic(
+  () =>
+    import("./OfficeFirstPageThumbnail").then(
+      (m) => m.OfficeFirstPageThumbnail
+    ),
+  { ssr: false }
+);
 
 interface PdfFirstPageThumbnailProps {
   data: Uint8Array;
@@ -191,12 +197,13 @@ export function FilePreviewThumbnailCard({
   const [loading, setLoading] = useState(false);
   const [failed, setFailed] = useState(false);
 
+  const MAX_THUMBNAIL_PRELOAD_BYTES = 16 * 1024 * 1024;
   const shouldPreload =
-    category === "image" ||
-    category === "video" ||
-    category === "pdf" ||
-    category === "code" ||
-    isOfficeThumb;
+    file.size <= MAX_THUMBNAIL_PRELOAD_BYTES &&
+    (category === "image" ||
+      category === "pdf" ||
+      category === "code" ||
+      isOfficeThumb);
 
   // Observe visibility so offscreen files do not eagerly download
   useEffect(() => {
@@ -384,7 +391,7 @@ export function FilePreviewThumbnailCard({
           className={`cf-press absolute top-2.5 right-2.5 z-10 w-5 h-5 rounded-md border flex items-center justify-center backdrop-blur-sm cursor-pointer ${
             isSelected
               ? "bg-blue-600 border-blue-400 text-white opacity-100"
-              : "bg-[#090B10]/70 border-[#334155] text-transparent opacity-0 group-hover:opacity-100"
+              : "bg-[#090B10]/70 border-[#334155] text-transparent opacity-80 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100"
           }`}
         >
           <Check className="w-3 h-3" />

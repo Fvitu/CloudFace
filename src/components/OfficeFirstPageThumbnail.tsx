@@ -1,9 +1,14 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { parseOdtDocument } from "@/lib/vault/odt-parser";
 import { parsePptxPresentation, PptxPresentation } from "@/lib/vault/pptx-parser";
 import { parseRtfToHtml } from "@/lib/vault/rtf-parser";
+import {
+  buildSandboxedDocumentSrcDoc,
+  sanitizeHtmlStrict,
+  sanitizeStylesheetText,
+} from "@/lib/vault/sanitize";
 import { parseSpreadsheet, SpreadsheetSheet } from "@/lib/vault/xlsx-parser";
 import { FileIcon } from "./FileIcon";
 import { SlideCanvas } from "./PresentationViewer";
@@ -41,6 +46,28 @@ function colLabel(index: number): string {
   return label;
 }
 
+const THUMB_PROSE_CSS = `
+  .cf-thumb-wrap {
+    display: flex;
+    justify-content: center;
+    padding-top: 8px;
+    background: #e8eaed;
+    min-height: 100vh;
+    overflow: hidden;
+  }
+  .cf-doc-prose {
+    font-family: Calibri, "Segoe UI", system-ui, -apple-system, sans-serif;
+    color: #111827;
+    font-size: 11pt;
+    line-height: 1.5;
+    word-break: break-word;
+  }
+  .cf-doc-prose img { max-width: 100%; height: auto; }
+  .cf-doc-prose table { width: 100%; border-collapse: collapse; }
+  .cf-doc-prose th, .cf-doc-prose td { border: 1px solid #cbd5e1; padding: 4px 6px; }
+  .cf-docx-thumb { background: #ffffff !important; color: #000000 !important; box-shadow: 0 4px 12px rgba(15,23,42,0.18); }
+`;
+
 export function OfficeFirstPageThumbnail({
   kind,
   data,
@@ -49,15 +76,17 @@ export function OfficeFirstPageThumbnail({
   mimeType,
 }: OfficeFirstPageThumbnailProps) {
   const containerRef = useRef<HTMLDivElement>(null);
-  const docxStyleRef = useRef<HTMLDivElement>(null);
-  const docxBodyRef = useRef<HTMLDivElement>(null);
 
   const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
   const [boxSize, setBoxSize] = useState<{ w: number; h: number }>({
     w: 220,
     h: 138,
   });
-  const [docxPageW, setDocxPageW] = useState(794);
+  const [docxPayload, setDocxPayload] = useState<{
+    html: string;
+    css: string;
+    width: number;
+  } | null>(null);
   const [htmlPage, setHtmlPage] = useState<{ html: string; width: number } | null>(
     null
   );
@@ -98,6 +127,7 @@ export function OfficeFirstPageThumbnail({
             renderFooters: false,
             renderFootnotes: false,
             renderEndnotes: false,
+            renderAltChunks: false,
             useBase64URL: true,
             className: "cf-docx-thumb",
           };
@@ -108,7 +138,6 @@ export function OfficeFirstPageThumbnail({
           const doc = await parseAsync(arrayBuffer, opts);
           if (cancelled) return;
 
-          // Trim body children to only the first page worth of blocks for fast thumbnails
           const bodyChildren = doc?.documentPart?.body?.children;
           if (Array.isArray(bodyChildren) && bodyChildren.length > 42) {
             const lastSectProps =
@@ -122,44 +151,53 @@ export function OfficeFirstPageThumbnail({
 
           const nodes = await renderDocument(doc, opts);
           if (cancelled) return;
-          const bodyHost = docxBodyRef.current;
-          const styleHost = docxStyleRef.current;
-          if (!bodyHost || !styleHost) return;
-          bodyHost.innerHTML = "";
-          styleHost.innerHTML = "";
+          const detachedBody = document.createElement("div");
+          const detachedStyle = document.createElement("div");
 
           let appendedFirstSection = false;
           for (const n of nodes) {
             if (n.nodeName === "STYLE") {
-              styleHost.appendChild(n);
+              detachedStyle.appendChild(n);
             } else if (
               !appendedFirstSection &&
               n instanceof HTMLElement &&
               n.tagName === "SECTION"
             ) {
-              n.style.background = "#ffffff";
-              n.style.color = "#000000";
-              n.style.boxShadow = "0 4px 12px rgba(15,23,42,0.18)";
-              bodyHost.appendChild(n);
+              detachedBody.appendChild(n);
               appendedFirstSection = true;
             }
           }
           if (!appendedFirstSection) {
             for (const n of nodes) {
               if (n.nodeName !== "STYLE") {
-                bodyHost.appendChild(n);
+                detachedBody.appendChild(n);
                 break;
               }
             }
           }
 
-          requestAnimationFrame(() => {
-            if (cancelled || !docxBodyRef.current) return;
-            const sec = docxBodyRef.current.querySelector("section");
-            const w = sec?.offsetWidth || docxBodyRef.current.scrollWidth || 794;
-            setDocxPageW(w);
-            setStatus("ready");
+          const firstSec = detachedBody.querySelector("section") as HTMLElement | null;
+          const rawW = firstSec?.style?.width;
+          const widthPx = rawW?.endsWith("pt")
+            ? Math.round(Number.parseFloat(rawW) * (96 / 72))
+            : rawW?.endsWith("px")
+              ? Math.round(Number.parseFloat(rawW))
+              : 794;
+
+          const safeCss = sanitizeStylesheetText(
+            Array.from(detachedStyle.querySelectorAll("style"))
+              .map((s) => s.textContent ?? "")
+              .join("\n")
+          );
+          const safeHtml = await sanitizeHtmlStrict(detachedBody.innerHTML);
+          if (cancelled) return;
+
+          setDocxPayload({
+            html: safeHtml,
+            css: safeCss,
+            width: Number.isFinite(widthPx) && widthPx > 200 ? widthPx : 794,
           });
+          setStatus("ready");
           return;
         }
 
@@ -172,7 +210,7 @@ export function OfficeFirstPageThumbnail({
         }
 
         if (kind === "rtf") {
-          const html = parseRtfToHtml(data);
+          const html = await sanitizeHtmlStrict(parseRtfToHtml(data));
           if (cancelled) return;
           setHtmlPage({ html, width: 794 });
           setStatus("ready");
@@ -216,7 +254,9 @@ export function OfficeFirstPageThumbnail({
   }, [kind, data]);
 
   const badge = BADGE_STYLE[kind];
-  const docScale = Math.max(0.15, (boxSize.w * 0.86) / docxPageW);
+  const docScale = docxPayload
+    ? Math.max(0.15, (boxSize.w * 0.86) / docxPayload.width)
+    : 0.24;
   const htmlScale = htmlPage
     ? Math.max(0.15, (boxSize.w * 0.86) / htmlPage.width)
     : 0.24;
@@ -227,6 +267,23 @@ export function OfficeFirstPageThumbnail({
       )
     : 0.16;
 
+  const sandboxThumbSrcDoc = useMemo(() => {
+    if (status !== "ready") return null;
+    if (kind === "docx" && docxPayload) {
+      return buildSandboxedDocumentSrcDoc({
+        cssText: `${docxPayload.css}\n${THUMB_PROSE_CSS}\n.cf-docx-thumb-box { width:${Math.round(docxPayload.width * docScale)}px; overflow:hidden; }\n.cf-docx-thumb-scale { transform:scale(${docScale.toFixed(4)}); transform-origin:top left; }`,
+        bodyHtml: `<div class="cf-thumb-wrap"><div class="cf-docx-thumb-box"><div class="cf-docx-thumb-scale">${docxPayload.html}</div></div></div>`,
+      });
+    }
+    if ((kind === "odt" || kind === "rtf") && htmlPage) {
+      return buildSandboxedDocumentSrcDoc({
+        cssText: `${THUMB_PROSE_CSS}\n.cf-doc-thumb-box { width:${Math.round(htmlPage.width * htmlScale)}px; overflow:hidden; }\n.cf-doc-thumb-sheet { width:${htmlPage.width}px; min-height:1056px; padding:64px; background:#fff; color:#0f172a; box-shadow:0 4px 12px rgba(15,23,42,0.16); transform:scale(${htmlScale.toFixed(4)}); transform-origin:top left; }`,
+        bodyHtml: `<div class="cf-thumb-wrap"><div class="cf-doc-thumb-box"><div class="cf-doc-thumb-sheet"><div class="cf-doc-prose">${htmlPage.html}</div></div></div></div>`,
+      });
+    }
+    return null;
+  }, [status, kind, docxPayload, htmlPage, docScale, htmlScale]);
+
   return (
     <div
       ref={containerRef}
@@ -235,8 +292,6 @@ export function OfficeFirstPageThumbnail({
         kind === "spreadsheet" ? "bg-white" : "bg-[#E8EAED]"
       }`}
     >
-      <div ref={docxStyleRef} className="hidden" aria-hidden="true" />
-
       {status === "error" ? (
         <div className="w-full h-full bg-[#0D1017] flex items-center justify-center">
           <FileIcon extension={extension} mimeType={mimeType} className="w-9 h-9" />
@@ -244,123 +299,81 @@ export function OfficeFirstPageThumbnail({
       ) : (
         <>
           <div className="w-full h-full flex items-center justify-center transition-transform duration-300 ease-[cubic-bezier(0.23,1,0.32,1)] group-hover:scale-[1.04]">
-          {kind === "docx" && (
-            <div
-              className={`w-full h-full flex justify-center pt-2 overflow-hidden transition-opacity duration-200 ${
-                status === "ready" ? "opacity-100" : "opacity-0"
-              }`}
-            >
+            {(kind === "docx" || kind === "odt" || kind === "rtf") &&
+              sandboxThumbSrcDoc && (
+                <iframe
+                  title={`Miniatura de ${fileName}`}
+                  sandbox=""
+                  tabIndex={-1}
+                  srcDoc={sandboxThumbSrcDoc}
+                  className="w-full h-full border-0 pointer-events-none"
+                />
+              )}
+
+            {kind === "spreadsheet" && sheet && (
+              <div className="w-full h-full overflow-hidden bg-white p-0">
+                <table className="w-full border-collapse table-fixed text-[9px] leading-tight text-slate-900">
+                  <thead>
+                    <tr className="bg-[#F1F3F5] text-slate-500">
+                      <th className="w-5 border-b border-r border-slate-300 py-0.5 text-center font-mono">
+                        #
+                      </th>
+                      {sheet.colWidths.slice(0, 6).map((_, cIdx) => (
+                        <th
+                          key={cIdx}
+                          className="border-b border-r border-slate-300 px-1 py-0.5 text-center font-mono font-medium"
+                        >
+                          {colLabel(cIdx)}
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {sheet.rows.slice(0, 9).map((row, rIdx) => (
+                      <tr key={rIdx}>
+                        <td className="border-b border-r border-slate-300 bg-[#F8FAFC] py-0.5 text-center font-mono text-slate-400">
+                          {rIdx + 1}
+                        </td>
+                        {row.slice(0, 6).map((cell, cIdx) => {
+                          if (cell.hidden) return null;
+                          return (
+                            <td
+                              key={cIdx}
+                              style={{
+                                backgroundColor: cell.bg ?? "#FFFFFF",
+                                color: cell.color ?? "#111827",
+                                fontWeight: cell.bold ? 700 : 400,
+                                textAlign: cell.align,
+                              }}
+                              className="border-b border-r border-slate-200 px-1 py-0.5 truncate"
+                            >
+                              {cell.value}
+                            </td>
+                          );
+                        })}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
+            {kind === "presentation" && pptx && pptx.slides[0] && (
               <div
                 style={{
-                  width: Math.round(docxPageW * docScale),
-                  height: boxSize.h,
-                  overflow: "hidden",
+                  width: Math.round(pptx.width * pptScale),
+                  height: Math.round(pptx.height * pptScale),
                 }}
+                className="relative rounded-sm overflow-hidden shadow-md ring-1 ring-slate-900/10 bg-white"
               >
-                <div
-                  ref={docxBodyRef}
-                  style={{
-                    transform: `scale(${docScale})`,
-                    transformOrigin: "top left",
-                  }}
-                  className="cf-docx-host"
+                <SlideCanvas
+                  slide={pptx.slides[0]}
+                  width={pptx.width}
+                  height={pptx.height}
+                  scale={pptScale}
                 />
               </div>
-            </div>
-          )}
-
-          {(kind === "odt" || kind === "rtf") && htmlPage && (
-            <div className="w-full h-full flex justify-center pt-2 overflow-hidden">
-              <div
-                style={{
-                  width: Math.round(htmlPage.width * htmlScale),
-                  height: boxSize.h,
-                  overflow: "hidden",
-                }}
-              >
-                <div
-                  style={{
-                    width: htmlPage.width,
-                    minHeight: 1056,
-                    padding: 64,
-                    transform: `scale(${htmlScale})`,
-                    transformOrigin: "top left",
-                  }}
-                  className="bg-white text-slate-900 shadow-md"
-                >
-                  <div
-                    className="cf-doc-prose text-[11pt]"
-                    dangerouslySetInnerHTML={{ __html: htmlPage.html }}
-                  />
-                </div>
-              </div>
-            </div>
-          )}
-
-          {kind === "spreadsheet" && sheet && (
-            <div className="w-full h-full overflow-hidden bg-white p-0">
-              <table className="w-full border-collapse table-fixed text-[9px] leading-tight text-slate-900">
-                <thead>
-                  <tr className="bg-[#F1F3F5] text-slate-500">
-                    <th className="w-5 border-b border-r border-slate-300 py-0.5 text-center font-mono">
-                      #
-                    </th>
-                    {sheet.colWidths.slice(0, 6).map((_, cIdx) => (
-                      <th
-                        key={cIdx}
-                        className="border-b border-r border-slate-300 px-1 py-0.5 text-center font-mono font-medium"
-                      >
-                        {colLabel(cIdx)}
-                      </th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {sheet.rows.slice(0, 9).map((row, rIdx) => (
-                    <tr key={rIdx}>
-                      <td className="border-b border-r border-slate-300 bg-[#F8FAFC] py-0.5 text-center font-mono text-slate-400">
-                        {rIdx + 1}
-                      </td>
-                      {row.slice(0, 6).map((cell, cIdx) => {
-                        if (cell.hidden) return null;
-                        return (
-                          <td
-                            key={cIdx}
-                            style={{
-                              backgroundColor: cell.bg ?? "#FFFFFF",
-                              color: cell.color ?? "#111827",
-                              fontWeight: cell.bold ? 700 : 400,
-                              textAlign: cell.align,
-                            }}
-                            className="border-b border-r border-slate-200 px-1 py-0.5 truncate"
-                          >
-                            {cell.value}
-                          </td>
-                        );
-                      })}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-
-          {kind === "presentation" && pptx && pptx.slides[0] && (
-            <div
-              style={{
-                width: Math.round(pptx.width * pptScale),
-                height: Math.round(pptx.height * pptScale),
-              }}
-              className="relative rounded-sm overflow-hidden shadow-md ring-1 ring-slate-900/10 bg-white"
-            >
-              <SlideCanvas
-                slide={pptx.slides[0]}
-                width={pptx.width}
-                height={pptx.height}
-                scale={pptScale}
-              />
-            </div>
-          )}
+            )}
           </div>
 
           {status === "loading" && (

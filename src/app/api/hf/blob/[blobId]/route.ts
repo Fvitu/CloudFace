@@ -1,6 +1,9 @@
 import { NextResponse } from "next/server";
 import { toFriendlyApiErrorResponse } from "@/lib/server/api-error";
-import { deleteRepoFiles, downloadRepoFile } from "@/lib/server/hf-client";
+import {
+  deleteRepoFiles,
+  downloadRepoFileStreamWithPermit,
+} from "@/lib/server/hf-client";
 import { getHfSession } from "@/lib/server/session";
 import { UUID_REGEX } from "@/lib/vault/types";
 
@@ -20,13 +23,13 @@ export async function GET(_request: Request, context: RouteContext) {
   }
 
   try {
-    const blob = await downloadRepoFile(
+    const download = await downloadRepoFileStreamWithPermit(
       session.token,
       session.repoId,
       `blobs/${blobId}.enc`
     );
 
-    if (!blob) {
+    if (!download) {
       return NextResponse.json(
         { error: "Archivo no encontrado en el repositorio" },
         { status: 404 }
@@ -36,9 +39,9 @@ export async function GET(_request: Request, context: RouteContext) {
     const headers = new Headers();
     headers.set("Content-Type", "application/octet-stream");
     headers.set("Cache-Control", "no-store");
-    headers.set("Content-Length", String(blob.size));
+    headers.set("Content-Length", String(download.size));
 
-    return new NextResponse(blob.stream(), { status: 200, headers });
+    return new NextResponse(download.stream, { status: 200, headers });
   } catch (err: unknown) {
     return toFriendlyApiErrorResponse(err, "Error al descargar el archivo.");
   }

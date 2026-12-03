@@ -1,4 +1,11 @@
 import type JSZip from "jszip";
+import {
+  sanitizeCssValue,
+  sanitizeFontFamily,
+  sanitizeHref,
+  sanitizeHtmlStrict,
+  sanitizeSvgBytesToDataUrl,
+} from "./sanitize";
 
 export interface OdtParsedDocument {
   html: string;
@@ -31,10 +38,6 @@ function escapeHtml(value: string): string {
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;");
-}
-
-function sanitizeCssValue(val: string): string {
-  return val.replace(/[<>"`;{}()\\]/g, "").trim();
 }
 
 export function lengthToPx(raw: string | null | undefined, fallback = 0): number {
@@ -125,7 +128,7 @@ function parseStyleElement(el: Element): OdtStyleDef | null {
       const fontFamily =
         child.getAttribute("fo:font-family") ?? child.getAttribute("style:font-name");
       if (fontFamily) {
-        const cleanFont = fontFamily.replaceAll("'", "").trim();
+        const cleanFont = sanitizeFontFamily(fontFamily);
         if (cleanFont) textCss["font-family"] = `"${cleanFont}", Calibri, sans-serif`;
       }
       const pos = child.getAttribute("style:text-position");
@@ -244,45 +247,38 @@ async function loadOdtImage(
   const file = zip.file(cleanPath);
   if (!file) return undefined;
   const ext = cleanPath.split(".").pop()?.toLowerCase() ?? "png";
+  if (ext === "svg") {
+    const svgBytes = await file.async("uint8array");
+    const safeUrl = await sanitizeSvgBytesToDataUrl(svgBytes);
+    if (safeUrl) cache.set(cleanPath, safeUrl);
+    return safeUrl;
+  }
   const mime =
     ext === "jpg" || ext === "jpeg"
       ? "image/jpeg"
-      : ext === "svg"
-        ? "image/svg+xml"
-        : ext === "gif"
-          ? "image/gif"
-          : ext === "webp"
-            ? "image/webp"
-            : "image/png";
+      : ext === "gif"
+        ? "image/gif"
+        : ext === "webp"
+          ? "image/webp"
+          : "image/png";
   const b64 = await file.async("base64");
   const url = `data:${mime};base64,${b64}`;
   cache.set(cleanPath, url);
   return url;
 }
 
-function sanitizeHtml(html: string): string {
-  if (typeof window === "undefined") return html;
-  // eslint-disable-next-line @typescript-eslint/no-require-imports
-  const createDOMPurify = require("dompurify");
-  const purifier =
-    typeof createDOMPurify === "function"
-      ? createDOMPurify(window)
-      : createDOMPurify.default?.(window) ?? createDOMPurify;
-  if (typeof purifier?.sanitize === "function") {
-    return purifier.sanitize(html, {
-      USE_PROFILES: { html: true },
-      ADD_ATTR: ["target", "rel", "style", "colspan", "rowspan"],
-      FORBID_TAGS: ["script", "iframe", "object", "embed"],
-    });
+async function sanitizeHtml(html: string): Promise<string> {
+  if (typeof window === "undefined") {
+    return html;
   }
-  return html;
+  return sanitizeHtmlStrict(html);
 }
 
 export async function parseOdtDocument(
   bytes: Uint8Array
 ): Promise<OdtParsedDocument> {
-  const JSZip = (await import("jszip")).default;
-  const zip = await JSZip.loadAsync(bytes);
+  const { safeLoadZip } = await import("./safe-zip");
+  const zip = await safeLoadZip(bytes);
   const contentFile = zip.file("content.xml");
   if (!contentFile) {
     throw new Error("El archivo ODT no contiene content.xml válido.");
@@ -383,7 +379,8 @@ export async function parseOdtDocument(
     const tag = el.tagName;
 
     if (tag === "text:s") {
-      const c = Math.max(1, Number(el.getAttribute("text:c") ?? "1"));
+      const rawCount = Number(el.getAttribute("text:c") ?? "1");
+      const c = Math.min(200, Math.max(1, Number.isFinite(rawCount) ? Math.floor(rawCount) : 1));
       return "&nbsp;".repeat(c);
     }
     if (tag === "text:tab") {
@@ -401,11 +398,11 @@ export async function parseOdtDocument(
       return css ? `<span style="${css}">${inner}</span>` : inner;
     }
     if (tag === "text:a") {
-      const href = el.getAttribute("xlink:href") ?? "";
+      const href = sanitizeHref(el.getAttribute("xlink:href"));
       const inner = (
         await Promise.all(Array.from(el.childNodes).map(renderInlineNodes))
       ).join("");
-      if (/^https?:\/\//i.test(href)) {
+      if (href && /^https?:\/\//i.test(href)) {
         return `<a href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer">${inner}</a>`;
       }
       return inner;
@@ -560,18 +557,18 @@ export async function parseOdtDocument(
       const hdr = masterPage.getElementsByTagName("style:header")[0];
       if (hdr) {
         const hdrParts = await renderBlockElements(hdr);
-        if (hdrParts.length > 0) headerHtml = sanitizeHtml(hdrParts.join("\n"));
+        if (hdrParts.length > 0) headerHtml = await sanitizeHtml(hdrParts.join("\n"));
       }
       const ftr = masterPage.getElementsByTagName("style:footer")[0];
       if (ftr) {
         const ftrParts = await renderBlockElements(ftr);
-        if (ftrParts.length > 0) footerHtml = sanitizeHtml(ftrParts.join("\n"));
+        if (ftrParts.length > 0) footerHtml = await sanitizeHtml(ftrParts.join("\n"));
       }
     }
   }
 
   return {
-    html: sanitizeHtml(parts.join("\n") || "<p>(Documento vacío)</p>"),
+    html: await sanitizeHtml(parts.join("\n") || "<p>(Documento vacío)</p>"),
     headerHtml,
     footerHtml,
     pageWidthPx,

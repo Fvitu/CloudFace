@@ -1,4 +1,5 @@
 import type JSZip from "jszip";
+import { sanitizeFontFamily, sanitizeSvgBytesToDataUrl } from "./sanitize";
 
 const EMU_PER_PX = 9525;
 const PT_TO_PX = 96 / 72;
@@ -438,8 +439,8 @@ async function parseOoxmlWorkbookExtras(
   if (typeof DOMParser === "undefined") return null;
   let zip: JSZip;
   try {
-    const JSZip = (await import("jszip")).default;
-    zip = await JSZip.loadAsync(bytes);
+    const { safeLoadZip } = await import("./safe-zip");
+    zip = await safeLoadZip(bytes);
   } catch {
     return null;
   }
@@ -516,7 +517,7 @@ async function parseOoxmlWorkbookExtras(
         const strike = strikeEl ? strikeEl.getAttribute("val") !== "0" : false;
         const sz = Number(szEl?.getAttribute("val"));
         const fontSize = Number.isFinite(sz) && sz > 0 ? sz : undefined;
-        const fontFamily = nameEl?.getAttribute("val") ?? undefined;
+        const fontFamily = sanitizeFontFamily(nameEl?.getAttribute("val"));
         const color = resolveColorElement(colorEl, themeColors, indexedColors);
         parsedFonts.push({
           bold,
@@ -694,7 +695,7 @@ async function parseOoxmlWorkbookExtras(
           underline: uEl ? uEl.getAttribute("val") !== "none" : undefined,
           strike: strikeEl ? strikeEl.getAttribute("val") !== "0" : undefined,
           fontSize: Number.isFinite(sz) && sz > 0 ? sz : undefined,
-          fontFamily: fontEl?.getAttribute("val") ?? undefined,
+          fontFamily: sanitizeFontFamily(fontEl?.getAttribute("val")),
           color: resolveColorElement(colorEl, themeColors, indexedColors),
         });
       }
@@ -918,17 +919,22 @@ async function parseOoxmlWorkbookExtras(
               const imgFile = zip.file(imgRel.target);
               if (!imgFile) continue;
               const ext = imgRel.target.split(".").pop()?.toLowerCase() ?? "png";
-              const mime =
-                ext === "jpg" || ext === "jpeg"
-                  ? "image/jpeg"
-                  : ext === "svg"
-                    ? "image/svg+xml"
+              if (ext === "svg") {
+                const svgBytes = await imgFile.async("uint8array");
+                const safeSvg = await sanitizeSvgBytesToDataUrl(svgBytes);
+                if (!safeSvg) continue;
+                src = safeSvg;
+              } else {
+                const mime =
+                  ext === "jpg" || ext === "jpeg"
+                    ? "image/jpeg"
                     : ext === "gif"
                       ? "image/gif"
                       : ext === "webp"
                         ? "image/webp"
                         : "image/png";
-              src = `data:${mime};base64,${await imgFile.async("base64")}`;
+                src = `data:${mime};base64,${await imgFile.async("base64")}`;
+              }
               imageCache.set(imgRel.target, src);
             }
 
@@ -997,43 +1003,31 @@ export async function parseSpreadsheet(
   bytes: Uint8Array,
   options?: { firstSheetOnly?: boolean; maxRows?: number; maxCols?: number }
 ): Promise<SpreadsheetData> {
-  const XLSX = await import("xlsx");
-  const workbook = XLSX.read(bytes, {
-    type: "array",
-    cellStyles: true,
-    cellFormula: !options?.firstSheetOnly,
-    cellNF: true,
-    sheetRows: options?.maxRows,
-    sheets: options?.firstSheetOnly ? 0 : undefined,
-  });
-  const firstSheetName = options?.firstSheetOnly ? workbook.SheetNames[0] : undefined;
-  const extras = await parseOoxmlWorkbookExtras(bytes, firstSheetName);
-
+  const { encodeCellAddress, readWorkbookNative } = await import(
+    "./spreadsheet-reader"
+  );
   const maxRows = options?.maxRows ?? MAX_PREVIEW_ROWS;
   const maxCols = options?.maxCols ?? MAX_PREVIEW_COLS;
-  const targetNames = options?.firstSheetOnly
-    ? workbook.SheetNames.slice(0, 1)
-    : workbook.SheetNames;
+  const workbook = await readWorkbookNative(bytes, {
+    firstSheetOnly: options?.firstSheetOnly,
+    maxRows,
+    maxCols,
+  });
+  const firstSheetName = options?.firstSheetOnly ? workbook.sheets[0]?.name : undefined;
+  const extras = await parseOoxmlWorkbookExtras(bytes, firstSheetName);
 
-  const sheets: SpreadsheetSheet[] = targetNames.map((name) => {
-    const sheet = workbook.Sheets[name];
+  const sheets: SpreadsheetSheet[] = workbook.sheets.map((sheet) => {
+    const name = sheet.name;
     const sheetExtras = extras?.sheetsByName.get(name);
-    const ref = sheet["!ref"];
-    const range = ref
-      ? XLSX.utils.decode_range(ref)
-      : { s: { r: 0, c: 0 }, e: { r: -1, c: -1 } };
-
-    const totalRows = Math.max(0, range.e.r - range.s.r + 1);
-    const totalCols = Math.max(0, range.e.c - range.s.c + 1);
+    const totalRows = sheet.totalRows;
+    const totalCols = sheet.totalCols;
     const cappedRows = Math.min(totalRows, maxRows);
     const cappedCols = Math.min(totalCols, maxCols);
 
-    const colMeta = sheet["!cols"] ?? [];
     const colWidths: number[] = Array.from({ length: cappedCols }, (_, c) => {
-      const absCol = range.s.c + c;
-      const ooxmlWidth = sheetExtras?.colWidthsPx.get(absCol);
+      const ooxmlWidth = sheetExtras?.colWidthsPx.get(c);
       if (ooxmlWidth !== undefined) return ooxmlWidth;
-      const meta = colMeta[absCol];
+      const meta = sheet.cols.get(c);
       if (meta?.wpx) return Math.min(480, Math.max(36, Math.round(meta.wpx)));
       if (meta?.wch) {
         return Math.min(480, Math.max(36, Math.round(meta.wch * 7 + 5)));
@@ -1041,37 +1035,29 @@ export async function parseSpreadsheet(
       return sheetExtras?.defaultColWidthPx ?? 96;
     });
 
-    const rowMeta = sheet["!rows"] ?? [];
     const rowHeights: number[] = Array.from({ length: cappedRows }, (_, r) => {
-      const absRow = range.s.r + r;
-      const ooxmlHt = sheetExtras?.rowHeights.get(absRow);
+      const ooxmlHt = sheetExtras?.rowHeights.get(r);
       if (ooxmlHt !== undefined) return ooxmlHt;
-      const meta = rowMeta[absRow];
+      const meta = sheet.rowsMeta.get(r);
       if (meta?.hpx) return Math.max(18, Math.round(meta.hpx));
       if (meta?.hpt) return Math.max(18, Math.round(meta.hpt * PT_TO_PX));
       return sheetExtras?.defaultRowHeightPx ?? 21;
     });
 
-    const hiddenRows = Array.from({ length: cappedRows }, (_, r) => {
-      const absRow = range.s.r + r;
-      return Boolean(
-        sheetExtras?.hiddenRows.has(absRow) || rowMeta[absRow]?.hidden
-      );
-    });
-    const hiddenCols = Array.from({ length: cappedCols }, (_, c) => {
-      const absCol = range.s.c + c;
-      return Boolean(
-        sheetExtras?.hiddenCols.has(absCol) || colMeta[absCol]?.hidden
-      );
-    });
+    const hiddenRows = Array.from({ length: cappedRows }, (_, r) =>
+      Boolean(sheetExtras?.hiddenRows.has(r) || sheet.rowsMeta.get(r)?.hidden)
+    );
+    const hiddenCols = Array.from({ length: cappedCols }, (_, c) =>
+      Boolean(sheetExtras?.hiddenCols.has(c) || sheet.cols.get(c)?.hidden)
+    );
 
     const mergeStartMap = new Map<string, { rowSpan: number; colSpan: number }>();
     const mergeHiddenSet = new Set<string>();
-    for (const m of sheet["!merges"] ?? []) {
-      const r0 = m.s.r - range.s.r;
-      const c0 = m.s.c - range.s.c;
-      const r1 = Math.min(cappedRows - 1, m.e.r - range.s.r);
-      const c1 = Math.min(cappedCols - 1, m.e.c - range.s.c);
+    for (const m of sheet.merges) {
+      const r0 = m.s.r;
+      const c0 = m.s.c;
+      const r1 = Math.min(cappedRows - 1, m.e.r);
+      const c1 = Math.min(cappedCols - 1, m.e.c);
       if (r0 < 0 || c0 < 0 || r0 >= cappedRows || c0 >= cappedCols) continue;
       mergeStartMap.set(`${r0}:${c0}`, {
         rowSpan: Math.max(1, r1 - r0 + 1),
@@ -1086,34 +1072,15 @@ export async function parseSpreadsheet(
 
     const rows: SpreadsheetCell[][] = [];
     for (let r = 0; r < cappedRows; r++) {
-      const absRow = range.s.r + r;
       const rowCells: SpreadsheetCell[] = [];
       for (let c = 0; c < cappedCols; c++) {
-        const absCol = range.s.c + c;
         const key = `${r}:${c}`;
         if (mergeHiddenSet.has(key)) {
           rowCells.push({ value: "", isNumeric: false, hidden: true });
           continue;
         }
-        const addr = XLSX.utils.encode_cell({ r: absRow, c: absCol });
-        const cell = sheet[addr] as
-          | {
-              v?: unknown;
-              w?: string;
-              t?: string;
-              f?: string;
-              z?: string;
-              s?: {
-                fill?: { fgColor?: { rgb?: string } };
-                font?: {
-                  bold?: boolean;
-                  italic?: boolean;
-                  color?: { rgb?: string };
-                };
-                alignment?: { horizontal?: string };
-              };
-            }
-          | undefined;
+        const addr = encodeCellAddress(r, c);
+        const cell = sheet.cells.get(addr);
 
         const value =
           cell?.w !== undefined
@@ -1127,18 +1094,15 @@ export async function parseSpreadsheet(
 
         const xfIndex =
           sheetExtras?.cellStyleIdx.get(addr) ??
-          sheetExtras?.rowStyleIdx.get(absRow) ??
-          sheetExtras?.colStyleIdx.get(absCol);
+          sheetExtras?.rowStyleIdx.get(r) ??
+          sheetExtras?.colStyleIdx.get(c);
         const ooxmlStyle =
           xfIndex !== undefined ? sheetExtras?.styles[xfIndex] : undefined;
 
-        let bg = ooxmlStyle?.bg ?? normalizeArgb(cell?.s?.fill?.fgColor?.rgb);
-        let color =
-          ooxmlStyle?.font?.color ?? normalizeArgb(cell?.s?.font?.color?.rgb);
-        let bold =
-          ooxmlStyle?.font?.bold ?? Boolean(cell?.s?.font?.bold);
-        const italic =
-          ooxmlStyle?.font?.italic ?? Boolean(cell?.s?.font?.italic);
+        let bg = ooxmlStyle?.bg;
+        let color = ooxmlStyle?.font?.color;
+        let bold = Boolean(ooxmlStyle?.font?.bold);
+        const italic = Boolean(ooxmlStyle?.font?.italic);
         const underline = ooxmlStyle?.font?.underline ?? false;
         const strike = ooxmlStyle?.font?.strike ?? false;
         const fontSize = ooxmlStyle?.font?.fontSize;
@@ -1149,12 +1113,12 @@ export async function parseSpreadsheet(
         if (sheetExtras?.tables.length) {
           for (const tbl of sheetExtras.tables) {
             if (
-              absRow >= tbl.s.r &&
-              absRow <= tbl.e.r &&
-              absCol >= tbl.s.c &&
-              absCol <= tbl.e.c
+              r >= tbl.s.r &&
+              r <= tbl.e.r &&
+              c >= tbl.s.c &&
+              c <= tbl.e.c
             ) {
-              const relR = absRow - tbl.s.r;
+              const relR = r - tbl.s.r;
               if (tbl.headerRowCount > 0 && relR < tbl.headerRowCount) {
                 if (!bg) bg = tbl.headerBg;
                 if (!color) color = tbl.headerColor;
@@ -1176,9 +1140,7 @@ export async function parseSpreadsheet(
           color = "#DC2626";
         }
 
-        const hAlign =
-          ooxmlStyle?.align ??
-          (cell?.s?.alignment?.horizontal as string | undefined);
+        const hAlign = ooxmlStyle?.align;
         const align: SpreadsheetCell["align"] =
           hAlign === "center" || hAlign === "right" || hAlign === "left"
             ? hAlign

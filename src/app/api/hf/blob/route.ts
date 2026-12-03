@@ -1,8 +1,24 @@
+import crypto from "node:crypto";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
 import { NextResponse } from "next/server";
 import { toFriendlyApiErrorResponse } from "@/lib/server/api-error";
-import { uploadRepoFiles } from "@/lib/server/hf-client";
+import {
+  uploadRepoFileFromDisk,
+  uploadRepoFiles,
+} from "@/lib/server/hf-client";
 import { getHfSession } from "@/lib/server/session";
 import { UUID_REGEX } from "@/lib/vault/types";
+
+function sanitizeCommitTitle(raw: string | null, blobId: string): string {
+  if (raw && raw.trim().length > 0 && raw.trim().length <= 120) {
+    return raw.trim();
+  }
+  return `CloudFace: upload encrypted blob ${blobId}`;
+}
 
 export async function POST(request: Request) {
   const session = await getHfSession();
@@ -10,22 +26,64 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "No autenticado" }, { status: 401 });
   }
 
+  const contentType = request.headers.get("content-type") ?? "";
+  let tmpFilePath: string | null = null;
+
   try {
+    if (contentType.includes("application/octet-stream")) {
+      const blobId = request.headers.get("x-blob-id")?.trim() ?? "";
+      if (!UUID_REGEX.test(blobId)) {
+        return NextResponse.json({ error: "blobId inválido" }, { status: 400 });
+      }
+      if (!request.body) {
+        return NextResponse.json(
+          { error: "Archivo cifrado faltante o vacío" },
+          { status: 400 }
+        );
+      }
+
+      const commitTitle = sanitizeCommitTitle(
+        request.headers.get("x-commit-title"),
+        blobId
+      );
+      tmpFilePath = path.join(
+        os.tmpdir(),
+        `cloudface-blob-${blobId}-${crypto.randomUUID()}.enc`
+      );
+
+      const nodeStream = Readable.fromWeb(
+        request.body as unknown as import("node:stream/web").ReadableStream
+      );
+      await pipeline(nodeStream, fs.createWriteStream(tmpFilePath));
+
+      const stat = await fs.promises.stat(tmpFilePath);
+      if (stat.size === 0) {
+        return NextResponse.json(
+          { error: "Archivo cifrado faltante o vacío" },
+          { status: 400 }
+        );
+      }
+
+      await uploadRepoFileFromDisk(
+        session.token,
+        session.repoId,
+        `blobs/${blobId}.enc`,
+        tmpFilePath,
+        commitTitle
+      );
+
+      return NextResponse.json({ ok: true, blobId });
+    }
+
+    // Backwards-compatible FormData upload path
     const formData = await request.formData();
     const blobId = formData.get("blobId");
     const file = formData.get("file");
     const rawCommitTitle = formData.get("commitTitle");
-    const commitTitle =
-      typeof rawCommitTitle === "string" &&
-      rawCommitTitle.trim().length > 0 &&
-      rawCommitTitle.trim().length <= 120
-        ? rawCommitTitle.trim()
-        : `CloudFace: upload encrypted blob ${blobId}`;
 
     if (typeof blobId !== "string" || !UUID_REGEX.test(blobId)) {
       return NextResponse.json({ error: "blobId inválido" }, { status: 400 });
     }
-
     if (!(file instanceof Blob) || file.size === 0) {
       return NextResponse.json(
         { error: "Archivo cifrado faltante o vacío" },
@@ -33,16 +91,23 @@ export async function POST(request: Request) {
       );
     }
 
-    const targetPath = `blobs/${blobId}.enc`;
+    const commitTitle = sanitizeCommitTitle(
+      typeof rawCommitTitle === "string" ? rawCommitTitle : null,
+      blobId
+    );
     await uploadRepoFiles(
       session.token,
       session.repoId,
-      [{ path: targetPath, content: file }],
+      [{ path: `blobs/${blobId}.enc`, content: file }],
       commitTitle
     );
 
     return NextResponse.json({ ok: true, blobId });
   } catch (err: unknown) {
     return toFriendlyApiErrorResponse(err, "Error al subir el archivo cifrado.");
+  } finally {
+    if (tmpFilePath) {
+      await fs.promises.unlink(tmpFilePath).catch(() => {});
+    }
   }
 }

@@ -3,6 +3,8 @@
  * sending any plaintext data over the network.
  */
 
+import { sanitizeHtmlStrict, sanitizeStylesheetText } from "./sanitize";
+
 let activePrintCleanup: (() => void) | null = null;
 
 function createHiddenPrintFrame(): {
@@ -124,12 +126,18 @@ export function printTextDocument(text: string, title: string): void {
 /**
  * Prints a sanitized HTML document (e.g. converted DOCX/ODT/RTF/XLSX/PPTX) locally.
  */
-export function printHtmlDocument(
+export async function printHtmlDocument(
   html: string,
   title: string,
   options?: { extraCss?: string; rawDocument?: boolean }
-): void {
+): Promise<void> {
+  const safeHtml = await sanitizeHtmlStrict(html);
+  const safeExtraCss = options?.extraCss
+    ? sanitizeStylesheetText(options.extraCss)
+    : "";
   const { iframe, scheduleCleanup } = createHiddenPrintFrame();
+  // Block script execution inside print frame while allowing window.print()
+  iframe.setAttribute("sandbox", "allow-modals allow-same-origin");
 
   iframe.onload = () => {
     window.setTimeout(() => {
@@ -138,11 +146,15 @@ export function printHtmlDocument(
     }, 100);
   };
 
+  const printCsp =
+    "default-src 'none'; script-src 'none'; img-src data: blob:; style-src 'unsafe-inline'; font-src data: blob:;";
+
   if (options?.rawDocument) {
     iframe.srcdoc = `<!doctype html>
 <html lang="es">
   <head>
     <meta charset="utf-8" />
+    <meta http-equiv="Content-Security-Policy" content="${printCsp}" />
     <title>${escapeHtml(title)}</title>
     <style>
       @page { margin: 0; }
@@ -153,16 +165,17 @@ export function printHtmlDocument(
         color: #000000;
         color-scheme: light;
       }
-      ${options.extraCss ?? ""}
+      ${safeExtraCss}
     </style>
   </head>
-  <body>${html}</body>
+  <body>${safeHtml}</body>
 </html>`;
   } else {
     iframe.srcdoc = `<!doctype html>
 <html lang="es">
   <head>
     <meta charset="utf-8" />
+    <meta http-equiv="Content-Security-Policy" content="${printCsp}" />
     <title>${escapeHtml(title)}</title>
     <style>
       body {
@@ -178,10 +191,10 @@ export function printHtmlDocument(
       th, td { border: 1px solid #cbd5e1; padding: 6px 8px; text-align: left; }
       th { background: #f1f5f9; }
       img { max-width: 100%; height: auto; }
-      ${options?.extraCss ?? ""}
+      ${safeExtraCss}
     </style>
   </head>
-  <body>${html}</body>
+  <body>${safeHtml}</body>
 </html>`;
   }
 

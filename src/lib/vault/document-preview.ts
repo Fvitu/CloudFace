@@ -94,8 +94,8 @@ export interface ZipEntryInfo {
 export async function parseZipEntries(
   bytes: Uint8Array
 ): Promise<ZipEntryInfo[]> {
-  const JSZip = (await import("jszip")).default;
-  const zip = await JSZip.loadAsync(bytes);
+  const { safeLoadZip } = await import("./safe-zip");
+  const zip = await safeLoadZip(bytes);
 
   const entries: ZipEntryInfo[] = [];
   zip.forEach((relativePath, entry) => {
@@ -128,11 +128,11 @@ export async function extractZipEntryBytes(
   bytes: Uint8Array,
   entryPath: string
 ): Promise<Uint8Array> {
-  const JSZip = (await import("jszip")).default;
-  const zip = await JSZip.loadAsync(bytes);
+  const { safeLoadZip, safeReadZipEntryBytes } = await import("./safe-zip");
+  const zip = await safeLoadZip(bytes);
   const file = zip.file(entryPath);
   if (!file) {
     throw new Error("No se encontró el archivo dentro del comprimido.");
   }
-  return file.async("uint8array");
+  return safeReadZipEntryBytes(file);
 }

@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import dynamic from "next/dynamic";
 import { AnimatePresence, motion } from "motion/react";
 import {
   ChevronLeft,
@@ -15,7 +16,7 @@ import {
   ShieldCheck,
   X,
 } from "lucide-react";
-import { encryptFileChunked } from "@/lib/crypto/e2ee";
+import { encryptFileOffMainThread } from "@/lib/crypto/file-worker-client";
 import { getPreviewKind } from "@/lib/vault/document-preview";
 import {
   printHtmlDocument,
@@ -32,14 +33,34 @@ import {
   DecryptedPreviewCache,
 } from "@/lib/vault/preview-cache";
 import { VaultFile } from "@/lib/vault/types";
-import { ArchiveViewer } from "./ArchiveViewer";
-import { DocumentViewer } from "./DocumentViewer";
+import { AccessibleDialog } from "./AccessibleDialog";
 import { FileIcon } from "./FileIcon";
-import { FluidImageViewer } from "./FluidImageViewer";
-import { PdfViewer } from "./PdfViewer";
-import { PresentationViewer } from "./PresentationViewer";
-import { SpreadsheetViewer } from "./SpreadsheetViewer";
 import { toast } from "@/lib/toast";
+
+const ArchiveViewer = dynamic(
+  () => import("./ArchiveViewer").then((m) => m.ArchiveViewer),
+  { ssr: false }
+);
+const DocumentViewer = dynamic(
+  () => import("./DocumentViewer").then((m) => m.DocumentViewer),
+  { ssr: false }
+);
+const FluidImageViewer = dynamic(
+  () => import("./FluidImageViewer").then((m) => m.FluidImageViewer),
+  { ssr: false }
+);
+const PdfViewer = dynamic(
+  () => import("./PdfViewer").then((m) => m.PdfViewer),
+  { ssr: false }
+);
+const PresentationViewer = dynamic(
+  () => import("./PresentationViewer").then((m) => m.PresentationViewer),
+  { ssr: false }
+);
+const SpreadsheetViewer = dynamic(
+  () => import("./SpreadsheetViewer").then((m) => m.SpreadsheetViewer),
+  { ssr: false }
+);
 
 interface FilePreviewModalProps {
   file: VaultFile;
@@ -68,6 +89,8 @@ interface FilePreviewSessionProps {
   onFileUpdated: (updatedFile: VaultFile, oldBlobId: string) => Promise<void>;
 }
 
+const LARGE_PREVIEW_THRESHOLD_BYTES = 30 * 1024 * 1024; // 30 MiB
+
 function FilePreviewSession({
   file,
   files,
@@ -91,7 +114,12 @@ function FilePreviewSession({
   const [initialEntry] = useState<CachedDecryptedFile | null>(() =>
     previewCache.get(file.blobId)
   );
-  const [loading, setLoading] = useState(() => !initialEntry);
+  const [largeConfirmed, setLargeConfirmed] = useState<boolean>(
+    () => Boolean(initialEntry) || file.size <= LARGE_PREVIEW_THRESHOLD_BYTES
+  );
+  const [loading, setLoading] = useState(
+    () => !initialEntry && file.size <= LARGE_PREVIEW_THRESHOLD_BYTES
+  );
   const [progress, setProgress] = useState(() => (initialEntry ? 100 : 0));
   const [error, setError] = useState<string | null>(null);
   const [blobUrl, setBlobUrl] = useState<string | null>(
@@ -125,13 +153,15 @@ function FilePreviewSession({
     []
   );
 
-  // Load via shared in-memory cache only when not already cached
+  // Load via shared in-memory cache only when not already cached and confirmed if large
   useEffect(() => {
-    if (initialEntry) return;
+    if (initialEntry || !largeConfirmed) return;
 
     let active = true;
+    const controller = new AbortController();
     previewCache
       .getOrLoad(file, masterKey, {
+        signal: controller.signal,
         onProgress: (pct) => {
           if (active) setProgress(pct);
         },
@@ -160,10 +190,11 @@ function FilePreviewSession({
 
     return () => {
       active = false;
+      controller.abort();
     };
-  }, [initialEntry, file, masterKey, previewCache, editable]);
+  }, [initialEntry, largeConfirmed, file, masterKey, previewCache, editable]);
 
-  function handleOpenNewTab() {
+  async function handleOpenNewTab() {
     if (!plainBytes) return;
     const ext = file.extension.toLowerCase().replace(/^\./, "");
     let mime = file.mimeType || "application/octet-stream";
@@ -176,10 +207,15 @@ function FilePreviewSession({
     const copy = new Uint8Array(plainBytes.byteLength);
     copy.set(plainBytes);
 
-    const swController =
+    let swController =
       typeof navigator !== "undefined" && "serviceWorker" in navigator
         ? navigator.serviceWorker.controller
         : null;
+
+    if (!swController && typeof navigator !== "undefined" && "serviceWorker" in navigator) {
+      const reg = await navigator.serviceWorker.ready.catch(() => null);
+      swController = reg?.active ?? navigator.serviceWorker.controller;
+    }
 
     if (swController) {
       const previewId = crypto.randomUUID();
@@ -195,7 +231,23 @@ function FilePreviewSession({
       return;
     }
 
-    const blob = new Blob([copy], { type: mime });
+    const safeDirectBlobMimes = new Set([
+      "application/pdf",
+      "image/png",
+      "image/jpeg",
+      "image/webp",
+      "image/gif",
+      "image/avif",
+    ]);
+    const baseMime = mime.split(";")[0].trim().toLowerCase();
+    const safeMime =
+      safeDirectBlobMimes.has(baseMime) ||
+      baseMime.startsWith("video/") ||
+      baseMime.startsWith("audio/")
+        ? mime
+        : "text/plain;charset=utf-8";
+
+    const blob = new Blob([copy], { type: safeMime });
     const url = URL.createObjectURL(blob);
     window.open(url, "_blank", "noopener,noreferrer");
     setTimeout(() => URL.revokeObjectURL(url), 60_000);
@@ -239,24 +291,23 @@ function FilePreviewSession({
     try {
       const encoded = new TextEncoder().encode(textContent);
       const newBlobId = crypto.randomUUID();
-      const encrypted = await encryptFileChunked(
+      const encrypted = await encryptFileOffMainThread(
         masterKey,
         encoded,
         newBlobId
       );
 
-      const formData = new FormData();
-      formData.append("blobId", newBlobId);
-      const encCopy = new Uint8Array(encrypted.byteLength);
-      encCopy.set(encrypted);
-      formData.append(
-        "file",
-        new Blob([encCopy], { type: "application/octet-stream" })
-      );
+      const encryptedBlob = new Blob([encrypted as Uint8Array<ArrayBuffer>], {
+        type: "application/octet-stream",
+      });
 
       const uploadRes = await fetch("/api/hf/blob", {
         method: "POST",
-        body: formData,
+        headers: {
+          "Content-Type": "application/octet-stream",
+          "X-Blob-Id": newBlobId,
+        },
+        body: encryptedBlob,
       });
       if (!uploadRes.ok) {
         const data = await uploadRes.json().catch(() => ({}));
@@ -470,7 +521,41 @@ function FilePreviewSession({
             transition={{ duration: 0.18, ease: [0.23, 1, 0.32, 1] }}
             className="w-full h-full flex items-center justify-center overflow-hidden"
           >
-            {loading ? (
+            {!largeConfirmed ? (
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className="max-w-md w-full rounded-2xl border border-[#23293B] bg-[#10131C]/95 backdrop-blur-xl px-7 py-6 text-center space-y-4 shadow-2xl"
+              >
+                <ShieldCheck className="w-8 h-8 text-amber-400 mx-auto" />
+                <div className="space-y-1.5">
+                  <p className="text-sm font-semibold text-[#F1F5F9]">
+                    Archivo grande ({formatBytes(file.size)})
+                  </p>
+                  <p className="text-xs text-[#94A3B8] leading-relaxed">
+                    Para previsualizarlo, el navegador descargará y descifrará el archivo completo en memoria RAM.
+                  </p>
+                </div>
+                <div className="flex items-center justify-center gap-2.5 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setLoading(true);
+                      setLargeConfirmed(true);
+                    }}
+                    className="cf-press cf-btn rounded-xl bg-blue-600 hover:bg-blue-500 px-4 py-2 text-xs font-medium text-white cursor-pointer"
+                  >
+                    Descifrar y previsualizar
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onClose}
+                    className="cf-press cf-btn rounded-xl border border-[#23293B] bg-[#151926] hover:bg-[#1C2233] px-4 py-2 text-xs font-medium text-[#CBD5E1] cursor-pointer"
+                  >
+                    Cancelar
+                  </button>
+                </div>
+              </div>
+            ) : loading ? (
               <div
                 onClick={(e) => e.stopPropagation()}
                 className="flex flex-col items-center gap-3 text-center rounded-2xl border border-[#23293B] bg-[#10131C]/90 backdrop-blur-xl px-7 py-6 shadow-2xl"
@@ -705,32 +790,38 @@ export function FilePreviewModal({
   }
 
   return (
-    <motion.div
-      ref={modalContainerRef}
-      initial={{ opacity: 0 }}
-      animate={{ opacity: 1 }}
-      exit={{ opacity: 0 }}
-      transition={{ duration: 0.18, ease: [0.23, 1, 0.32, 1] }}
-      onClick={onClose}
-      className="fixed inset-0 z-50 flex flex-col bg-[#090B10]/72 backdrop-blur-md overflow-hidden"
+    <AccessibleDialog
+      onClose={onClose}
+      ariaLabel={`Vista previa de ${file.name}`}
+      className="fixed inset-0 z-50"
     >
-      <FilePreviewSession
-        key={file.id}
-        file={file}
-        files={files}
-        masterKey={masterKey}
-        previewCache={previewCache}
-        isFullscreen={isFullscreen}
-        navDirection={navDirection}
-        onToggleFullscreen={toggleFullscreen}
-        onPrev={goToPrev}
-        onNext={goToNext}
-        hasPrev={Boolean(prevFile)}
-        hasNext={Boolean(nextFile)}
-        currentIndex={currentIndex}
-        onClose={onClose}
-        onFileUpdated={onFileUpdated}
-      />
-    </motion.div>
+      <motion.div
+        ref={modalContainerRef}
+        initial={{ opacity: 0 }}
+        animate={{ opacity: 1 }}
+        exit={{ opacity: 0 }}
+        transition={{ duration: 0.18, ease: [0.23, 1, 0.32, 1] }}
+        onClick={onClose}
+        className="w-full h-full flex flex-col bg-[#090B10]/72 backdrop-blur-md overflow-hidden"
+      >
+        <FilePreviewSession
+          key={file.id}
+          file={file}
+          files={files}
+          masterKey={masterKey}
+          previewCache={previewCache}
+          isFullscreen={isFullscreen}
+          navDirection={navDirection}
+          onToggleFullscreen={toggleFullscreen}
+          onPrev={goToPrev}
+          onNext={goToNext}
+          hasPrev={Boolean(prevFile)}
+          hasNext={Boolean(nextFile)}
+          currentIndex={currentIndex}
+          onClose={onClose}
+          onFileUpdated={onFileUpdated}
+        />
+      </motion.div>
+    </AccessibleDialog>
   );
 }

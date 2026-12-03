@@ -145,4 +145,51 @@ describe("CloudFace E2EE Web Crypto Engine", () => {
     expect(legacyDecrypted.folders).toHaveLength(1);
     expect(legacyDecrypted.folders[0].name).toBe("Legado");
   });
+
+  it("rejects weak KDF iterations or short salts", async () => {
+    await expect(
+      deriveMasterKey("Secret123!", generateSalt(16), 1_000)
+    ).rejects.toThrow();
+    await expect(
+      deriveMasterKey("Secret123!", generateSalt(8), 600_000)
+    ).rejects.toThrow();
+  });
+
+  it("enforces CF02 chunkCount/truncation binding and CFM2 repoId/minSeq rollback protection", async () => {
+    const salt = generateSalt(16);
+    const key = await deriveMasterKey("VaultPass#2026", salt, 100_000);
+    const blobId = crypto.randomUUID();
+    const bigPayload = new Uint8Array(8 * 1024 * 1024 + 512);
+    bigPayload.fill(0x5a);
+
+    const encrypted = await encryptFileChunked(key, bigPayload, blobId);
+    // Magic must be CF02
+    expect(String.fromCharCode(...encrypted.subarray(0, 4))).toBe("CF02");
+
+    // Truncation attack: drop second chunk and forge chunkCount = 1 in header
+    const view = new DataView(encrypted.buffer, encrypted.byteOffset, encrypted.byteLength);
+    const firstChunkCipherLen = view.getUint32(8 + 12, false);
+    const truncated = encrypted.slice(0, 8 + 12 + 4 + firstChunkCipherLen);
+    new DataView(truncated.buffer).setUint32(4, 1, false);
+    await expect(decryptFileChunked(key, truncated, blobId)).rejects.toThrow();
+
+    // Manifest CFM2 repoId binding & minSeq rollback check
+    const manifest = createEmptyManifest();
+    manifest.seq = 5;
+    const encManifest = await encryptManifest(key, manifest, {
+      repoId: "user/vault-a",
+    });
+    const decManifest = await decryptManifest(key, encManifest, {
+      repoId: "user/vault-a",
+      minSeq: 5,
+    });
+    expect(decManifest.seq).toBe(5);
+
+    await expect(
+      decryptManifest(key, encManifest, { repoId: "user/vault-b" })
+    ).rejects.toThrow();
+    await expect(
+      decryptManifest(key, encManifest, { repoId: "user/vault-a", minSeq: 6 })
+    ).rejects.toThrow();
+  });
 });

@@ -101,11 +101,12 @@ function runWorkerRequest(
  */
 export async function decryptManifestOffMainThread(
   key: CryptoKey,
-  payload: Uint8Array
+  payload: Uint8Array,
+  options?: { repoId?: string; minSeq?: number }
 ): Promise<VaultManifest> {
   const worker = getManifestWorker();
   if (!worker) {
-    return decryptManifest(key, payload);
+    return decryptManifest(key, payload, options);
   }
 
   const id = nextRequestId++;
@@ -114,7 +115,14 @@ export async function decryptManifestOffMainThread(
   try {
     const res = await runWorkerRequest(
       worker,
-      { id, type: "decrypt", key, buffer: copy.buffer },
+      {
+        id,
+        type: "decrypt",
+        key,
+        buffer: copy.buffer,
+        repoId: options?.repoId,
+        minSeq: options?.minSeq,
+      },
       [copy.buffer]
     );
     if (!res.ok || !res.manifest) {
@@ -128,7 +136,7 @@ export async function decryptManifestOffMainThread(
     // Fallback to main thread only if worker cloning/execution itself failed
     if (workerDisabled || (err instanceof DOMException && err.name === "DataCloneError")) {
       workerDisabled = true;
-      return decryptManifest(key, payload);
+      return decryptManifest(key, payload, options);
     }
     throw err;
   }
@@ -139,18 +147,19 @@ export async function decryptManifestOffMainThread(
  */
 export async function encryptManifestOffMainThread(
   key: CryptoKey,
-  manifest: VaultManifest
+  manifest: VaultManifest,
+  options?: { repoId?: string }
 ): Promise<Uint8Array> {
   const worker = getManifestWorker();
   if (!worker) {
-    return encryptManifest(key, manifest);
+    return encryptManifest(key, manifest, options);
   }
 
   const id = nextRequestId++;
   try {
     const res = await runWorkerRequest(
       worker,
-      { id, type: "encrypt", key, manifest },
+      { id, type: "encrypt", key, manifest, repoId: options?.repoId },
       []
     );
     if (!res.ok || !res.buffer) {
@@ -160,7 +169,7 @@ export async function encryptManifestOffMainThread(
   } catch (err) {
     if (workerDisabled || (err instanceof DOMException && err.name === "DataCloneError")) {
       workerDisabled = true;
-      return encryptManifest(key, manifest);
+      return encryptManifest(key, manifest, options);
     }
     throw err;
   }

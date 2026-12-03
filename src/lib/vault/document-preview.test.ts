@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import JSZip from "jszip";
-import * as XLSX from "xlsx";
 import {
   extractZipEntryBytes,
   getPreviewKind,
@@ -80,25 +79,20 @@ describe("lengthToPx", () => {
 });
 
 describe("parseSpreadsheet", () => {
-  it("reads sheets and cell values from an xlsx buffer", async () => {
-    const wb = XLSX.utils.book_new();
-    const ws = XLSX.utils.aoa_to_sheet([
-      ["Nombre", "Monto"],
-      ["CloudFace", 42],
-    ]);
-    XLSX.utils.book_append_sheet(wb, ws, "Resumen");
-    const buf = XLSX.write(wb, { type: "array", bookType: "xlsx" }) as ArrayBuffer;
+  it("reads sheets and cell values from a CSV buffer with row/col bounds", async () => {
+    const csv = "Nombre,Monto\nCloudFace,42\nExtra,99\n";
+    const buf = new TextEncoder().encode(csv);
 
-    const result = await parseSpreadsheet(new Uint8Array(buf));
+    const result = await parseSpreadsheet(buf);
     expect(result.sheets).toHaveLength(1);
-    expect(result.sheets[0].name).toBe("Resumen");
     expect(result.sheets[0].rows.map((r) => r.map((c) => c.value))).toEqual([
       ["Nombre", "Monto"],
       ["CloudFace", "42"],
+      ["Extra", "99"],
     ]);
     expect(result.sheets[0].rows[1][1].isNumeric).toBe(true);
 
-    const fastThumb = await parseSpreadsheet(new Uint8Array(buf), {
+    const fastThumb = await parseSpreadsheet(buf, {
       firstSheetOnly: true,
       maxRows: 1,
       maxCols: 1,

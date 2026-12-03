@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   FileText,
   FileWarning,
@@ -10,6 +10,11 @@ import {
 } from "lucide-react";
 import { OdtParsedDocument, parseOdtDocument } from "@/lib/vault/odt-parser";
 import { parseRtfToHtml } from "@/lib/vault/rtf-parser";
+import {
+  buildSandboxedDocumentSrcDoc,
+  sanitizeHtmlStrict,
+  sanitizeStylesheetText,
+} from "@/lib/vault/sanitize";
 
 export interface DocumentPrintContent {
   html?: string;
@@ -24,6 +29,88 @@ interface DocumentViewerProps {
   onContentReady?: (content: DocumentPrintContent) => void;
 }
 
+const DOCX_HOST_CSS = `
+  .cf-paper-bg {
+    background: #e8eaed;
+    min-height: 100vh;
+    padding: 24px 16px 32px;
+    display: flex;
+    justify-content: center;
+  }
+  .cf-docx-wrapper {
+    background: transparent !important;
+    padding: 0 !important;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 24px;
+    color-scheme: light;
+  }
+  .cf-docx-wrapper > section.cf-docx {
+    background: #ffffff !important;
+    color: #000000 !important;
+    box-shadow:
+      0 1px 3px rgba(15, 23, 42, 0.12),
+      0 10px 28px -4px rgba(15, 23, 42, 0.14) !important;
+    outline: 1px solid rgba(15, 23, 42, 0.08);
+    margin-bottom: 0 !important;
+    color-scheme: light;
+  }
+  .cf-docx img,
+  .cf-docx svg {
+    display: inline-block;
+    vertical-align: baseline;
+  }
+  .cf-docx table {
+    border-collapse: collapse;
+  }
+`;
+
+const PROSE_DOC_CSS = `
+  .cf-paper-bg {
+    background: #e8eaed;
+    min-height: 100vh;
+    padding: 24px 16px 32px;
+    display: flex;
+    justify-content: center;
+  }
+  .cf-doc-sheet {
+    background: #ffffff;
+    color: #0f172a;
+    box-shadow: 0 1px 3px rgba(15,23,42,0.12), 0 10px 28px -4px rgba(15,23,42,0.14);
+    border: 1px solid rgba(15,23,42,0.08);
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    transform-origin: top center;
+  }
+  .cf-doc-prose {
+    font-family: Calibri, "Segoe UI", system-ui, -apple-system, sans-serif;
+    color: #111827;
+    font-size: 11pt;
+    line-height: 1.5;
+    word-break: break-word;
+    color-scheme: light;
+  }
+  .cf-doc-prose h1 { font-size: 1.85em; font-weight: 700; color: #1e3a8a; margin: 0.75em 0 0.4em; line-height: 1.25; }
+  .cf-doc-prose h2 { font-size: 1.4em; font-weight: 600; color: #1e40af; margin: 0.85em 0 0.35em; line-height: 1.3; }
+  .cf-doc-prose h3, .cf-doc-prose h4 { font-size: 1.15em; font-weight: 600; color: #1f2937; margin: 0.7em 0 0.3em; }
+  .cf-doc-prose p { margin: 0.35em 0; }
+  .cf-doc-prose ul, .cf-doc-prose ol { margin: 0.5em 0; padding-left: 1.6em; }
+  .cf-doc-prose ul { list-style-type: disc; }
+  .cf-doc-prose ol { list-style-type: decimal; }
+  .cf-doc-prose li { margin: 0.2em 0; }
+  .cf-doc-prose table { width: 100%; border-collapse: collapse; margin: 0.85em 0; font-size: 0.92em; }
+  .cf-doc-prose th, .cf-doc-prose td { border: 1px solid #cbd5e1; padding: 0.45em 0.65em; text-align: left; vertical-align: top; }
+  .cf-doc-prose th { background-color: #f1f5f9; font-weight: 600; }
+  .cf-doc-prose a { color: #2563eb; text-decoration: underline; }
+  .cf-doc-prose img { display: inline-block; max-width: 100%; height: auto; margin: 0.5em 0; }
+  .cf-doc-prose blockquote { border-left: 3px solid #2563eb; padding-left: 0.9em; margin: 0.75em 0; color: #374151; }
+  .cf-doc-prose hr.cf-odt-page-break { border: 0; border-top: 2px dashed #cbd5e1; margin: 2em -24px; }
+  .cf-doc-header { font-size: 12px; color: #64748b; padding-bottom: 12px; margin-bottom: 16px; border-bottom: 1px solid #e2e8f0; }
+  .cf-doc-footer { font-size: 12px; color: #64748b; padding-top: 12px; margin-top: 24px; border-top: 1px solid #e2e8f0; }
+`;
+
 export function DocumentViewer({
   kind,
   data,
@@ -31,11 +118,13 @@ export function DocumentViewer({
   onContentReady,
 }: DocumentViewerProps) {
   const stageRef = useRef<HTMLDivElement>(null);
-  const docxStyleRef = useRef<HTMLDivElement>(null);
-  const docxHostRef = useRef<HTMLDivElement>(null);
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [docxPayload, setDocxPayload] = useState<{
+    bodyHtml: string;
+    cssText: string;
+  } | null>(null);
   const [odtDoc, setOdtDoc] = useState<OdtParsedDocument | null>(null);
   const [rtfHtml, setRtfHtml] = useState<string | null>(null);
   const [pageCount, setPageCount] = useState<number>(0);
@@ -43,10 +132,7 @@ export function DocumentViewer({
   const [fitWidth, setFitWidth] = useState(true);
   const [manualZoom, setManualZoom] = useState(100);
   const [autoScale, setAutoScale] = useState(1);
-  const [naturalSize, setNaturalSize] = useState<{ w: number; h: number }>({
-    w: 816,
-    h: 1056,
-  });
+  const [naturalWidth, setNaturalWidth] = useState<number>(816);
 
   useEffect(() => {
     let cancelled = false;
@@ -57,21 +143,22 @@ export function DocumentViewer({
       setLoading(true);
       setError(null);
       setPageCount(0);
+      setDocxPayload(null);
+
       try {
         if (kind === "docx") {
           const { renderAsync } = await import("docx-preview");
           if (cancelled) return;
-          const bodyHost = docxHostRef.current;
-          const styleHost = docxStyleRef.current;
-          if (!bodyHost || !styleHost) return;
-          bodyHost.innerHTML = "";
-          styleHost.innerHTML = "";
+
+          // Render in a detached off-DOM container so untrusted HTML never touches app DOM
+          const detachedBody = document.createElement("div");
+          const detachedStyle = document.createElement("div");
           const arrayBuffer = data.buffer.slice(
             data.byteOffset,
             data.byteOffset + data.byteLength
           ) as ArrayBuffer;
 
-          await renderAsync(arrayBuffer, bodyHost, styleHost, {
+          await renderAsync(arrayBuffer, detachedBody, detachedStyle, {
             inWrapper: true,
             ignoreWidth: false,
             ignoreHeight: false,
@@ -83,27 +170,41 @@ export function DocumentViewer({
             renderFooters: true,
             renderFootnotes: true,
             renderEndnotes: true,
+            renderAltChunks: false,
             useBase64URL: true,
             className: "cf-docx",
           });
           if (cancelled) return;
 
-          const sections = bodyHost.querySelectorAll("section.cf-docx");
+          const sections = detachedBody.querySelectorAll("section.cf-docx");
           setPageCount(sections.length);
+          const firstSectionStyleW = (sections[0] as HTMLElement | undefined)?.style?.width;
+          const parsedWidthPt = firstSectionStyleW?.endsWith("pt")
+            ? Number.parseFloat(firstSectionStyleW) * (96 / 72)
+            : firstSectionStyleW?.endsWith("px")
+              ? Number.parseFloat(firstSectionStyleW)
+              : 816;
+          setNaturalWidth(
+            Number.isFinite(parsedWidthPt) && parsedWidthPt > 200
+              ? Math.round(parsedWidthPt)
+              : 816
+          );
+
+          const rawCss = Array.from(detachedStyle.querySelectorAll("style"))
+            .map((s) => s.textContent ?? "")
+            .join("\n");
+          const safeCss = sanitizeStylesheetText(rawCss);
+          const safeBodyHtml = await sanitizeHtmlStrict(detachedBody.innerHTML);
+          if (cancelled) return;
+
+          setDocxPayload({ bodyHtml: safeBodyHtml, cssText: safeCss });
           setOdtDoc(null);
           setRtfHtml(null);
           setLoading(false);
 
-          requestAnimationFrame(() => {
-            if (cancelled || !docxHostRef.current) return;
-            const w = docxHostRef.current.scrollWidth || 816;
-            const h = docxHostRef.current.scrollHeight || 1056;
-            setNaturalSize({ w, h });
-          });
-
           const printStyles = `
-            ${styleHost.innerHTML}
             <style>
+              ${safeCss}
               .cf-docx-wrapper { background: #ffffff !important; padding: 0 !important; display: block !important; }
               .cf-docx-wrapper > section.cf-docx {
                 box-shadow: none !important;
@@ -118,7 +219,7 @@ export function DocumentViewer({
             </style>
           `;
           onContentReady?.({
-            html: `${printStyles}\n${bodyHost.innerHTML}`,
+            html: `${printStyles}\n${safeBodyHtml}`,
             rawDocument: true,
           });
           return;
@@ -129,20 +230,17 @@ export function DocumentViewer({
           if (cancelled) return;
           setOdtDoc(parsed);
           setRtfHtml(null);
-          setNaturalSize({
-            w: parsed.pageWidthPx + 32,
-            h: parsed.pageHeightPx + 48,
-          });
+          setNaturalWidth(parsed.pageWidthPx + 32);
           setLoading(false);
           onContentReady?.({ html: parsed.html });
           return;
         }
 
-        const formattedHtml = parseRtfToHtml(data);
+        const formattedHtml = await sanitizeHtmlStrict(parseRtfToHtml(data));
         if (cancelled) return;
         setOdtDoc(null);
         setRtfHtml(formattedHtml);
-        setNaturalSize({ w: 848, h: 1056 });
+        setNaturalWidth(848);
         setLoading(false);
         onContentReady?.({ html: formattedHtml });
       } catch (err: unknown) {
@@ -161,34 +259,51 @@ export function DocumentViewer({
     };
   }, [kind, data, fileName, onContentReady]);
 
-  // Measure available stage width and natural page width for clean Fit-to-Width scaling
   useEffect(() => {
     const stage = stageRef.current;
     if (!stage || loading) return;
 
     const recompute = () => {
-      const availW = Math.max(260, stage.clientWidth - 24);
-      let docW = naturalSize.w;
-      let docH = naturalSize.h;
-      if (kind === "docx" && docxHostRef.current) {
-        docW = Math.max(320, docxHostRef.current.scrollWidth);
-        docH = Math.max(320, docxHostRef.current.scrollHeight);
-        if (docW !== naturalSize.w || docH !== naturalSize.h) {
-          setNaturalSize({ w: docW, h: docH });
-        }
-      }
-      const fit = Math.min(1.05, Math.max(0.32, availW / docW));
+      const availW = Math.max(260, stage.clientWidth - 48);
+      const fit = Math.min(1.05, Math.max(0.32, availW / naturalWidth));
       setAutoScale(fit);
     };
 
     recompute();
     const observer = new ResizeObserver(recompute);
     observer.observe(stage);
-    if (docxHostRef.current) {
-      observer.observe(docxHostRef.current);
-    }
     return () => observer.disconnect();
-  }, [kind, loading, naturalSize.w, naturalSize.h]);
+  }, [loading, naturalWidth]);
+
+  const effectiveScale = fitWidth ? autoScale : manualZoom / 100;
+  const displayPct = Math.round(effectiveScale * 100);
+
+  const sandboxSrcDoc = useMemo(() => {
+    if (loading || error) return null;
+
+    if (kind === "docx" && docxPayload) {
+      return buildSandboxedDocumentSrcDoc({
+        cssText: `${docxPayload.cssText}\n${DOCX_HOST_CSS}\n.cf-docx-scale { zoom: ${effectiveScale.toFixed(3)}; }`,
+        bodyHtml: `<div class="cf-paper-bg"><div class="cf-docx-scale">${docxPayload.bodyHtml}</div></div>`,
+      });
+    }
+
+    const pageW = odtDoc?.pageWidthPx ?? 816;
+    const pageH = odtDoc?.pageHeightPx ?? 1056;
+    const m = odtDoc?.marginsPx ?? { top: 72, right: 72, bottom: 72, left: 72 };
+    const headerBlock = odtDoc?.headerHtml
+      ? `<div class="cf-doc-prose cf-doc-header">${odtDoc.headerHtml}</div>`
+      : "";
+    const footerBlock = odtDoc?.footerHtml
+      ? `<div class="cf-doc-prose cf-doc-footer">${odtDoc.footerHtml}</div>`
+      : "";
+    const bodyContent = odtDoc?.html ?? rtfHtml ?? "<p>(Documento vacío)</p>";
+
+    return buildSandboxedDocumentSrcDoc({
+      cssText: `${PROSE_DOC_CSS}\n.cf-doc-sheet { width:${pageW}px; min-height:${pageH}px; padding:${m.top}px ${m.right}px ${m.bottom}px ${m.left}px; zoom:${effectiveScale.toFixed(3)}; }`,
+      bodyHtml: `<div class="cf-paper-bg"><div class="cf-doc-sheet"><div>${headerBlock}<div class="cf-doc-prose">${bodyContent}</div></div>${footerBlock}</div></div>`,
+    });
+  }, [loading, error, kind, docxPayload, odtDoc, rtfHtml, effectiveScale]);
 
   if (error) {
     return (
@@ -204,9 +319,6 @@ export function DocumentViewer({
       </div>
     );
   }
-
-  const effectiveScale = fitWidth ? autoScale : manualZoom / 100;
-  const displayPct = Math.round(effectiveScale * 100);
 
   return (
     <div
@@ -276,10 +388,10 @@ export function DocumentViewer({
         </div>
       </div>
 
-      {/* Authentic Light-Mode Word Paper Desk Surface */}
+      {/* Sandboxed Isolated Document Stage (no scripts, no same-origin) */}
       <div
         ref={stageRef}
-        className="cf-paper-stage relative flex-1 min-h-0 overflow-auto rounded-2xl border border-[#CBD5E1]/30 shadow-2xl"
+        className="cf-paper-stage relative flex-1 min-h-0 overflow-hidden rounded-2xl border border-[#CBD5E1]/30 shadow-2xl"
       >
         {loading && (
           <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 bg-[#E8EAED]/90 backdrop-blur-sm">
@@ -290,81 +402,13 @@ export function DocumentViewer({
           </div>
         )}
 
-        {/* Style container kept outside scaled host */}
-        <div ref={docxStyleRef} className="hidden" aria-hidden="true" />
-
-        {kind === "docx" ? (
-          <div className="min-w-full flex justify-center">
-            <div
-              style={{
-                width: Math.max(1, Math.round(naturalSize.w * effectiveScale)),
-                height: Math.max(1, Math.round(naturalSize.h * effectiveScale)),
-              }}
-              className="relative shrink-0"
-            >
-              <div
-                ref={docxHostRef}
-                style={{
-                  transform:
-                    effectiveScale === 1
-                      ? undefined
-                      : `scale(${effectiveScale})`,
-                  transformOrigin: "top left",
-                }}
-                className="cf-docx-host"
-              />
-            </div>
-          </div>
-        ) : (
-          <div className="min-w-full flex justify-center py-6 px-3 sm:px-6">
-            <div
-              style={{
-                width: Math.round(
-                  (odtDoc?.pageWidthPx ?? 816) * effectiveScale
-                ),
-              }}
-              className="shrink-0"
-            >
-              <div
-                style={{
-                  width: odtDoc?.pageWidthPx ?? 816,
-                  minHeight: odtDoc?.pageHeightPx ?? 1056,
-                  paddingTop: odtDoc?.marginsPx.top ?? 72,
-                  paddingRight: odtDoc?.marginsPx.right ?? 72,
-                  paddingBottom: odtDoc?.marginsPx.bottom ?? 72,
-                  paddingLeft: odtDoc?.marginsPx.left ?? 72,
-                  transform:
-                    effectiveScale === 1
-                      ? undefined
-                      : `scale(${effectiveScale})`,
-                  transformOrigin: "top left",
-                }}
-                className="bg-white text-slate-900 shadow-[0_1px_3px_rgba(15,23,42,0.12),0_10px_28px_-4px_rgba(15,23,42,0.14)] ring-1 ring-slate-900/10 flex flex-col justify-between"
-              >
-                <div>
-                  {odtDoc?.headerHtml && (
-                    <div
-                      className="cf-doc-prose text-xs text-slate-500 pb-3 mb-4 border-b border-slate-200"
-                      dangerouslySetInnerHTML={{ __html: odtDoc.headerHtml }}
-                    />
-                  )}
-                  <div
-                    className="cf-doc-prose text-[11pt]"
-                    // Sanitized via DOMPurify in parser
-                    dangerouslySetInnerHTML={{
-                      __html: odtDoc?.html ?? rtfHtml ?? "<p>(Documento vacío)</p>",
-                    }}
-                  />
-                </div>
-                {odtDoc?.footerHtml && (
-                  <div
-                    className="cf-doc-prose text-xs text-slate-500 pt-3 mt-6 border-t border-slate-200"
-                    dangerouslySetInnerHTML={{ __html: odtDoc.footerHtml }}
-                  />
-                )}
-              </div>
-            </div>
-          </div>
+        {sandboxSrcDoc && (
+          <iframe
+            title={`Vista previa aislada de ${fileName}`}
+            sandbox=""
+            srcDoc={sandboxSrcDoc}
+            className="w-full h-full border-0 bg-[#E8EAED]"
+          />
         )}
       </div>
     </div>

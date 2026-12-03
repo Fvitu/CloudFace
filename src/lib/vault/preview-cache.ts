@@ -1,4 +1,4 @@
-import { decryptFileChunked } from "@/lib/crypto/e2ee";
+import { decryptFileOffMainThread } from "@/lib/crypto/file-worker-client";
 import { isTextEditable } from "./formatters";
 import { VaultFile } from "./types";
 
@@ -56,6 +56,7 @@ export class DecryptedPreviewCache {
   private totalBytes = 0;
   private activeCount = 0;
   private queue: Array<() => void> = [];
+  private clearController = new AbortController();
 
   private maxEntries: number;
   private maxTotalBytes: number;
@@ -139,6 +140,8 @@ export class DecryptedPreviewCache {
     this.inFlight.clear();
     this.totalBytes = 0;
     this.queue = [];
+    this.clearController.abort();
+    this.clearController = new AbortController();
   }
 
   private evictIfNeeded(protectedBlobId: string): void {
@@ -201,17 +204,26 @@ export class DecryptedPreviewCache {
       return existingFlight;
     }
 
+    const clearSignal = this.clearController.signal;
     const loadPromise = this.runWithLimit(async () => {
+      if (clearSignal.aborted || options?.signal?.aborted) {
+        throw new DOMException("Descarga cancelada", "AbortError");
+      }
+      const combinedSignal =
+        options?.signal && typeof AbortSignal.any === "function"
+          ? AbortSignal.any([clearSignal, options.signal])
+          : options?.signal ?? clearSignal;
+
       const res = await fetch(`/api/hf/blob/${file.blobId}`, {
         cache: "no-store",
-        signal: options?.signal,
+        signal: combinedSignal,
       });
       if (!res.ok) {
         throw new Error("No se pudo descargar el archivo cifrado.");
       }
 
       const encryptedBuffer = new Uint8Array(await res.arrayBuffer());
-      const plainBytes = await decryptFileChunked(
+      const plainBytes = await decryptFileOffMainThread(
         masterKey,
         encryptedBuffer,
         file.blobId,

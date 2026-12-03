@@ -48,6 +48,7 @@ export type VaultFile = z.infer<typeof VaultFileSchema>;
 export const VaultManifestSchema = z.object({
   canary: z.literal("CLOUDFACE_E2EE_V1"),
   version: z.literal(1),
+  seq: z.number().int().nonnegative().optional(),
   updatedAt: z.string(),
   folders: z.array(VaultFolderSchema),
   files: z.array(VaultFileSchema),

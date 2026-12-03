@@ -1,4 +1,5 @@
 import type JSZip from "jszip";
+import { sanitizeFontFamily, sanitizeSvgBytesToDataUrl } from "./sanitize";
 
 const EMU_PER_PX = 9525; // 96 DPI: 914400 EMU/in / 96 px/in = 9525
 const PT_TO_PX = 96 / 72;
@@ -645,9 +646,9 @@ function resolveDefaultParaAndRunStyle(
     if (c) color = c;
     const latin = findDirectChild(defRPr, "latin");
     const tf = latin?.getAttribute("typeface");
-    if (tf && !tf.startsWith("+")) fontFamily = tf;
-    else if (tf === "+mj-lt" && theme.majorFont) fontFamily = theme.majorFont;
-    else if (tf === "+mn-lt" && theme.minorFont) fontFamily = theme.minorFont;
+    if (tf && !tf.startsWith("+")) fontFamily = sanitizeFontFamily(tf);
+    else if (tf === "+mj-lt" && theme.majorFont) fontFamily = sanitizeFontFamily(theme.majorFont);
+    else if (tf === "+mn-lt" && theme.minorFont) fontFamily = sanitizeFontFamily(theme.minorFont);
   }
 
   return {
@@ -705,16 +706,20 @@ async function resolveImageDataUrl(
   const imgFile = zip.file(rel.target);
   if (!imgFile) return undefined;
   const ext = rel.target.split(".").pop()?.toLowerCase() ?? "png";
+  if (ext === "svg") {
+    const svgBytes = await imgFile.async("uint8array");
+    const safeUrl = await sanitizeSvgBytesToDataUrl(svgBytes);
+    if (safeUrl) cache.set(rel.target, safeUrl);
+    return safeUrl;
+  }
   const mime =
     ext === "jpg" || ext === "jpeg"
       ? "image/jpeg"
-      : ext === "svg"
-        ? "image/svg+xml"
-        : ext === "webp"
-          ? "image/webp"
-          : ext === "gif"
-            ? "image/gif"
-            : "image/png";
+      : ext === "webp"
+        ? "image/webp"
+        : ext === "gif"
+          ? "image/gif"
+          : "image/png";
   const base64 = await imgFile.async("base64");
   const url = `data:${mime};base64,${base64}`;
   cache.set(rel.target, url);
@@ -736,29 +741,34 @@ function parseCustomGeom(
   const viewH = Math.max(1, Number(pathEl.getAttribute("h") ?? "100"));
   const cmds: string[] = [];
 
+  const ptNum = (pt: Element, attr: "x" | "y"): number => {
+    const n = Number(pt.getAttribute(attr) ?? "0");
+    return Number.isFinite(n) ? n : 0;
+  };
+
   for (const ch of Array.from(pathEl.children)) {
     if (ch.localName === "moveTo") {
       const pt = findDirectChild(ch, "pt");
       if (pt) {
-        cmds.push(`M ${pt.getAttribute("x") ?? 0} ${pt.getAttribute("y") ?? 0}`);
+        cmds.push(`M ${ptNum(pt, "x")} ${ptNum(pt, "y")}`);
       }
     } else if (ch.localName === "lnTo") {
       const pt = findDirectChild(ch, "pt");
       if (pt) {
-        cmds.push(`L ${pt.getAttribute("x") ?? 0} ${pt.getAttribute("y") ?? 0}`);
+        cmds.push(`L ${ptNum(pt, "x")} ${ptNum(pt, "y")}`);
       }
     } else if (ch.localName === "cubicBezTo") {
       const pts = Array.from(ch.children).filter((p) => p.localName === "pt");
       if (pts.length === 3) {
         cmds.push(
-          `C ${pts[0].getAttribute("x") ?? 0} ${pts[0].getAttribute("y") ?? 0}, ${pts[1].getAttribute("x") ?? 0} ${pts[1].getAttribute("y") ?? 0}, ${pts[2].getAttribute("x") ?? 0} ${pts[2].getAttribute("y") ?? 0}`
+          `C ${ptNum(pts[0], "x")} ${ptNum(pts[0], "y")}, ${ptNum(pts[1], "x")} ${ptNum(pts[1], "y")}, ${ptNum(pts[2], "x")} ${ptNum(pts[2], "y")}`
         );
       }
     } else if (ch.localName === "quadBezTo") {
       const pts = Array.from(ch.children).filter((p) => p.localName === "pt");
       if (pts.length === 2) {
         cmds.push(
-          `Q ${pts[0].getAttribute("x") ?? 0} ${pts[0].getAttribute("y") ?? 0}, ${pts[1].getAttribute("x") ?? 0} ${pts[1].getAttribute("y") ?? 0}`
+          `Q ${ptNum(pts[0], "x")} ${ptNum(pts[0], "y")}, ${ptNum(pts[1], "x")} ${ptNum(pts[1], "y")}`
         );
       }
     } else if (ch.localName === "close") {
@@ -912,7 +922,7 @@ function parseParagraphs(
       const latin = rPr ? findDirectChild(rPr, "latin") : null;
       const tf = latin?.getAttribute("typeface");
       const fontFamily =
-        tf && !tf.startsWith("+") ? tf : defStyle.fontFamily;
+        tf && !tf.startsWith("+") ? sanitizeFontFamily(tf) : defStyle.fontFamily;
 
       runs.push({
         text,
@@ -1586,8 +1596,8 @@ export async function parsePptxPresentation(
   bytes: Uint8Array,
   options?: { maxSlides?: number }
 ): Promise<PptxPresentation> {
-  const JSZip = (await import("jszip")).default;
-  const zip = await JSZip.loadAsync(bytes);
+  const { safeLoadZip } = await import("./safe-zip");
+  const zip = await safeLoadZip(bytes);
   const parser = new DOMParser();
 
   // 1. Presentation size

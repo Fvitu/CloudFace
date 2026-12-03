@@ -17,6 +17,7 @@ import {
   PptxShapeElement,
   PptxSlide,
 } from "@/lib/vault/pptx-parser";
+import { sanitizeFontFamily } from "@/lib/vault/sanitize";
 
 interface PresentationViewerProps {
   data: Uint8Array;
@@ -333,8 +334,8 @@ function ParagraphsView({ paragraphs }: { paragraphs: PptxParagraph[] }) {
                 key={rIdx}
                 style={{
                   fontSize: run.fontSizePx,
-                  fontFamily: run.fontFamily
-                    ? `"${run.fontFamily}", Calibri, sans-serif`
+                  fontFamily: sanitizeFontFamily(run.fontFamily)
+                    ? `"${sanitizeFontFamily(run.fontFamily)}", Calibri, sans-serif`
                     : undefined,
                   fontWeight: run.bold ? 700 : 400,
                   fontStyle: run.italic ? "italic" : "normal",
@@ -1154,12 +1155,18 @@ export function PresentationViewer({
               style={{ width: scaledW, height: scaledH }}
               className="relative rounded-md overflow-hidden shadow-[0_4px_20px_rgba(15,23,42,0.18),0_1px_3px_rgba(15,23,42,0.12)] ring-1 ring-slate-900/10 shrink-0 bg-white"
             >
-              <SlideCanvas
-                slide={s}
-                width={presentation.width}
-                height={presentation.height}
-                scale={scale}
-              />
+              {Math.abs(idx - currentIdx) <= 2 ? (
+                <SlideCanvas
+                  slide={s}
+                  width={presentation.width}
+                  height={presentation.height}
+                  scale={scale}
+                />
+              ) : (
+                <div className="w-full h-full flex items-center justify-center bg-white text-slate-400 text-xs font-mono">
+                  Diapositiva {s.number}
+                </div>
+              )}
             </div>
           ))}
         </div>

@@ -9,12 +9,17 @@ const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
 export const DEFAULT_KDF_ITERATIONS = 600_000;
+export const MIN_KDF_ITERATIONS = 100_000;
+export const MAX_KDF_ITERATIONS = 2_000_000;
+export const MIN_SALT_BYTES = 16;
 export const CHUNK_SIZE_BYTES = 8 * 1024 * 1024; // 8 MiB per encrypted chunk
 export const MANIFEST_COMPRESSION_THRESHOLD_BYTES = 8 * 1024; // 8 KiB
 const FAST_MANIFEST_VALIDATION_THRESHOLD = 2_000;
 const STREAM_CHUNK_BYTES = 256 * 1024;
-const MAGIC_BYTES = new Uint8Array([0x43, 0x46, 0x30, 0x31]); // "CF01"
+const MAGIC_BYTES_V1 = new Uint8Array([0x43, 0x46, 0x30, 0x31]); // "CF01"
+const MAGIC_BYTES_V2 = new Uint8Array([0x43, 0x46, 0x30, 0x32]); // "CF02"
 const MANIFEST_COMP_MAGIC = new Uint8Array([0x43, 0x46, 0x5a, 0x31]); // "CFZ1"
+const MANIFEST_V2_MAGIC = new Uint8Array([0x43, 0x46, 0x4d, 0x32]); // "CFM2"
 const IV_LENGTH = 12;
 const MANIFEST_AAD = "CLOUDFACE_MANIFEST_V1";
 
@@ -81,6 +86,20 @@ export async function deriveMasterKey(
 ): Promise<CryptoKey> {
   if (!password || password.length < 1) {
     throw new Error("La contraseña maestra no puede estar vacía.");
+  }
+  if (
+    !Number.isInteger(iterations) ||
+    iterations < MIN_KDF_ITERATIONS ||
+    iterations > MAX_KDF_ITERATIONS
+  ) {
+    throw new Error(
+      `Parámetros KDF inválidos: iteraciones fuera de rango (${MIN_KDF_ITERATIONS}-${MAX_KDF_ITERATIONS}).`
+    );
+  }
+  if (salt.byteLength < MIN_SALT_BYTES) {
+    throw new Error(
+      `Parámetros KDF inválidos: salt demasiado corto (mínimo ${MIN_SALT_BYTES} bytes).`
+    );
   }
   const subtle = getSubtle();
   const baseKey = await subtle.importKey(
@@ -168,8 +187,9 @@ export async function decryptBytes(
 
 /**
  * Encrypts a file (as Blob/File or Uint8Array) using framed 8 MiB AES-256-GCM chunks.
- * Format: ["CF01" (4B)] [chunkCount uint32 BE (4B)] [for each chunk: 12B IV | 4B len uint32 BE | ciphertext]
- * Each chunk binds its AAD to `${blobId}:${chunkIndex}` to prevent chunk reordering or substitution.
+ * Format CF02: ["CF02" (4B)] [chunkCount uint32 BE (4B)] [for each chunk: 12B IV | 4B len uint32 BE | ciphertext]
+ * Each chunk binds its AAD to `${blobId}:${chunkIndex}:${chunkCount}:${isLast}` to prevent
+ * chunk reordering, substitution, or trailing-chunk truncation.
  */
 export async function encryptFileChunked(
   key: CryptoKey,
@@ -193,10 +213,11 @@ export async function encryptFileChunked(
       plainChunk = new Uint8Array(await slice.arrayBuffer());
     }
 
+    const isLast = i === chunkCount - 1 ? 1 : 0;
     const encryptedPayload = await encryptBytes(
       key,
       plainChunk,
-      `${blobId}:${i}`
+      `${blobId}:${i}:${chunkCount}:${isLast}`
     );
     // encryptedPayload = [12B IV][ciphertext+tag]
     // Store as [12B IV][4B cipherLen][ciphertext+tag]
@@ -213,7 +234,7 @@ export async function encryptFileChunked(
   }
 
   const output = new Uint8Array(totalEncryptedSize);
-  output.set(MAGIC_BYTES, 0);
+  output.set(MAGIC_BYTES_V2, 0);
   new DataView(output.buffer).setUint32(4, chunkCount, false);
 
   let offset = 8;
@@ -226,7 +247,7 @@ export async function encryptFileChunked(
 }
 
 /**
- * Decrypts a framed chunked file produced by encryptFileChunked.
+ * Decrypts a framed chunked file produced by encryptFileChunked (supports CF01 and CF02).
  */
 export async function decryptFileChunked(
   key: CryptoKey,
@@ -238,10 +259,10 @@ export async function decryptFileChunked(
     throw new Error("Archivo cifrado corrupto (cabecera incompleta).");
   }
 
-  for (let i = 0; i < 4; i++) {
-    if (payload[i] !== MAGIC_BYTES[i]) {
-      throw new Error("Formato de cifrado no reconocido.");
-    }
+  const isV1 = hasMagicPrefix(payload, MAGIC_BYTES_V1);
+  const isV2 = hasMagicPrefix(payload, MAGIC_BYTES_V2);
+  if (!isV1 && !isV2) {
+    throw new Error("Formato de cifrado no reconocido.");
   }
 
   const view = new DataView(payload.buffer, payload.byteOffset, payload.byteLength);
@@ -268,12 +289,17 @@ export async function decryptFileChunked(
       throw new Error("Archivo cifrado truncado en bloque de datos.");
     }
 
+    const isLast = i === chunkCount - 1 ? 1 : 0;
+    const aad = isV2
+      ? `${blobId}:${i}:${chunkCount}:${isLast}`
+      : `${blobId}:${i}`;
+
     const cipher = payload.subarray(cipherStart, cipherEnd);
     const plainBuffer = await subtle.decrypt(
       {
         name: "AES-GCM",
         iv: toBufferSource(iv),
-        additionalData: toBufferSource(encoder.encode(`${blobId}:${i}`)),
+        additionalData: toBufferSource(encoder.encode(aad)),
       },
       key,
       toBufferSource(cipher)
@@ -303,6 +329,7 @@ export function createEmptyManifest(): VaultManifest {
   return {
     canary: "CLOUDFACE_E2EE_V1",
     version: 1,
+    seq: 1,
     updatedAt: new Date().toISOString(),
     folders: [],
     files: [],
@@ -475,17 +502,32 @@ function validateManifestFast(parsed: unknown): VaultManifest {
   return {
     canary: "CLOUDFACE_E2EE_V1",
     version: 1,
+    ...(typeof obj.seq === "number" && Number.isInteger(obj.seq) && obj.seq >= 0
+      ? { seq: obj.seq }
+      : {}),
     updatedAt: obj.updatedAt,
     folders,
     files,
   };
 }
 
+export function extractManifestSeq(payload: Uint8Array): number | null {
+  if (payload.byteLength < 8 || !hasMagicPrefix(payload, MANIFEST_V2_MAGIC)) {
+    return null;
+  }
+  const view = new DataView(payload.buffer, payload.byteOffset, payload.byteLength);
+  return view.getUint32(4, false);
+}
+
 export async function encryptManifest(
   key: CryptoKey,
-  manifest: VaultManifest
+  manifest: VaultManifest,
+  options?: { repoId?: string }
 ): Promise<Uint8Array> {
-  const plainBytes = encoder.encode(JSON.stringify(manifest));
+  const seq = typeof manifest.seq === "number" && manifest.seq >= 0 ? manifest.seq : 1;
+  const normalizedManifest: VaultManifest =
+    manifest.seq === seq ? manifest : { ...manifest, seq };
+  const plainBytes = encoder.encode(JSON.stringify(normalizedManifest));
   let payloadToEncrypt = plainBytes;
 
   if (plainBytes.byteLength >= MANIFEST_COMPRESSION_THRESHOLD_BYTES) {
@@ -504,17 +546,53 @@ export async function encryptManifest(
     }
   }
 
+  if (options?.repoId) {
+    const aad = `CLOUDFACE_MANIFEST_V2:${options.repoId}:${seq}`;
+    const encrypted = await encryptBytes(key, payloadToEncrypt, aad);
+    const out = new Uint8Array(8 + encrypted.byteLength);
+    out.set(MANIFEST_V2_MAGIC, 0);
+    new DataView(out.buffer).setUint32(4, seq, false);
+    out.set(encrypted, 8);
+    return out;
+  }
+
   return encryptBytes(key, payloadToEncrypt, MANIFEST_AAD);
 }
 
 export async function decryptManifest(
   key: CryptoKey,
-  payload: Uint8Array
+  payload: Uint8Array,
+  options?: { repoId?: string; minSeq?: number }
 ): Promise<VaultManifest> {
-  const plainBytes = await decryptBytes(key, payload, MANIFEST_AAD);
+  let plainBytes: Uint8Array;
+  let expectedSeq: number | null = null;
+
+  if (payload.byteLength >= 8 && hasMagicPrefix(payload, MANIFEST_V2_MAGIC)) {
+    const view = new DataView(payload.buffer, payload.byteOffset, payload.byteLength);
+    const seq = view.getUint32(4, false);
+    if (options?.minSeq !== undefined && seq < options.minSeq) {
+      throw new Error(
+        "Posible rollback detectado: la versión del índice de bóveda es anterior a la ya verificada."
+      );
+    }
+    const aad = `CLOUDFACE_MANIFEST_V2:${options?.repoId ?? ""}:${seq}`;
+    plainBytes = await decryptBytes(key, payload.subarray(8), aad);
+    expectedSeq = seq;
+  } else {
+    plainBytes = await decryptBytes(key, payload, MANIFEST_AAD);
+  }
+
   const jsonBytes = hasMagicPrefix(plainBytes, MANIFEST_COMP_MAGIC)
     ? await gzipDecompress(plainBytes.subarray(MANIFEST_COMP_MAGIC.byteLength))
     : plainBytes;
   const parsed = JSON.parse(decoder.decode(jsonBytes));
-  return validateManifestFast(parsed);
+  const manifest = validateManifestFast(parsed);
+  if (
+    expectedSeq !== null &&
+    manifest.seq !== undefined &&
+    manifest.seq !== expectedSeq
+  ) {
+    throw new Error("Inconsistencia de secuencia en el índice de bóveda.");
+  }
+  return manifest;
 }

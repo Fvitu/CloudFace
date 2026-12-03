@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
+import dynamic from "next/dynamic";
 import {
   Download,
   FileWarning,
@@ -19,13 +20,32 @@ import {
   printPdfBytes,
   printTextDocument,
 } from "@/lib/vault/print";
-import { ArchiveViewer } from "./ArchiveViewer";
-import { DocumentViewer } from "./DocumentViewer";
 import { FileIcon } from "./FileIcon";
-import { FluidImageViewer } from "./FluidImageViewer";
-import { PdfViewer } from "./PdfViewer";
-import { PresentationViewer } from "./PresentationViewer";
-import { SpreadsheetViewer } from "./SpreadsheetViewer";
+
+const ArchiveViewer = dynamic(
+  () => import("./ArchiveViewer").then((m) => m.ArchiveViewer),
+  { ssr: false }
+);
+const DocumentViewer = dynamic(
+  () => import("./DocumentViewer").then((m) => m.DocumentViewer),
+  { ssr: false }
+);
+const FluidImageViewer = dynamic(
+  () => import("./FluidImageViewer").then((m) => m.FluidImageViewer),
+  { ssr: false }
+);
+const PdfViewer = dynamic(
+  () => import("./PdfViewer").then((m) => m.PdfViewer),
+  { ssr: false }
+);
+const PresentationViewer = dynamic(
+  () => import("./PresentationViewer").then((m) => m.PresentationViewer),
+  { ssr: false }
+);
+const SpreadsheetViewer = dynamic(
+  () => import("./SpreadsheetViewer").then((m) => m.SpreadsheetViewer),
+  { ssr: false }
+);
 
 function getExtensionFromName(fileName: string): string {
   const dotIdx = fileName.lastIndexOf(".");
