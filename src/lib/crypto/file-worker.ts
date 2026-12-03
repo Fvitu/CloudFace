@@ -1,4 +1,5 @@
 import { decryptFileChunked, encryptFileChunked } from "./e2ee";
+import type { BlobCipherFormat } from "@/lib/vault/types";
 
 export type FileWorkerRequest =
   | {
@@ -14,6 +15,7 @@ export type FileWorkerRequest =
       key: CryptoKey;
       buffer: ArrayBuffer;
       blobId: string;
+      expectedFormat?: BlobCipherFormat;
     };
 
 export type FileWorkerResponse =
@@ -53,9 +55,15 @@ ctx.onmessage = async (event: MessageEvent<FileWorkerRequest>) => {
         ? await encryptFileChunked(req.key, input, req.blobId, (percent) => {
             ctx.postMessage({ id: req.id, type: "progress", percent });
           })
-        : await decryptFileChunked(req.key, input, req.blobId, (percent) => {
-            ctx.postMessage({ id: req.id, type: "progress", percent });
-          });
+        : await decryptFileChunked(
+            req.key,
+            input,
+            req.blobId,
+            (percent) => {
+              ctx.postMessage({ id: req.id, type: "progress", percent });
+            },
+            req.expectedFormat
+          );
 
     const outBuffer =
       out.byteOffset === 0 &&

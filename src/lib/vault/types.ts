@@ -15,6 +15,19 @@ export const VaultMetaSchema = z.object({
 
 export type VaultMeta = z.infer<typeof VaultMetaSchema>;
 
+export const MIN_NEW_VAULT_KDF_ITERATIONS = 600_000;
+
+export const NewVaultMetaSchema = VaultMetaSchema.extend({
+  iterations: z
+    .number()
+    .int()
+    .min(MIN_NEW_VAULT_KDF_ITERATIONS)
+    .max(2_000_000),
+});
+
+export const BlobCipherFormatSchema = z.enum(["CF01", "CF02"]);
+export type BlobCipherFormat = z.infer<typeof BlobCipherFormatSchema>;
+
 export const VaultFolderSchema = z.object({
   id: z.string().uuid(),
   name: z.string().min(1).max(255),
@@ -31,6 +44,7 @@ export type VaultFolder = z.infer<typeof VaultFolderSchema>;
 export const VaultFileSchema = z.object({
   id: z.string().uuid(),
   blobId: z.string().uuid(),
+  cipherFormat: BlobCipherFormatSchema.optional(),
   name: z.string().min(1).max(255),
   extension: z.string().max(32),
   mimeType: z.string().max(128),

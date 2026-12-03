@@ -227,7 +227,8 @@ export class DecryptedPreviewCache {
         masterKey,
         encryptedBuffer,
         file.blobId,
-        options?.onProgress
+        options?.onProgress,
+        file.cipherFormat
       );
 
       const mimeType = resolvePreviewMimeType(file);

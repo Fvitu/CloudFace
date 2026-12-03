@@ -1,4 +1,5 @@
 import { decryptFileChunked, encryptFileChunked } from "./e2ee";
+import type { BlobCipherFormat } from "@/lib/vault/types";
 import type { FileWorkerRequest, FileWorkerResponse } from "./file-worker";
 
 let workerInstance: Worker | null = null;
@@ -114,11 +115,12 @@ export async function decryptFileOffMainThread(
   key: CryptoKey,
   payload: Uint8Array,
   blobId: string,
-  onProgress?: (percent: number) => void
+  onProgress?: (percent: number) => void,
+  expectedFormat?: BlobCipherFormat
 ): Promise<Uint8Array> {
   const worker = getFileWorker();
   if (!worker) {
-    return decryptFileChunked(key, payload, blobId, onProgress);
+    return decryptFileChunked(key, payload, blobId, onProgress, expectedFormat);
   }
 
   const copy = payload.slice();
@@ -127,7 +129,7 @@ export async function decryptFileOffMainThread(
   try {
     const outBuf = await runFileWorker(
       worker,
-      { id, type: "decrypt", key, buffer: copy.buffer, blobId },
+      { id, type: "decrypt", key, buffer: copy.buffer, blobId, expectedFormat },
       [copy.buffer],
       onProgress
     );
@@ -141,7 +143,13 @@ export async function decryptFileOffMainThread(
       (err instanceof DOMException && err.name === "DataCloneError")
     ) {
       workerDisabled = true;
-      return decryptFileChunked(key, payload, blobId, onProgress);
+      return decryptFileChunked(
+        key,
+        payload,
+        blobId,
+        onProgress,
+        expectedFormat
+      );
     }
     throw err;
   }

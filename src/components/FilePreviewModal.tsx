@@ -317,6 +317,7 @@ function FilePreviewSession({
       const updatedFile: VaultFile = {
         ...file,
         blobId: newBlobId,
+        cipherFormat: "CF02",
         size: encoded.byteLength,
         encryptedSize: encrypted.byteLength,
         updatedAt: new Date().toISOString(),

@@ -41,6 +41,7 @@ import {
 import {
   HfDatasetSummary,
   HfSessionInfo,
+  NewVaultMetaSchema,
   RepoVisibility,
   VaultManifest,
   VaultMeta,
@@ -467,13 +468,13 @@ export function VaultSetupScreen({
       } else {
         // Initialize brand new E2EE vault
         const salt = generateSalt(16);
-        const meta: VaultMeta = {
+        const meta: VaultMeta = NewVaultMetaSchema.parse({
           version: 1,
           kdf: "PBKDF2-SHA256",
           iterations: DEFAULT_KDF_ITERATIONS,
           salt: toBase64(salt),
           createdAt: new Date().toISOString(),
-        };
+        });
         const key = await deriveMasterKey(password, salt, meta.iterations);
         const manifest = createEmptyManifest();
         const encrypted = await encryptManifestOffMainThread(key, manifest, {

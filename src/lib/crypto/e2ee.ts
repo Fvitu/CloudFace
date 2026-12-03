@@ -1,4 +1,5 @@
 import {
+  BlobCipherFormat,
   VaultFile,
   VaultFolder,
   VaultManifest,
@@ -253,7 +254,8 @@ export async function decryptFileChunked(
   key: CryptoKey,
   payload: Uint8Array,
   blobId: string,
-  onProgress?: (percent: number) => void
+  onProgress?: (percent: number) => void,
+  expectedFormat?: BlobCipherFormat
 ): Promise<Uint8Array> {
   if (payload.byteLength < 8) {
     throw new Error("Archivo cifrado corrupto (cabecera incompleta).");
@@ -263,6 +265,12 @@ export async function decryptFileChunked(
   const isV2 = hasMagicPrefix(payload, MAGIC_BYTES_V2);
   if (!isV1 && !isV2) {
     throw new Error("Formato de cifrado no reconocido.");
+  }
+  const actualFormat: BlobCipherFormat = isV2 ? "CF02" : "CF01";
+  if (expectedFormat !== undefined && actualFormat !== expectedFormat) {
+    throw new Error(
+      `Formato de cifrado inesperado: se esperaba ${expectedFormat} pero el blob es ${actualFormat}.`
+    );
   }
 
   const view = new DataView(payload.buffer, payload.byteOffset, payload.byteLength);

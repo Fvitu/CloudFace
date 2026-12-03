@@ -98,6 +98,7 @@ import {
   HfDatasetSummary,
   HfSessionInfo,
   NavSection,
+  NewVaultMetaSchema,
   REPO_NAME_REGEX,
   RepoVisibility,
   SortDirection,
@@ -1056,13 +1057,13 @@ export function CloudDashboard({
       const created: HfDatasetSummary = createData.dataset;
 
       const salt = generateSalt(16);
-      const meta: VaultMeta = {
+      const meta: VaultMeta = NewVaultMetaSchema.parse({
         version: 1,
         kdf: "PBKDF2-SHA256",
         iterations: DEFAULT_KDF_ITERATIONS,
         salt: toBase64(salt),
         createdAt: new Date().toISOString(),
-      };
+      });
       const key = await deriveMasterKey(datasetPassword, salt, meta.iterations);
       const emptyManifest = createEmptyManifest();
       const encrypted = await encryptManifestOffMainThread(key, emptyManifest, {
@@ -1184,13 +1185,13 @@ export function CloudDashboard({
         });
       } else {
         const salt = generateSalt(16);
-        const meta: VaultMeta = {
+        const meta: VaultMeta = NewVaultMetaSchema.parse({
           version: 1,
           kdf: "PBKDF2-SHA256",
           iterations: DEFAULT_KDF_ITERATIONS,
           salt: toBase64(salt),
           createdAt: new Date().toISOString(),
-        };
+        });
         const key = await deriveMasterKey(
           datasetPassword,
           salt,
@@ -1730,6 +1731,7 @@ export function CloudDashboard({
           const record: VaultFile = {
             id: crypto.randomUUID(),
             blobId,
+            cipherFormat: "CF02",
             name: uniqueName,
             extension: extMatch ? extMatch[1].toLowerCase() : "",
             mimeType: file.type || "application/octet-stream",

@@ -10,6 +10,7 @@ import {
   encryptManifest,
   generateSalt,
 } from "./e2ee";
+import { NewVaultMetaSchema, VaultMetaSchema } from "@/lib/vault/types";
 
 describe("CloudFace E2EE Web Crypto Engine", () => {
   it("encrypts and decrypts bytes with AAD and rejects tampering", async () => {
@@ -201,5 +202,65 @@ describe("CloudFace E2EE Web Crypto Engine", () => {
     await expect(
       decryptManifest(key, v1Encrypted, { repoId: "user/vault-a", minSeq: 1 })
     ).rejects.toThrow(/downgrade/i);
+  });
+
+  it("enforces recorded cipherFormat (CF01/CF02) and 600k minimum iterations for new vaults", async () => {
+    const salt = generateSalt(16);
+    const key = await deriveMasterKey("VaultPass#2026", salt, 100_000);
+    const blobId = crypto.randomUUID();
+    const payload = new TextEncoder().encode("contenido de prueba");
+
+    const encV2 = await encryptFileChunked(key, payload, blobId);
+    // Expected CF02 succeeds, expected CF01 rejects CF02 blob
+    const decV2 = await decryptFileChunked(key, encV2, blobId, undefined, "CF02");
+    expect(new TextDecoder().decode(decV2)).toBe("contenido de prueba");
+    await expect(
+      decryptFileChunked(key, encV2, blobId, undefined, "CF01")
+    ).rejects.toThrow(/Formato de cifrado inesperado/);
+
+    // Craft a legacy CF01 blob (header CF01 + chunkCount=1 + iv + len + cipher with AAD `${blobId}:0`)
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const subtle = crypto.subtle;
+    const cipherBuf = await subtle.encrypt(
+      {
+        name: "AES-GCM",
+        iv,
+        additionalData: new TextEncoder().encode(`${blobId}:0`),
+      },
+      key,
+      payload
+    );
+    const cipherBytes = new Uint8Array(cipherBuf);
+    const cf01 = new Uint8Array(8 + 12 + 4 + cipherBytes.byteLength);
+    cf01.set(new TextEncoder().encode("CF01"), 0);
+    const cf01View = new DataView(cf01.buffer);
+    cf01View.setUint32(4, 1, false);
+    cf01.set(iv, 8);
+    cf01View.setUint32(20, cipherBytes.byteLength, false);
+    cf01.set(cipherBytes, 24);
+
+    // Legacy entry without cipherFormat accepts CF01, but entry expecting CF02 rejects CF01
+    const decLegacy = await decryptFileChunked(key, cf01, blobId);
+    expect(new TextDecoder().decode(decLegacy)).toBe("contenido de prueba");
+    await expect(
+      decryptFileChunked(key, cf01, blobId, undefined, "CF02")
+    ).rejects.toThrow(/Formato de cifrado inesperado/);
+
+    // New vaults require >= 600,000 iterations, while existing vaults accept >= 100,000
+    const baseMeta = {
+      version: 1 as const,
+      kdf: "PBKDF2-SHA256" as const,
+      salt: "A".repeat(24),
+      createdAt: new Date().toISOString(),
+    };
+    expect(() =>
+      VaultMetaSchema.parse({ ...baseMeta, iterations: 100_000 })
+    ).not.toThrow();
+    expect(() =>
+      NewVaultMetaSchema.parse({ ...baseMeta, iterations: 100_000 })
+    ).toThrow();
+    expect(() =>
+      NewVaultMetaSchema.parse({ ...baseMeta, iterations: 600_000 })
+    ).not.toThrow();
   });
 });
