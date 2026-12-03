@@ -627,7 +627,7 @@ export function VaultSetupScreen({
                     type="button"
                     onClick={() => setShowToken((v) => !v)}
                     aria-label={showToken ? "Ocultar token" : "Mostrar token"}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-[#64748B] hover:text-[#F1F5F9] cursor-pointer"
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-[#94A3B8] hover:text-[#F1F5F9] cursor-pointer"
                   >
                     {showToken ? (
                       <EyeOff className="w-4 h-4" />
@@ -680,7 +680,7 @@ export function VaultSetupScreen({
                     <span>Público · 6.9 TB</span>
                   </button>
                 </div>
-                <p className="text-xs text-[#64748B]">
+                <p className="text-xs text-[#94A3B8]">
                   Si no existe en tu cuenta, CloudFace lo creará automáticamente
                   como {repoVisibility === "private" ? "privado" : "público"}.
                 </p>
@@ -831,7 +831,7 @@ export function VaultSetupScreen({
                             ? "Ocultar contraseña"
                             : "Mostrar contraseña"
                         }
-                        className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-[#64748B] hover:text-[#F1F5F9] cursor-pointer"
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-[#94A3B8] hover:text-[#F1F5F9] cursor-pointer"
                       >
                         {showPassword ? (
                           <EyeOff className="w-4 h-4" />
@@ -951,7 +951,7 @@ export function VaultSetupScreen({
         </div>
 
         {/* Zero-Knowledge Guarantee Footer */}
-        <p className="mt-5 text-center text-xs text-[#64748B] leading-relaxed">
+        <p className="mt-5 text-center text-xs text-[#94A3B8] leading-relaxed">
           Cifrado extremo a extremo con{" "}
           <span className="text-[#94A3B8] font-mono">AES-256-GCM</span> y{" "}
           <span className="text-[#94A3B8] font-mono">PBKDF2</span> (600,000

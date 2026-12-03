@@ -123,7 +123,7 @@ export function CustomSelect<T extends string>({
           <span className="truncate">{selectedOption?.label}</span>
         </span>
         <ChevronDown
-          className={`w-3.5 h-3.5 text-[#64748B] shrink-0 transition-transform duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] ${
+          className={`w-3.5 h-3.5 text-[#94A3B8] shrink-0 transition-transform duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] ${
             open ? "rotate-180 text-blue-400" : ""
           }`}
         />
@@ -171,7 +171,7 @@ export function CustomSelect<T extends string>({
                     {opt.icon && (
                       <span
                         className={
-                          isSelected ? "text-blue-400" : "text-[#64748B]"
+                          isSelected ? "text-blue-400" : "text-[#94A3B8]"
                         }
                       >
                         {opt.icon}

@@ -559,7 +559,7 @@ export function PdfViewer({
                   disabled={loading || numPages === 0}
                   className="w-10 rounded-md border border-[#23293B] bg-[#090B10] px-1.5 py-0.5 text-center text-xs text-[#F1F5F9] focus:border-blue-500 focus:outline-none"
                 />
-                <span className="text-[#64748B]">/</span>
+                <span className="text-[#94A3B8]">/</span>
                 <span className="tabular-nums text-[#94A3B8]">
                   {numPages || "—"}
                 </span>

@@ -397,10 +397,13 @@ async function fetchPrivateRepoStorageForType(
     return { usedBytes: 0, privateCount: 0 };
   }
 
-  const sizes = await Promise.all(
-    privateRepoIds.map((id) => fetchRepoUsedStorage(accessToken, repoType, id))
+  const sizes = await mapWithConcurrency(privateRepoIds, 4, (id) =>
+    fetchRepoUsedStorage(accessToken, repoType, id)
   );
-  const totalUsedBytes = sizes.reduce((sum, s) => sum + s, 0);
+  const totalUsedBytes = sizes.reduce(
+    (sum, r) => sum + (r.status === "fulfilled" ? r.value : 0),
+    0
+  );
 
   return { usedBytes: totalUsedBytes, privateCount: privateRepoIds.length };
 }
@@ -428,18 +431,24 @@ async function fetchDatasetsStorageBreakdown(
   }
 
   const [privateSizes, publicSizes] = await Promise.all([
-    Promise.all(
-      privateIds.map((id) => fetchRepoUsedStorage(accessToken, "datasets", id))
+    mapWithConcurrency(privateIds, 4, (id) =>
+      fetchRepoUsedStorage(accessToken, "datasets", id)
     ),
-    Promise.all(
-      publicIds.map((id) => fetchRepoUsedStorage(accessToken, "datasets", id))
+    mapWithConcurrency(publicIds, 4, (id) =>
+      fetchRepoUsedStorage(accessToken, "datasets", id)
     ),
   ]);
 
   return {
-    privateUsedBytes: privateSizes.reduce((sum, s) => sum + s, 0),
+    privateUsedBytes: privateSizes.reduce(
+      (sum, r) => sum + (r.status === "fulfilled" ? r.value : 0),
+      0
+    ),
     privateCount: privateIds.length,
-    publicUsedBytes: publicSizes.reduce((sum, s) => sum + s, 0),
+    publicUsedBytes: publicSizes.reduce(
+      (sum, r) => sum + (r.status === "fulfilled" ? r.value : 0),
+      0
+    ),
     publicCount: publicIds.length,
   };
 }

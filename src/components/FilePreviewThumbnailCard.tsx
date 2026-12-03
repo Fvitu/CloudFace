@@ -301,7 +301,7 @@ export function FilePreviewThumbnailCard({
                 mimeType={file.mimeType}
                 className="w-7 h-7 opacity-60"
               />
-              <span className="text-[10px] font-mono text-[#64748B]">
+              <span className="text-[10px] font-mono text-[#94A3B8]">
                 Descifrando...
               </span>
             </div>
@@ -370,7 +370,7 @@ export function FilePreviewThumbnailCard({
                 mimeType={file.mimeType}
                 className="w-9 h-9 cf-icon-motion cf-file-icon"
               />
-              <span className="text-[10px] font-mono uppercase text-[#64748B]">
+              <span className="text-[10px] font-mono uppercase text-[#94A3B8]">
                 {failed
                   ? "Sin miniatura"
                   : file.extension.replace(/^\./, "") || "Archivo"}
@@ -410,7 +410,7 @@ export function FilePreviewThumbnailCard({
             <p className="text-xs font-medium text-[#F1F5F9] truncate">
               {file.name}
             </p>
-            <p className="text-[10px] text-[#64748B]">
+            <p className="text-[10px] text-[#94A3B8]">
               {formatBytes(file.size)} · {formatRelativeDate(file.updatedAt)}
             </p>
           </div>
@@ -419,7 +419,7 @@ export function FilePreviewThumbnailCard({
         <div
           onClick={(e) => e.stopPropagation()}
           onDoubleClick={(e) => e.stopPropagation()}
-          className="pt-1.5 border-t border-[#23293B]/60 flex items-center justify-end gap-0.5 text-[#64748B]"
+          className="pt-1.5 border-t border-[#23293B]/60 flex items-center justify-end gap-0.5 text-[#94A3B8]"
         >
           <StarButton
             starred={file.starred}

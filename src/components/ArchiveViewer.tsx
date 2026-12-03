@@ -145,7 +145,7 @@ export function ArchiveViewer({ data, fileName }: ArchiveViewerProps) {
           </span>
         </div>
         <div className="relative w-full sm:w-60">
-          <Search className="w-3.5 h-3.5 text-[#64748B] absolute left-2.5 top-1/2 -translate-y-1/2" />
+          <Search className="w-3.5 h-3.5 text-[#94A3B8] absolute left-2.5 top-1/2 -translate-y-1/2" />
           <input
             type="text"
             value={query}

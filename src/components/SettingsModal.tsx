@@ -610,14 +610,14 @@ export function SettingsModal({
                   >
                     <Icon
                       className={`w-4 h-4 mt-0.5 shrink-0 ${
-                        active ? "text-blue-400" : "text-[#64748B]"
+                        active ? "text-blue-400" : "text-[#94A3B8]"
                       }`}
                     />
                     <span className="min-w-0">
                       <span className="block text-xs font-medium leading-tight">
                         {tab.label}
                       </span>
-                      <span className="block text-[11px] text-[#64748B] truncate mt-0.5">
+                      <span className="block text-[11px] text-[#94A3B8] truncate mt-0.5">
                         {tab.description}
                       </span>
                     </span>
@@ -630,7 +630,7 @@ export function SettingsModal({
             <div className="pt-3 border-t border-[#23293B] space-y-2">
               <div className="rounded-xl border border-[#23293B] bg-[#151926]/70 px-3 py-2 space-y-1">
                 <div className="flex items-center justify-between text-[11px]">
-                  <span className="text-[#64748B]">Commits/h</span>
+                  <span className="text-[#94A3B8]">Commits/h</span>
                   <span
                     className={`font-mono font-medium tabular-nums ${
                       isCommitLow ? "text-amber-400" : "text-emerald-400"
@@ -738,7 +738,7 @@ export function SettingsModal({
                               <p className="text-xs font-medium truncate">
                                 {ds.name}
                               </p>
-                              <p className="text-[10px] font-mono text-[#64748B] truncate">
+                              <p className="text-[10px] font-mono text-[#94A3B8] truncate">
                                 {formatBytes(ds.usedBytes)}
                                 {isCurrentActive ? " · Activo" : ""}
                               </p>
@@ -781,7 +781,7 @@ export function SettingsModal({
                     </label>
                     <div className="flex flex-col sm:flex-row gap-2">
                       <div className="flex-1 flex items-center rounded-xl border border-[#23293B] bg-[#090B10] px-3 focus-within:border-blue-500">
-                        <span className="text-xs font-mono text-[#64748B] shrink-0 select-none">
+                        <span className="text-xs font-mono text-[#94A3B8] shrink-0 select-none">
                           {session.username}/
                         </span>
                         <input
@@ -809,7 +809,7 @@ export function SettingsModal({
                         <span>Renombrar en HF</span>
                       </button>
                     </div>
-                    <p className="text-[11px] text-[#64748B]">
+                    <p className="text-[11px] text-[#94A3B8]">
                       Solo letras, números, puntos, guiones y guiones bajos. Requiere permisos de escritura en tu token HF.
                     </p>
                   </div>
@@ -939,7 +939,7 @@ export function SettingsModal({
                     <div className="text-right">
                       <p className="text-lg font-semibold font-mono text-[#F1F5F9] tabular-nums">
                         {usageLoading ? "--" : commitsRemaining}{" "}
-                        <span className="text-xs font-normal text-[#64748B]">
+                        <span className="text-xs font-normal text-[#94A3B8]">
                           / {commitLimit} restantes
                         </span>
                       </p>
@@ -970,7 +970,7 @@ export function SettingsModal({
                         }}
                       />
                     </div>
-                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#64748B]">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#94A3B8]">
                       <span>
                         {usage?.nextSlotReleaseAt
                           ? `Próximo slot liberado en ${formatCountdown(usage.nextSlotReleaseAt, nowMs)}`
@@ -1004,7 +1004,7 @@ export function SettingsModal({
                   {/* Recent commits preview */}
                   {usage && usage.recentCommits.length > 0 && (
                     <div className="pt-2 border-t border-[#23293B]/70 space-y-2">
-                      <p className="text-[11px] font-medium uppercase tracking-wider text-[#64748B]">
+                      <p className="text-[11px] font-medium uppercase tracking-wider text-[#94A3B8]">
                         Últimos commits registrados
                       </p>
                       <div className="max-h-40 overflow-y-auto space-y-1.5 pr-1">
@@ -1021,7 +1021,7 @@ export function SettingsModal({
                                 {c.title}
                               </span>
                             </div>
-                            <span className="text-[11px] text-[#64748B] shrink-0 tabular-nums">
+                            <span className="text-[11px] text-[#94A3B8] shrink-0 tabular-nums">
                               {formatRelativeDate(c.date)}
                             </span>
                           </div>
@@ -1055,7 +1055,7 @@ export function SettingsModal({
 
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     <div className="rounded-xl border border-[#23293B] bg-[#090B10]/70 p-3 space-y-1">
-                      <p className="text-[11px] text-[#64748B]">Dataset activo</p>
+                      <p className="text-[11px] text-[#94A3B8]">Dataset activo</p>
                       <p className="text-sm font-semibold text-[#F1F5F9] tabular-nums">
                         {hfStorage
                           ? formatBytes(activeVaultBytes)
@@ -1070,7 +1070,7 @@ export function SettingsModal({
                     </div>
 
                     <div className="rounded-xl border border-[#23293B] bg-[#090B10]/70 p-3 space-y-1">
-                      <p className="text-[11px] text-[#64748B]">
+                      <p className="text-[11px] text-[#94A3B8]">
                         Almacenamiento Privado HF
                       </p>
                       <p className="text-sm font-semibold text-[#F1F5F9] tabular-nums">
@@ -1086,7 +1086,7 @@ export function SettingsModal({
                     </div>
 
                     <div className="rounded-xl border border-[#23293B] bg-[#090B10]/70 p-3 space-y-1">
-                      <p className="text-[11px] text-[#64748B]">
+                      <p className="text-[11px] text-[#94A3B8]">
                         Datasets Públicos HF
                       </p>
                       <p className="text-sm font-semibold text-[#F1F5F9] tabular-nums">
@@ -1186,7 +1186,7 @@ export function SettingsModal({
                           }));
                         }}
                       />
-                      <p className="text-[11px] text-[#64748B]">
+                      <p className="text-[11px] text-[#94A3B8]">
                         Marca en rojo la barra lateral al superar este porcentaje.
                       </p>
                     </div>
@@ -1218,7 +1218,7 @@ export function SettingsModal({
                           }));
                         }}
                       />
-                      <p className="text-[11px] text-[#64748B]">
+                      <p className="text-[11px] text-[#94A3B8]">
                         Resalta en ámbar cuando queden pocos commits de 128/h.
                       </p>
                     </div>
@@ -1253,7 +1253,7 @@ export function SettingsModal({
                         }}
                         className="w-full rounded-xl border border-[#23293B] bg-[#090B10] px-3 py-2 text-xs font-mono text-[#F1F5F9] placeholder:text-[#475569] focus:border-blue-500 focus:outline-none"
                       />
-                      <p className="text-[11px] text-[#64748B]">
+                      <p className="text-[11px] text-[#94A3B8]">
                         Límite suave opcional para controlar el tamaño de la bóveda.
                       </p>
                     </div>
@@ -1279,7 +1279,7 @@ export function SettingsModal({
                     <h4 className="text-xs font-semibold text-[#F1F5F9]">
                       Mensajes de commit en el repositorio
                     </h4>
-                    <span className="text-[10px] font-mono text-[#64748B]">
+                    <span className="text-[10px] font-mono text-[#94A3B8]">
                       Historial Git de Hugging Face
                     </span>
                   </div>
@@ -1394,7 +1394,7 @@ export function SettingsModal({
 
                   {/* Live Preview */}
                   <div className="rounded-xl border border-[#23293B] bg-[#090B10]/80 p-3 space-y-2">
-                    <p className="text-[11px] font-medium text-[#64748B]">
+                    <p className="text-[11px] font-medium text-[#94A3B8]">
                       Vista previa de mensajes generados
                     </p>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
@@ -1403,7 +1403,7 @@ export function SettingsModal({
                           key={sample.label}
                           className="flex items-center justify-between gap-2 rounded-lg bg-[#151926]/80 px-2.5 py-1.5 text-[11px]"
                         >
-                          <span className="text-[#64748B] shrink-0">
+                          <span className="text-[#94A3B8] shrink-0">
                             {sample.label}:
                           </span>
                           <span className="font-mono text-[#CBD5E1] truncate">
@@ -1521,13 +1521,13 @@ export function SettingsModal({
                         {settings.notifications.soundEnabled ? (
                           <Volume2 className="w-4 h-4 text-emerald-400" />
                         ) : (
-                          <VolumeX className="w-4 h-4 text-[#64748B]" />
+                          <VolumeX className="w-4 h-4 text-[#94A3B8]" />
                         )}
                         <span>
                           <span className="block text-xs font-medium text-[#F1F5F9]">
                             Efectos de sonido de interfaz
                           </span>
-                          <span className="block text-[11px] text-[#64748B]">
+                          <span className="block text-[11px] text-[#94A3B8]">
                             Tonos sutiles al destacar, mover a papelera, deshacer o restaurar.
                           </span>
                         </span>
@@ -1555,7 +1555,7 @@ export function SettingsModal({
                           <span className="block text-xs font-medium text-[#F1F5F9]">
                             Confirmar antes de mover a la papelera
                           </span>
-                          <span className="block text-[11px] text-[#64748B]">
+                          <span className="block text-[11px] text-[#94A3B8]">
                             Muestra un aviso de confirmación antes de enviar archivos o carpetas a la papelera.
                           </span>
                         </span>
@@ -1583,7 +1583,7 @@ export function SettingsModal({
                           <span className="block text-xs font-medium text-[#F1F5F9]">
                             Confirmar al salir de la cuenta
                           </span>
-                          <span className="block text-[11px] text-[#64748B]">
+                          <span className="block text-[11px] text-[#94A3B8]">
                             Pide confirmación antes de cerrar la sesión de Hugging Face.
                           </span>
                         </span>
@@ -1940,7 +1940,7 @@ export function SettingsModal({
 
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
                     <div className="rounded-xl border border-[#23293B] bg-[#090B10]/70 p-3">
-                      <p className="text-[10px] uppercase tracking-wider text-[#64748B]">
+                      <p className="text-[10px] uppercase tracking-wider text-[#94A3B8]">
                         KDF
                       </p>
                       <p className="text-xs font-mono text-[#F1F5F9] mt-1">
@@ -1948,7 +1948,7 @@ export function SettingsModal({
                       </p>
                     </div>
                     <div className="rounded-xl border border-[#23293B] bg-[#090B10]/70 p-3">
-                      <p className="text-[10px] uppercase tracking-wider text-[#64748B]">
+                      <p className="text-[10px] uppercase tracking-wider text-[#94A3B8]">
                         Iteraciones
                       </p>
                       <p className="text-xs font-mono text-[#F1F5F9] mt-1 tabular-nums">
@@ -1956,7 +1956,7 @@ export function SettingsModal({
                       </p>
                     </div>
                     <div className="rounded-xl border border-[#23293B] bg-[#090B10]/70 p-3">
-                      <p className="text-[10px] uppercase tracking-wider text-[#64748B]">
+                      <p className="text-[10px] uppercase tracking-wider text-[#94A3B8]">
                         Cifrado
                       </p>
                       <p className="text-xs font-mono text-[#F1F5F9] mt-1">
@@ -1964,7 +1964,7 @@ export function SettingsModal({
                       </p>
                     </div>
                     <div className="rounded-xl border border-[#23293B] bg-[#090B10]/70 p-3">
-                      <p className="text-[10px] uppercase tracking-wider text-[#64748B]">
+                      <p className="text-[10px] uppercase tracking-wider text-[#94A3B8]">
                         Bloques
                       </p>
                       <p className="text-xs font-mono text-[#F1F5F9] mt-1">
@@ -1975,7 +1975,7 @@ export function SettingsModal({
 
                   <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[11px] text-[#94A3B8]">
                     <span className="flex items-center gap-1.5">
-                      <Clock className="w-3.5 h-3.5 text-[#64748B]" />
+                      <Clock className="w-3.5 h-3.5 text-[#94A3B8]" />
                       {vaultMeta?.createdAt
                         ? `Bóveda creada ${formatRelativeDate(vaultMeta.createdAt)}`
                         : `Última actualización ${formatRelativeDate(manifest.updatedAt)}`}

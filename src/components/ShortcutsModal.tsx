@@ -4,6 +4,7 @@ import React from "react";
 import { motion } from "motion/react";
 import { Keyboard, X } from "lucide-react";
 import { EXPLORER_SHORTCUTS, ShortcutDef } from "@/lib/vault/shortcuts";
+import { AccessibleDialog } from "./AccessibleDialog";
 
 interface ShortcutsModalProps {
   isMac: boolean;
@@ -21,16 +22,14 @@ export function ShortcutsModal({ isMac, onClose }: ShortcutsModalProps) {
   const allShortcuts: ShortcutDef[] = Object.values(EXPLORER_SHORTCUTS);
 
   return (
-    <motion.div
-      key="modal-shortcuts"
-      initial={{ opacity: 0 }}
-      animate={{ opacity: 1 }}
-      exit={{ opacity: 0 }}
-      transition={{ duration: 0.18, ease: [0.23, 1, 0.32, 1] }}
+    <AccessibleDialog
+      open
+      onClose={onClose}
+      ariaLabel="Atajos de teclado"
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-xs p-4"
-      onClick={onClose}
     >
       <motion.div
+        key="modal-shortcuts"
         initial={{ opacity: 0, transform: "scale(0.96)" }}
         animate={{ opacity: 1, transform: "scale(1)" }}
         exit={{ opacity: 0, transform: "scale(0.96)" }}
@@ -47,7 +46,7 @@ export function ShortcutsModal({ isMac, onClose }: ShortcutsModalProps) {
               <h3 className="text-base font-medium text-[#F1F5F9]">
                 Atajos de teclado
               </h3>
-              <p className="text-xs text-[#64748B]">
+              <p className="text-xs text-[#94A3B8]">
                 Adaptados para {isMac ? "macOS" : "Windows / Linux"}
               </p>
             </div>
@@ -67,7 +66,7 @@ export function ShortcutsModal({ isMac, onClose }: ShortcutsModalProps) {
             const items = allShortcuts.filter((s) => s.category === cat.id);
             return (
               <div key={cat.id} className="space-y-2.5">
-                <h4 className="text-xs font-semibold uppercase tracking-wider text-[#64748B]">
+                <h4 className="text-xs font-semibold uppercase tracking-wider text-[#94A3B8]">
                   {cat.title}
                 </h4>
                 <div className="space-y-1.5">
@@ -90,6 +89,6 @@ export function ShortcutsModal({ isMac, onClose }: ShortcutsModalProps) {
           })}
         </div>
       </motion.div>
-    </motion.div>
+    </AccessibleDialog>
   );
 }

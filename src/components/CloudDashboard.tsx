@@ -305,9 +305,16 @@ export function CloudDashboard({
     useState<RepoVisibility>("private");
   const [datasetPassword, setDatasetPassword] = useState("");
   const [datasetConfirmPassword, setDatasetConfirmPassword] = useState("");
+  const [datasetAckNoRecovery, setDatasetAckNoRecovery] = useState(false);
   const [datasetShowPassword, setDatasetShowPassword] = useState(false);
   const [datasetBusy, setDatasetBusy] = useState(false);
   const [datasetError, setDatasetError] = useState<string | null>(null);
+  const [fileRenderLimitState, setFileRenderLimitState] = useState<{
+    scope: string;
+    limit: number;
+  }>({ scope: "", limit: 200 });
+  const uploadCancelMapRef = useRef<Map<string, () => void>>(new Map());
+  const cancelledUploadIdsRef = useRef<Set<string>>(new Set());
   const [deleteDatasetConfirmChecked, setDeleteDatasetConfirmChecked] =
     useState(false);
   const [unlockTargetMeta, setUnlockTargetMeta] = useState<VaultMeta | null>(
@@ -823,6 +830,21 @@ export function CloudDashboard({
     sortDir,
   ]);
 
+  const currentFileScope = `${currentFolderId ?? ""}:${section}:${searchQuery}`;
+  const fileRenderLimit =
+    fileRenderLimitState.scope === currentFileScope
+      ? fileRenderLimitState.limit
+      : 200;
+
+  const displayedFiles = useMemo(
+    () => visibleFiles.slice(0, fileRenderLimit),
+    [visibleFiles, fileRenderLimit]
+  );
+  const remainingFilesCount = Math.max(
+    0,
+    visibleFiles.length - displayedFiles.length
+  );
+
   const stats = useMemo(() => {
     const activeFiles = manifest.files.filter((f) => !f.trashed);
     const trashCount =
@@ -905,6 +927,7 @@ export function CloudDashboard({
     setNewDatasetVisibility("private");
     setDatasetPassword("");
     setDatasetConfirmPassword("");
+    setDatasetAckNoRecovery(false);
     setDatasetShowPassword(false);
     setDatasetError(null);
     setModal({ type: "create-dataset" });
@@ -947,6 +970,7 @@ export function CloudDashboard({
 
     setDatasetPassword("");
     setDatasetConfirmPassword("");
+    setDatasetAckNoRecovery(false);
     setDatasetShowPassword(false);
     setDatasetError(null);
     setUnlockTargetMeta(null);
@@ -992,6 +1016,12 @@ export function CloudDashboard({
     }
     if (datasetPassword !== datasetConfirmPassword) {
       setDatasetError("Las contraseñas no coinciden.");
+      return;
+    }
+    if (!datasetAckNoRecovery) {
+      setDatasetError(
+        "Debés confirmar que entendés que la contraseña maestra no se puede recuperar."
+      );
       return;
     }
 
@@ -1510,6 +1540,16 @@ export function CloudDashboard({
   }
 
   // Upload & Encrypt files
+  const cancelUploadTask = useCallback((taskId: string) => {
+    cancelledUploadIdsRef.current.add(taskId);
+    uploadCancelMapRef.current.get(taskId)?.();
+    setUploadTasks((prev) =>
+      prev.map((t) =>
+        t.id === taskId ? { ...t, stage: "error", error: "Subida cancelada." } : t
+      )
+    );
+  }, []);
+
   async function handleUploadFiles(fileList: FileList | File[]) {
     const filesArray = Array.from(fileList);
     if (filesArray.length === 0) return;
@@ -1574,6 +1614,18 @@ export function CloudDashboard({
         if (idx >= queuedEntries.length) break;
         const { file, uniqueName, taskId } = queuedEntries[idx];
 
+        if (cancelledUploadIdsRef.current.has(taskId)) {
+          cancelledUploadIdsRef.current.delete(taskId);
+          setUploadTasks((prev) =>
+            prev.map((t) =>
+              t.id === taskId
+                ? { ...t, stage: "error", error: "Subida cancelada." }
+                : t
+            )
+          );
+          continue;
+        }
+
         try {
           const blobId = crypto.randomUUID();
           const { encryptFileOffMainThread } = await import(
@@ -1598,6 +1650,10 @@ export function CloudDashboard({
             }
           );
 
+          if (cancelledUploadIdsRef.current.has(taskId)) {
+            throw new Error("Subida cancelada.");
+          }
+
           setUploadTasks((prev) =>
             prev.map((t) =>
               t.id === taskId ? { ...t, stage: "uploading", progress: 25 } : t
@@ -1611,6 +1667,7 @@ export function CloudDashboard({
 
           await new Promise<void>((resolve, reject) => {
             const xhr = new XMLHttpRequest();
+            uploadCancelMapRef.current.set(taskId, () => xhr.abort());
             xhr.open("POST", "/api/hf/blob");
             xhr.setRequestHeader("Content-Type", "application/octet-stream");
             xhr.setRequestHeader("X-Blob-Id", blobId);
@@ -1681,9 +1738,14 @@ export function CloudDashboard({
               t.id === taskId ? { ...t, stage: "error", error: msg } : t
             )
           );
-          toast.error(`Error al subir ${file.name}`, {
-            description: msg,
-          });
+          if (!cancelledUploadIdsRef.current.has(taskId)) {
+            toast.error(`Error al subir ${file.name}`, {
+              description: msg,
+            });
+          }
+        } finally {
+          uploadCancelMapRef.current.delete(taskId);
+          cancelledUploadIdsRef.current.delete(taskId);
         }
       }
     }
@@ -2904,7 +2966,7 @@ export function CloudDashboard({
               type="button"
               onClick={() => setUnitsExpanded((v) => !v)}
               aria-expanded={unitsExpanded}
-              className="cf-press inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#64748B] hover:text-[#CBD5E1] cursor-pointer"
+              className="cf-press inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#94A3B8] hover:text-[#CBD5E1] cursor-pointer"
             >
               <ChevronDown
                 className={`w-3.5 h-3.5 transition-transform duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] ${
@@ -2919,7 +2981,7 @@ export function CloudDashboard({
                 onClick={() => void refreshDatasets()}
                 title="Actualizar unidades"
                 aria-label="Actualizar unidades"
-                className="cf-press cf-btn p-1 rounded-md text-[#64748B] hover:text-[#F1F5F9] hover:bg-[#151926] cursor-pointer"
+                className="cf-press cf-btn p-1 rounded-md text-[#94A3B8] hover:text-[#F1F5F9] hover:bg-[#151926] cursor-pointer"
               >
                 <RefreshCw
                   className={`w-3 h-3 ${
@@ -2952,12 +3014,12 @@ export function CloudDashboard({
               >
                 <div className="space-y-1 max-h-52 overflow-y-auto pr-0.5">
                   {datasetsLoading && datasets.length === 0 ? (
-                    <div className="px-3 py-2 text-xs text-[#64748B] flex items-center gap-2">
+                    <div className="px-3 py-2 text-xs text-[#94A3B8] flex items-center gap-2">
                       <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-400" />
                       <span>Cargando unidades...</span>
                     </div>
                   ) : datasets.length === 0 ? (
-                    <p className="px-3 py-1.5 text-[11px] text-[#64748B]">
+                    <p className="px-3 py-1.5 text-[11px] text-[#94A3B8]">
                       Sin unidades encontradas
                     </p>
                   ) : (
@@ -3035,12 +3097,12 @@ export function CloudDashboard({
                               ) : (
                                 <span
                                   title="Requiere desbloqueo"
-                                  className="inline-flex items-center justify-center rounded-full bg-[#1C2233] border border-[#23293B] p-0.5 text-[#64748B]"
+                                  className="inline-flex items-center justify-center rounded-full bg-[#1C2233] border border-[#23293B] p-0.5 text-[#94A3B8]"
                                 >
                                   <KeyRound className="w-2.5 h-2.5" />
                                 </span>
                               )}
-                              <span className="text-[10px] font-mono text-[#64748B] tabular-nums">
+                              <span className="text-[10px] font-mono text-[#94A3B8] tabular-nums">
                                 {formatBytes(ds.usedBytes)}
                               </span>
                             </span>
@@ -3050,7 +3112,7 @@ export function CloudDashboard({
                             onClick={() => openDeleteDatasetModal(ds)}
                             title={`Eliminar dataset ${ds.name}`}
                             aria-label={`Eliminar dataset ${ds.name}`}
-                            className="cf-press shrink-0 mr-1.5 p-1 rounded-lg text-[#64748B] hover:text-red-400 hover:bg-red-500/15 opacity-70 sm:opacity-0 sm:group-hover:opacity-100 sm:focus-visible:opacity-100 transition-opacity cursor-pointer"
+                            className="cf-press shrink-0 mr-1.5 p-1 rounded-lg text-[#94A3B8] hover:text-red-400 hover:bg-red-500/15 opacity-70 sm:opacity-0 sm:group-hover:opacity-100 sm:focus-visible:opacity-100 transition-opacity cursor-pointer"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                           </button>
@@ -3070,7 +3132,7 @@ export function CloudDashboard({
         <div className="space-y-2">
           <div className="space-y-1">
             <div className="flex items-center justify-between text-xs">
-              <span className="text-[#64748B]">Dataset activo</span>
+              <span className="text-[#94A3B8]">Dataset activo</span>
               <span
                 className={`inline-flex items-center gap-1 font-medium ${
                   isActiveDatasetPrivate
@@ -3094,7 +3156,7 @@ export function CloudDashboard({
             <p className="text-xs font-mono text-[#CBD5E1] truncate">
               {session.repoId}
             </p>
-            <p className="flex items-center gap-1.5 text-xs text-[#64748B]">
+            <p className="flex items-center gap-1.5 text-xs text-[#94A3B8]">
               <Database className="w-3 h-3 text-blue-400 shrink-0" />
               <span>{stats.activeCount} archivos</span>
             </p>
@@ -3112,7 +3174,7 @@ export function CloudDashboard({
           >
             <div className="flex items-center justify-between gap-2 text-[11px]">
               <span className="flex items-center gap-1.5 text-[#94A3B8] min-w-0 truncate">
-                <HardDrive className="w-3 h-3 text-[#64748B] shrink-0" />
+                <HardDrive className="w-3 h-3 text-[#94A3B8] shrink-0" />
                 <span className="truncate">
                   {isActiveDatasetPrivate
                     ? "Cuenta HF (Privado)"
@@ -3146,7 +3208,7 @@ export function CloudDashboard({
                     : "No disponible"}
               </p>
               {hfStorage && (
-                <p className="text-[10px] text-[#64748B] tabular-nums truncate">
+                <p className="text-[10px] text-[#94A3B8] tabular-nums truncate">
                   {formatBytes(hfStorage.remainingBytes)} restantes en{" "}
                   {formatBytes(hfStorage.quotaBytes)}
                 </p>
@@ -3247,21 +3309,21 @@ export function CloudDashboard({
 
             {/* Search */}
             <div className="relative order-3 sm:order-none w-full sm:flex-1 sm:max-w-md min-w-0">
-              <Search className="w-4 h-4 text-[#64748B] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <Search className="w-4 h-4 text-[#94A3B8] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 ref={searchInputRef}
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder={`Buscar archivos o carpetas cifradas... (${formatShortcut("search", isMac)})`}
-                className="w-full rounded-xl border border-[#23293B] bg-[#151926] pl-10 pr-8 py-2 text-xs sm:text-sm text-[#F1F5F9] placeholder:text-[#64748B] focus:border-blue-500 focus:outline-none transition-colors"
+                className="w-full rounded-xl border border-[#23293B] bg-[#151926] pl-10 pr-8 py-2 text-xs sm:text-sm text-[#F1F5F9] placeholder:text-[#94A3B8] focus:border-blue-500 focus:outline-none transition-colors"
               />
               {searchQuery && (
                 <button
                   type="button"
                   onClick={() => setSearchQuery("")}
                   aria-label="Limpiar búsqueda"
-                  className="cf-press cf-btn absolute right-2.5 top-1/2 -translate-y-1/2 text-[#64748B] hover:text-[#F1F5F9] cursor-pointer"
+                  className="cf-press cf-btn absolute right-2.5 top-1/2 -translate-y-1/2 text-[#94A3B8] hover:text-[#F1F5F9] cursor-pointer"
                 >
                   <X className="w-4 h-4 cf-icon-motion cf-icon-pop" />
                 </button>
@@ -3314,7 +3376,7 @@ export function CloudDashboard({
               className="cf-press cf-btn inline-flex items-center gap-1.5 rounded-xl border border-[#23293B] bg-[#151926] hover:bg-[#1C2233] px-2.5 py-2 text-xs font-medium text-[#CBD5E1] cursor-pointer"
             >
               <Keyboard className="w-3.5 h-3.5 text-[#94A3B8]" />
-              <kbd className="hidden md:inline-flex font-mono text-[10px] text-[#64748B]">
+              <kbd className="hidden md:inline-flex font-mono text-[10px] text-[#94A3B8]">
                 ?
               </kbd>
             </button>
@@ -3359,7 +3421,7 @@ export function CloudDashboard({
                     className={`cf-press cf-btn relative p-1.5 rounded-lg cursor-pointer ${
                       active
                         ? "text-[#F1F5F9]"
-                        : "text-[#64748B] hover:text-[#CBD5E1]"
+                        : "text-[#94A3B8] hover:text-[#CBD5E1]"
                     }`}
                   >
                     {active && (
@@ -3691,7 +3753,7 @@ export function CloudDashboard({
                                     <p className="text-sm font-medium text-[#F1F5F9] truncate">
                                       {folder.name}
                                     </p>
-                                    <p className="text-xs text-[#64748B]">
+                                    <p className="text-xs text-[#94A3B8]">
                                       {formatRelativeDate(folder.updatedAt)}
                                     </p>
                                   </div>
@@ -3711,7 +3773,7 @@ export function CloudDashboard({
                                     className={`p-1.5 rounded-lg transition-opacity ${
                                       folder.starred
                                         ? "text-amber-400 opacity-100"
-                                        : "text-[#64748B] opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto focus-visible:opacity-100 focus-visible:pointer-events-auto hover:text-[#F1F5F9]"
+                                        : "text-[#94A3B8] opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto focus-visible:opacity-100 focus-visible:pointer-events-auto hover:text-[#F1F5F9]"
                                     }`}
                                   />
                                   <button
@@ -3729,7 +3791,7 @@ export function CloudDashboard({
                                       });
                                     }}
                                     aria-label="Editar carpeta"
-                                    className="cf-press cf-btn p-1.5 rounded-lg text-[#64748B] opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto focus-visible:opacity-100 focus-visible:pointer-events-auto hover:text-[#F1F5F9] transition-opacity cursor-pointer"
+                                    className="cf-press cf-btn p-1.5 rounded-lg text-[#94A3B8] opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto focus-visible:opacity-100 focus-visible:pointer-events-auto hover:text-[#F1F5F9] transition-opacity cursor-pointer"
                                   >
                                     <Pencil className="w-3.5 h-3.5 cf-icon-motion cf-icon-tilt" />
                                   </button>
@@ -3762,7 +3824,7 @@ export function CloudDashboard({
 
                         {viewMode === "preview" ? (
                           <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3">
-                            {visibleFiles.map((file, index) => (
+                            {displayedFiles.map((file, index) => (
                               <FilePreviewThumbnailCard
                                 key={file.id}
                                 file={file}
@@ -3804,7 +3866,7 @@ export function CloudDashboard({
                           </div>
                         ) : (
                           <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-3.5">
-                            {visibleFiles.map((file, index) => {
+                            {displayedFiles.map((file, index) => {
                               const selKey = `file:${file.id}`;
                               const isSelected = selectedIds.has(selKey);
                               const isCut = cutKeySet.has(selKey);
@@ -3868,7 +3930,7 @@ export function CloudDashboard({
                                         <p className="text-sm font-medium text-[#F1F5F9] truncate">
                                           {file.name}
                                         </p>
-                                        <p className="text-xs text-[#64748B]">
+                                        <p className="text-xs text-[#94A3B8]">
                                           {formatBytes(file.size)}
                                         </p>
                                       </div>
@@ -3892,7 +3954,7 @@ export function CloudDashboard({
                                     </button>
                                   </div>
 
-                                  <div className="mt-4 pt-3 border-t border-[#23293B]/60 flex items-center justify-between text-xs text-[#64748B]">
+                                  <div className="mt-4 pt-3 border-t border-[#23293B]/60 flex items-center justify-between text-xs text-[#94A3B8]">
                                     <span>
                                       {formatRelativeDate(file.updatedAt)}
                                     </span>
@@ -3943,6 +4005,22 @@ export function CloudDashboard({
                                 </motion.div>
                               );
                             })}
+                          </div>
+                        )}
+                        {remainingFilesCount > 0 && (
+                          <div className="flex justify-center pt-2">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setFileRenderLimitState({
+                                  scope: currentFileScope,
+                                  limit: fileRenderLimit + 200,
+                                })
+                              }
+                              className="cf-press rounded-xl border border-[#23293B] bg-[#10131C] hover:bg-[#151926] px-4 py-2 text-xs font-medium text-[#CBD5E1] cursor-pointer"
+                            >
+                              Mostrar más archivos ({remainingFilesCount} restantes)
+                            </button>
                           </div>
                         )}
                       </section>
@@ -4042,7 +4120,7 @@ export function CloudDashboard({
                                   </span>
                                 </div>
                               </td>
-                              <td className="py-2.5 px-4 text-xs text-[#64748B] hidden sm:table-cell">
+                              <td className="py-2.5 px-4 text-xs text-[#94A3B8] hidden sm:table-cell">
                                 —
                               </td>
                               <td className="py-2.5 px-4 text-xs text-[#94A3B8] hidden md:table-cell">
@@ -4064,7 +4142,7 @@ export function CloudDashboard({
                                     className={`p-1.5 rounded-lg ${
                                       folder.starred
                                         ? "text-amber-400"
-                                        : "text-[#64748B] hover:text-[#F1F5F9]"
+                                        : "text-[#94A3B8] hover:text-[#F1F5F9]"
                                     }`}
                                   />
                                   <button
@@ -4082,7 +4160,7 @@ export function CloudDashboard({
                                       });
                                     }}
                                     aria-label="Editar carpeta"
-                                    className="cf-press cf-btn p-1.5 rounded-lg text-[#64748B] hover:text-[#F1F5F9] cursor-pointer"
+                                    className="cf-press cf-btn p-1.5 rounded-lg text-[#94A3B8] hover:text-[#F1F5F9] cursor-pointer"
                                   >
                                     <Pencil className="w-4 h-4 cf-icon-motion cf-icon-tilt" />
                                   </button>
@@ -4092,7 +4170,7 @@ export function CloudDashboard({
                           );
                         })}
 
-                        {visibleFiles.map((file) => {
+                        {displayedFiles.map((file) => {
                           const selKey = `file:${file.id}`;
                           const isSelected = selectedIds.has(selKey);
                           const isCut = cutKeySet.has(selKey);
@@ -4179,14 +4257,14 @@ export function CloudDashboard({
                                     className={`p-1.5 rounded-lg transition-opacity opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto focus-visible:opacity-100 focus-visible:pointer-events-auto ${
                                       file.starred
                                         ? "text-amber-400"
-                                        : "text-[#64748B] hover:text-[#F1F5F9]"
+                                        : "text-[#94A3B8] hover:text-[#F1F5F9]"
                                     }`}
                                   />
                                   <button
                                     type="button"
                                     onClick={() => handleDownloadFile(file)}
                                     aria-label="Descargar descifrado"
-                                    className="cf-press cf-btn p-1.5 rounded-lg text-[#64748B] opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto focus-visible:opacity-100 focus-visible:pointer-events-auto hover:text-[#F1F5F9] transition-opacity cursor-pointer"
+                                    className="cf-press cf-btn p-1.5 rounded-lg text-[#94A3B8] opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto focus-visible:opacity-100 focus-visible:pointer-events-auto hover:text-[#F1F5F9] transition-opacity cursor-pointer"
                                   >
                                     <Download className="w-4 h-4 cf-icon-motion cf-icon-down" />
                                   </button>
@@ -4203,7 +4281,7 @@ export function CloudDashboard({
                                       });
                                     }}
                                     aria-label="Renombrar"
-                                    className="cf-press cf-btn p-1.5 rounded-lg text-[#64748B] opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto focus-visible:opacity-100 focus-visible:pointer-events-auto hover:text-[#F1F5F9] transition-opacity cursor-pointer"
+                                    className="cf-press cf-btn p-1.5 rounded-lg text-[#94A3B8] opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto focus-visible:opacity-100 focus-visible:pointer-events-auto hover:text-[#F1F5F9] transition-opacity cursor-pointer"
                                   >
                                     <Pencil className="w-4 h-4 cf-icon-motion cf-icon-tilt" />
                                   </button>
@@ -4214,6 +4292,22 @@ export function CloudDashboard({
                         })}
                       </tbody>
                     </table>
+                    {remainingFilesCount > 0 && (
+                      <div className="flex justify-center border-t border-[#23293B] py-3">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setFileRenderLimitState({
+                              scope: currentFileScope,
+                              limit: fileRenderLimit + 200,
+                            })
+                          }
+                          className="cf-press rounded-xl border border-[#23293B] bg-[#151926] hover:bg-[#1C2233] px-4 py-2 text-xs font-medium text-[#CBD5E1] cursor-pointer"
+                        >
+                          Mostrar más archivos ({remainingFilesCount} restantes)
+                        </button>
+                      </div>
+                    )}
                   </div>
                 )}
               </motion.div>
@@ -4318,6 +4412,18 @@ export function CloudDashboard({
                           {task.stage === "syncing" && "Sincronizando..."}
                           {task.stage === "done" && "Listo"}
                           {task.stage === "error" && "Error"}
+                          {(task.stage === "encrypting" ||
+                            task.stage === "uploading") && (
+                            <button
+                              type="button"
+                              onClick={() => cancelUploadTask(task.id)}
+                              title="Cancelar subida"
+                              aria-label={`Cancelar subida de ${task.fileName}`}
+                              className="ml-1 rounded p-0.5 text-[#94A3B8] hover:text-red-400 hover:bg-red-500/10 transition-colors cursor-pointer"
+                            >
+                              <X className="w-3 h-3" />
+                            </button>
+                          )}
                         </span>
                       </div>
                       <div className="h-1.5 rounded-full bg-[#090B10] overflow-hidden">
@@ -4358,6 +4464,11 @@ export function CloudDashboard({
           >
             <motion.form
               key="folder-rename-form"
+              role="dialog"
+              aria-modal="true"
+              aria-label={
+                modal.type === "new-folder" ? "Nueva carpeta" : "Renombrar"
+              }
               initial={{ opacity: 0, transform: "scale(0.96)" }}
               animate={
                 modalShaking
@@ -4438,7 +4549,7 @@ export function CloudDashboard({
                 <div className="space-y-2.5">
                   <div className="flex items-center justify-between">
                     <p className="text-xs text-[#94A3B8]">Color de carpeta</p>
-                    <span className="text-[11px] font-mono text-[#64748B]">
+                    <span className="text-[11px] font-mono text-[#94A3B8]">
                       {FOLDER_COLORS.find(
                         (c) =>
                           c.value.toLowerCase() ===
@@ -4518,6 +4629,9 @@ export function CloudDashboard({
             onClick={() => setModal({ type: "none" })}
           >
             <motion.div
+              role="dialog"
+              aria-modal="true"
+              aria-label={`Mover ${modal.items.length} elemento(s)`}
               initial={{ opacity: 0, transform: "scale(0.96)" }}
               animate={{ opacity: 1, transform: "scale(1)" }}
               exit={{ opacity: 0, transform: "scale(0.96)" }}
@@ -4834,6 +4948,9 @@ export function CloudDashboard({
             }}
           >
             <motion.form
+              role="dialog"
+              aria-modal="true"
+              aria-label="Crear nuevo dataset"
               initial={{ opacity: 0, transform: "scale(0.96)" }}
               animate={{ opacity: 1, transform: "scale(1)" }}
               exit={{ opacity: 0, transform: "scale(0.96)" }}
@@ -4860,7 +4977,7 @@ export function CloudDashboard({
                   type="button"
                   disabled={datasetBusy}
                   onClick={() => setModal({ type: "none" })}
-                  className="p-1 text-[#64748B] hover:text-[#F1F5F9] cursor-pointer"
+                  className="p-1 text-[#94A3B8] hover:text-[#F1F5F9] cursor-pointer"
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -4887,7 +5004,7 @@ export function CloudDashboard({
                   className="w-full rounded-xl border border-[#23293B] bg-[#090B10] px-3.5 py-2.5 text-sm font-mono text-[#F1F5F9] placeholder:text-[#475569] focus:border-blue-500 focus:outline-none"
                 />
                 {newDatasetName.trim() && (
-                  <p className="text-[11px] font-mono text-[#64748B] truncate">
+                  <p className="text-[11px] font-mono text-[#94A3B8] truncate">
                     {session.username}/{newDatasetName.trim()}
                   </p>
                 )}
@@ -4985,7 +5102,7 @@ export function CloudDashboard({
                           ? "Ocultar contraseña"
                           : "Mostrar contraseña"
                       }
-                      className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-[#64748B] hover:text-[#F1F5F9] cursor-pointer"
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-[#94A3B8] hover:text-[#F1F5F9] cursor-pointer"
                     >
                       {datasetShowPassword ? (
                         <EyeOff className="w-4 h-4" />
@@ -5042,6 +5159,24 @@ export function CloudDashboard({
                     className="w-full rounded-xl border border-[#23293B] bg-[#090B10] px-3.5 py-2.5 text-sm text-[#F1F5F9] placeholder:text-[#475569] focus:border-blue-500 focus:outline-none"
                   />
                 </div>
+
+                <label className="flex items-start gap-2.5 rounded-xl border border-amber-500/25 bg-amber-500/5 px-3 py-2.5 text-[11px] leading-relaxed text-[#CBD5E1] cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={datasetAckNoRecovery}
+                    onChange={(e) => setDatasetAckNoRecovery(e.target.checked)}
+                    className="mt-0.5 h-4 w-4 shrink-0 rounded border-[#334155] bg-[#090B10] text-blue-600 focus:ring-2 focus:ring-blue-500/40"
+                  />
+                  <span>
+                    Entiendo que CloudFace es{" "}
+                    <strong className="text-amber-300">Zero-Knowledge</strong>:
+                    si olvido la contraseña maestra, los archivos de este dataset{" "}
+                    <strong className="text-amber-300">
+                      no se podrán recuperar
+                    </strong>
+                    .
+                  </span>
+                </label>
               </div>
 
               {datasetError && (
@@ -5064,7 +5199,7 @@ export function CloudDashboard({
                 </button>
                 <button
                   type="submit"
-                  disabled={datasetBusy}
+                  disabled={datasetBusy || !datasetAckNoRecovery}
                   className="cf-press inline-flex items-center gap-2 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-50 px-4 py-2 text-xs font-medium text-white cursor-pointer"
                 >
                   {datasetBusy && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
@@ -5093,6 +5228,9 @@ export function CloudDashboard({
             }}
           >
             <motion.form
+              role="dialog"
+              aria-modal="true"
+              aria-label="Desbloquear dataset"
               initial={{ opacity: 0, transform: "scale(0.96)" }}
               animate={{ opacity: 1, transform: "scale(1)" }}
               exit={{ opacity: 0, transform: "scale(0.96)" }}
@@ -5113,7 +5251,7 @@ export function CloudDashboard({
                       {modal.dataset.name}
                     </h3>
                   </div>
-                  <p className="text-xs font-mono text-[#64748B] truncate mt-0.5">
+                  <p className="text-xs font-mono text-[#94A3B8] truncate mt-0.5">
                     {modal.dataset.id}
                   </p>
                 </div>
@@ -5121,7 +5259,7 @@ export function CloudDashboard({
                   type="button"
                   disabled={datasetBusy}
                   onClick={() => setModal({ type: "none" })}
-                  className="p-1 text-[#64748B] hover:text-[#F1F5F9] cursor-pointer"
+                  className="p-1 text-[#94A3B8] hover:text-[#F1F5F9] cursor-pointer"
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -5188,7 +5326,7 @@ export function CloudDashboard({
                             ? "Ocultar contraseña"
                             : "Mostrar contraseña"
                         }
-                        className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-[#64748B] hover:text-[#F1F5F9] cursor-pointer"
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-[#94A3B8] hover:text-[#F1F5F9] cursor-pointer"
                       >
                         {datasetShowPassword ? (
                           <EyeOff className="w-4 h-4" />
@@ -5279,6 +5417,9 @@ export function CloudDashboard({
             }}
           >
             <motion.form
+              role="alertdialog"
+              aria-modal="true"
+              aria-label="Eliminar dataset"
               initial={{ opacity: 0, transform: "scale(0.96)" }}
               animate={{ opacity: 1, transform: "scale(1)" }}
               exit={{ opacity: 0, transform: "scale(0.96)" }}
@@ -5305,7 +5446,7 @@ export function CloudDashboard({
                   type="button"
                   disabled={datasetBusy}
                   onClick={() => setModal({ type: "none" })}
-                  className="p-1 text-[#64748B] hover:text-[#F1F5F9] cursor-pointer"
+                  className="p-1 text-[#94A3B8] hover:text-[#F1F5F9] cursor-pointer"
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -5374,7 +5515,7 @@ export function CloudDashboard({
                         ? "Ocultar contraseña"
                         : "Mostrar contraseña"
                     }
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-[#64748B] hover:text-[#F1F5F9] cursor-pointer"
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-[#94A3B8] hover:text-[#F1F5F9] cursor-pointer"
                   >
                     {datasetShowPassword ? (
                       <EyeOff className="w-4 h-4" />
@@ -5463,7 +5604,7 @@ export function CloudDashboard({
                           : "Vista previa"}
                       </span>
                     </span>
-                    <kbd className="font-mono text-[10px] text-[#64748B]">
+                    <kbd className="font-mono text-[10px] text-[#94A3B8]">
                       {formatShortcut("open", isMac)}
                     </kbd>
                   </button>
@@ -5483,7 +5624,7 @@ export function CloudDashboard({
                       <Download className="w-3.5 h-3.5 text-[#94A3B8]" />
                       <span>Descargar</span>
                     </span>
-                    <kbd className="font-mono text-[10px] text-[#64748B]">
+                    <kbd className="font-mono text-[10px] text-[#94A3B8]">
                       {formatShortcut("download", isMac)}
                     </kbd>
                   </button>
@@ -5503,7 +5644,7 @@ export function CloudDashboard({
                       <Pencil className="w-3.5 h-3.5 text-[#94A3B8]" />
                       <span>Renombrar</span>
                     </span>
-                    <kbd className="font-mono text-[10px] text-[#64748B]">
+                    <kbd className="font-mono text-[10px] text-[#94A3B8]">
                       {formatShortcut("rename", isMac)}
                     </kbd>
                   </button>
@@ -5524,7 +5665,7 @@ export function CloudDashboard({
                     <Copy className="w-3.5 h-3.5 text-[#94A3B8]" />
                     <span>Copiar</span>
                   </span>
-                  <kbd className="font-mono text-[10px] text-[#64748B]">
+                  <kbd className="font-mono text-[10px] text-[#94A3B8]">
                     {formatShortcut("copy", isMac)}
                   </kbd>
                 </button>
@@ -5542,7 +5683,7 @@ export function CloudDashboard({
                     <Scissors className="w-3.5 h-3.5 text-[#94A3B8]" />
                     <span>Cortar</span>
                   </span>
-                  <kbd className="font-mono text-[10px] text-[#64748B]">
+                  <kbd className="font-mono text-[10px] text-[#94A3B8]">
                     {formatShortcut("cut", isMac)}
                   </kbd>
                 </button>
@@ -5561,7 +5702,7 @@ export function CloudDashboard({
                     <FolderInput className="w-3.5 h-3.5 text-[#94A3B8]" />
                     <span>Mover a...</span>
                   </span>
-                  <kbd className="font-mono text-[10px] text-[#64748B]">
+                  <kbd className="font-mono text-[10px] text-[#94A3B8]">
                     {formatShortcut("move", isMac)}
                   </kbd>
                 </button>
@@ -5579,7 +5720,7 @@ export function CloudDashboard({
                     <Star className="w-3.5 h-3.5 text-amber-400" />
                     <span>Favorito</span>
                   </span>
-                  <kbd className="font-mono text-[10px] text-[#64748B]">
+                  <kbd className="font-mono text-[10px] text-[#94A3B8]">
                     {formatShortcut("star", isMac)}
                   </kbd>
                 </button>
@@ -5619,7 +5760,7 @@ export function CloudDashboard({
                     <RotateCcw className="w-3.5 h-3.5 text-emerald-400" />
                     <span>Restaurar</span>
                   </span>
-                  <kbd className="font-mono text-[10px] text-[#64748B]">
+                  <kbd className="font-mono text-[10px] text-[#94A3B8]">
                     {formatShortcut("restore", isMac)}
                   </kbd>
                 </button>
@@ -5661,7 +5802,7 @@ export function CloudDashboard({
                       <FolderPlus className="w-3.5 h-3.5 text-blue-400" />
                       <span>Nueva carpeta</span>
                     </span>
-                    <kbd className="font-mono text-[10px] text-[#64748B]">
+                    <kbd className="font-mono text-[10px] text-[#94A3B8]">
                       {formatShortcut("newFolder", isMac)}
                     </kbd>
                   </button>
@@ -5677,7 +5818,7 @@ export function CloudDashboard({
                       <Upload className="w-3.5 h-3.5 text-blue-400" />
                       <span>Subir archivos</span>
                     </span>
-                    <kbd className="font-mono text-[10px] text-[#64748B]">
+                    <kbd className="font-mono text-[10px] text-[#94A3B8]">
                       {formatShortcut("upload", isMac)}
                     </kbd>
                   </button>
@@ -5694,7 +5835,7 @@ export function CloudDashboard({
                         <ClipboardPaste className="w-3.5 h-3.5" />
                         <span>Pegar ({clipboard.items.length})</span>
                       </span>
-                      <kbd className="font-mono text-[10px] text-[#64748B]">
+                      <kbd className="font-mono text-[10px] text-[#94A3B8]">
                         {formatShortcut("paste", isMac)}
                       </kbd>
                     </button>
@@ -5719,7 +5860,7 @@ export function CloudDashboard({
                   <Check className="w-3.5 h-3.5 text-[#94A3B8]" />
                   <span>Seleccionar todo</span>
                 </span>
-                <kbd className="font-mono text-[10px] text-[#64748B]">
+                <kbd className="font-mono text-[10px] text-[#94A3B8]">
                   {formatShortcut("selectAll", isMac)}
                 </kbd>
               </button>
@@ -5740,7 +5881,7 @@ export function CloudDashboard({
                           Deshacer ({history.undoStack[history.undoStack.length - 1].label})
                         </span>
                       </span>
-                      <kbd className="font-mono text-[10px] text-[#64748B] shrink-0">
+                      <kbd className="font-mono text-[10px] text-[#94A3B8] shrink-0">
                         {formatShortcut("undo", isMac)}
                       </kbd>
                     </button>
@@ -5760,7 +5901,7 @@ export function CloudDashboard({
                           Rehacer ({history.redoStack[history.redoStack.length - 1].label})
                         </span>
                       </span>
-                      <kbd className="font-mono text-[10px] text-[#64748B] shrink-0">
+                      <kbd className="font-mono text-[10px] text-[#94A3B8] shrink-0">
                         {formatShortcut("redo", isMac)}
                       </kbd>
                     </button>
@@ -5780,7 +5921,7 @@ export function CloudDashboard({
                   <RefreshCw className="w-3.5 h-3.5 text-[#94A3B8]" />
                   <span>Sincronizar</span>
                 </span>
-                <kbd className="font-mono text-[10px] text-[#64748B]">
+                <kbd className="font-mono text-[10px] text-[#94A3B8]">
                   {formatShortcut("sync", isMac)}
                 </kbd>
               </button>
