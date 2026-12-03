@@ -278,6 +278,7 @@ export function CloudDashboard({
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const renameInputRef = useRef<HTMLInputElement>(null);
   const mainScrollRef = useRef<HTMLElement>(null);
   const dragCounterRef = useRef(0);
   const suppressClickAfterMarqueeRef = useRef(false);
@@ -330,6 +331,24 @@ export function CloudDashboard({
     window.addEventListener("popstate", handlePopState);
     return () => window.removeEventListener("popstate", handlePopState);
   }, [initialRoute]);
+
+  // Select filename without extension when opening rename modal
+  useEffect(() => {
+    if (modal.type !== "rename") return;
+    const raf = requestAnimationFrame(() => {
+      const input = renameInputRef.current;
+      if (!input) return;
+      input.focus();
+      if (modal.kind === "folder") {
+        input.setSelectionRange(0, input.value.length);
+      } else {
+        const lastDot = input.value.lastIndexOf(".");
+        const end = lastDot > 0 ? lastDot : input.value.length;
+        input.setSelectionRange(0, end);
+      }
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [modal]);
 
   // Close context menu on outside click or scroll
   useEffect(() => {
@@ -1417,14 +1436,32 @@ export function CloudDashboard({
 
     const targetFolderId = section === "drive" ? currentFolderId : null;
     const uploadedRecords: VaultFile[] = [];
+    const knownFiles: VaultFile[] = [...manifestRef.current.files];
+
+    function getUniqueFileName(rawName: string): string {
+      if (!hasDuplicateFileName(knownFiles, rawName, targetFolderId)) {
+        return rawName;
+      }
+      const lastDot = rawName.lastIndexOf(".");
+      const base = lastDot > 0 ? rawName.slice(0, lastDot) : rawName;
+      const ext = lastDot > 0 ? rawName.slice(lastDot) : "";
+      let counter = 1;
+      let candidate = `${base} (${counter})${ext}`;
+      while (hasDuplicateFileName(knownFiles, candidate, targetFolderId)) {
+        counter += 1;
+        candidate = `${base} (${counter})${ext}`;
+      }
+      return candidate;
+    }
 
     for (const file of filesArray) {
+      const uniqueName = getUniqueFileName(file.name);
       const taskId = crypto.randomUUID();
       setUploadTasks((prev) => [
         ...prev,
         {
           id: taskId,
-          fileName: file.name,
+          fileName: uniqueName,
           size: file.size,
           stage: "encrypting",
           progress: 0,
@@ -1506,13 +1543,13 @@ export function CloudDashboard({
           xhr.send(formData);
         });
 
-        const extMatch = file.name.match(/(\.[^.]+)$/);
+        const extMatch = uniqueName.match(/(\.[^.]+)$/);
         const now = new Date().toISOString();
 
         const record: VaultFile = {
           id: crypto.randomUUID(),
           blobId,
-          name: file.name,
+          name: uniqueName,
           extension: extMatch ? extMatch[1].toLowerCase() : "",
           mimeType: file.type || "application/octet-stream",
           size: file.size,
@@ -1524,6 +1561,7 @@ export function CloudDashboard({
           updatedAt: now,
         };
         uploadedRecords.push(record);
+        knownFiles.push(record);
 
         setUploadTasks((prev) =>
           prev.map((t) =>
@@ -4118,16 +4156,7 @@ export function CloudDashboard({
             >
               <div className="flex items-center justify-between text-xs font-medium text-[#F1F5F9]">
                 <span className="flex items-center gap-2">
-                  {uploadTasks.some(
-                    (t) =>
-                      t.stage === "encrypting" ||
-                      t.stage === "uploading" ||
-                      t.stage === "syncing"
-                  ) ? (
-                    <Loader2 className="w-4 h-4 text-blue-400 animate-spin" />
-                  ) : (
-                    <ShieldCheck className="w-4 h-4 text-blue-400" />
-                  )}
+                  <ShieldCheck className="w-4 h-4 text-blue-400" />
                   <span>Cola de cifrado y subida</span>
                 </span>
                 <span className="rounded-full bg-[#090B10] px-2 py-0.5 text-[11px] font-mono text-[#94A3B8]">
@@ -4247,6 +4276,7 @@ export function CloudDashboard({
 
               <div className="space-y-2">
                 <input
+                  ref={renameInputRef}
                   type="text"
                   value={folderNameInput}
                   onChange={(e) => {
@@ -5026,8 +5056,18 @@ export function CloudDashboard({
                     setDeleteDatasetConfirmChecked(e.target.checked);
                     if (datasetError) setDatasetError(null);
                   }}
-                  className="mt-0.5 h-4 w-4 rounded border-[#334155] bg-[#090B10] accent-red-500 cursor-pointer"
+                  className="sr-only"
                 />
+                <span
+                  aria-hidden="true"
+                  className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full border transition-colors ${
+                    deleteDatasetConfirmChecked
+                      ? "border-red-500 bg-red-500 text-white"
+                      : "border-[#334155] bg-[#090B10] text-transparent"
+                  }`}
+                >
+                  <Check className="w-2.5 h-2.5 stroke-[3]" />
+                </span>
                 <span>
                   Confirmo que deseo eliminar permanentemente{" "}
                   <strong className="font-mono text-[#F1F5F9]">
