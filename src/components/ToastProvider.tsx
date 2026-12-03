@@ -50,15 +50,15 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
       {children}
       <div
         aria-live="polite"
-        className="fixed bottom-4 right-4 z-50 flex flex-col gap-2 w-full max-w-sm pointer-events-none px-4 sm:px-0"
+        className="fixed top-4 left-1/2 -translate-x-1/2 sm:top-auto sm:left-auto sm:translate-x-0 sm:bottom-4 sm:right-4 z-50 flex flex-col gap-2 w-full max-w-sm pointer-events-none px-4 sm:px-0"
       >
         <AnimatePresence initial={false}>
           {toasts.map((t) => (
             <motion.div
               key={t.id}
-              initial={{ opacity: 0, transform: "translateY(16px) scale(0.96)" }}
-              animate={{ opacity: 1, transform: "translateY(0px) scale(1)" }}
-              exit={{ opacity: 0, transform: "translateY(12px) scale(0.96)" }}
+              initial={{ opacity: 0, transform: "scale(0.96)" }}
+              animate={{ opacity: 1, transform: "scale(1)" }}
+              exit={{ opacity: 0, transform: "scale(0.96)" }}
               transition={{ duration: 0.2, ease: [0.23, 1, 0.32, 1] }}
               className="pointer-events-auto flex items-start gap-3 rounded-xl border border-[#23293B] bg-[#151926]/95 backdrop-blur-md p-3.5 shadow-2xl"
             >

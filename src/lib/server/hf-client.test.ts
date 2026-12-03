@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   createUserDataset,
+  deleteUserDataset,
   getHfAccountStorage,
   HF_FREE_PRIVATE_QUOTA_BYTES,
   HF_PRO_PRIVATE_QUOTA_BYTES,
@@ -11,17 +12,19 @@ import {
   validateOwnedRepoId,
 } from "./hf-client";
 
-const { mockWhoAmI, mockFileExists, mockRepoExists, mockCreateRepo } =
+const { mockWhoAmI, mockFileExists, mockRepoExists, mockCreateRepo, mockDeleteRepo } =
   vi.hoisted(() => ({
     mockWhoAmI: vi.fn(),
     mockFileExists: vi.fn(),
     mockRepoExists: vi.fn(),
     mockCreateRepo: vi.fn(),
+    mockDeleteRepo: vi.fn(),
   }));
 
 vi.mock("@huggingface/hub", () => ({
   createRepo: mockCreateRepo,
   deleteFiles: vi.fn(),
+  deleteRepo: mockDeleteRepo,
   downloadFile: vi.fn(),
   fileExists: mockFileExists,
   repoExists: mockRepoExists,
@@ -306,5 +309,30 @@ describe("createUserDataset", () => {
     await expect(
       createUserDataset("hf_testtoken123456", "alice", "shared-pub", true)
     ).rejects.toThrow("Ya existe un dataset");
+  });
+});
+
+describe("deleteUserDataset", () => {
+  afterEach(() => {
+    mockDeleteRepo.mockReset();
+  });
+
+  it("deletes an owned dataset and rejects foreign repos", async () => {
+    mockDeleteRepo.mockResolvedValueOnce(undefined);
+
+    const deleted = await deleteUserDataset(
+      "hf_testtoken123456",
+      "alice",
+      "alice/old-vault"
+    );
+    expect(deleted).toBe("alice/old-vault");
+    expect(mockDeleteRepo).toHaveBeenCalledWith({
+      repo: { type: "dataset", name: "alice/old-vault" },
+      accessToken: "hf_testtoken123456",
+    });
+
+    await expect(
+      deleteUserDataset("hf_testtoken123456", "alice", "bob/other-vault")
+    ).rejects.toThrow("El repositorio debe pertenecer a tu cuenta");
   });
 });

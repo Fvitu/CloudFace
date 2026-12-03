@@ -16,7 +16,10 @@ interface CustomSelectProps<T extends string> {
   onChange: (value: T) => void;
   ariaLabel: string;
   align?: "left" | "right";
+  disabled?: boolean;
   className?: string;
+  buttonClassName?: string;
+  menuClassName?: string;
 }
 
 export function CustomSelect<T extends string>({
@@ -25,7 +28,10 @@ export function CustomSelect<T extends string>({
   onChange,
   ariaLabel,
   align = "right",
+  disabled = false,
   className = "",
+  buttonClassName = "",
+  menuClassName = "",
 }: CustomSelectProps<T>) {
   const [open, setOpen] = useState(false);
   const [highlightedIndex, setHighlightedIndex] = useState<number>(() =>
@@ -84,6 +90,7 @@ export function CustomSelect<T extends string>({
   }, [open, options, highlightedIndex, onChange]);
 
   function toggleOpen() {
+    if (disabled) return;
     if (!open) {
       const idx = options.findIndex((o) => o.value === value);
       setHighlightedIndex(idx >= 0 ? idx : 0);
@@ -95,32 +102,35 @@ export function CustomSelect<T extends string>({
     <div ref={containerRef} className={`relative inline-block ${className}`}>
       <button
         type="button"
+        disabled={disabled}
         onClick={toggleOpen}
         aria-label={ariaLabel}
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-controls={listboxId}
-        className={`cf-press cf-btn inline-flex items-center gap-2 rounded-lg border px-2.5 py-1.5 text-xs font-medium cursor-pointer ${
+        className={`cf-press cf-btn inline-flex items-center gap-2 rounded-lg border px-2.5 py-1.5 text-xs font-medium cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
           open
             ? "border-blue-500/60 bg-[#1C2233] text-[#F1F5F9]"
             : "border-[#23293B] bg-[#151926] hover:bg-[#1C2233] text-[#CBD5E1]"
-        }`}
+        } ${buttonClassName}`}
       >
-        {selectedOption?.icon && (
-          <span className="text-[#94A3B8] flex items-center">
-            {selectedOption.icon}
-          </span>
-        )}
-        <span>{selectedOption?.label}</span>
+        <span className="flex items-center gap-2 min-w-0">
+          {selectedOption?.icon && (
+            <span className="text-[#94A3B8] flex items-center shrink-0">
+              {selectedOption.icon}
+            </span>
+          )}
+          <span className="truncate">{selectedOption?.label}</span>
+        </span>
         <ChevronDown
-          className={`w-3.5 h-3.5 text-[#64748B] transition-transform duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] ${
+          className={`w-3.5 h-3.5 text-[#64748B] shrink-0 transition-transform duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] ${
             open ? "rotate-180 text-blue-400" : ""
           }`}
         />
       </button>
 
       <AnimatePresence>
-        {open && (
+        {open && !disabled && (
           <motion.ul
             id={listboxId}
             role="listbox"
@@ -134,7 +144,7 @@ export function CustomSelect<T extends string>({
             }}
             className={`absolute z-50 mt-1.5 min-w-[164px] rounded-xl border border-[#23293B] bg-[#121622]/95 backdrop-blur-md p-1.5 flex flex-col gap-1 shadow-2xl ${
               align === "right" ? "right-0" : "left-0"
-            }`}
+            } ${menuClassName}`}
           >
             {options.map((opt, idx) => {
               const isSelected = opt.value === value;

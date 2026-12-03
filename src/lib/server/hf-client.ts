@@ -1,6 +1,7 @@
 import {
   createRepo,
   deleteFiles,
+  deleteRepo,
   downloadFile,
   fileExists,
   repoExists,
@@ -444,6 +445,19 @@ export async function createUserDataset(
     usedBytes: 0,
     updatedAt: new Date().toISOString(),
   };
+}
+
+export async function deleteUserDataset(
+  accessToken: string,
+  username: string,
+  rawRepoId: string
+): Promise<string> {
+  const repoId = validateOwnedRepoId(username, rawRepoId);
+  await deleteRepo({
+    repo: { type: "dataset", name: repoId },
+    accessToken,
+  });
+  return repoId;
 }
 
 export async function getHfAccountStorage(

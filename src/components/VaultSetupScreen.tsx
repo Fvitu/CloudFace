@@ -43,6 +43,7 @@ import {
   VaultMeta,
 } from "@/lib/vault/types";
 import { useToast } from "./ToastProvider";
+import { CustomSelect } from "./CustomSelect";
 
 interface VaultSetupScreenProps {
   session: HfSessionInfo;
@@ -732,19 +733,25 @@ export function VaultSetupScreen({
                 {accountDatasets.length > 1 && (
                   <div className="pt-2 border-t border-[#23293B]/70 flex items-center gap-2">
                     <Database className="w-3.5 h-3.5 text-blue-400 shrink-0" />
-                    <select
-                      aria-label="Cambiar unidad CloudFace"
+                    <CustomSelect
+                      ariaLabel="Cambiar unidad CloudFace"
                       value={session.repoId ?? ""}
                       disabled={switchingRepo || unlocking}
-                      onChange={(e) => handleSwitchDatasetOnLock(e.target.value)}
-                      className="w-full rounded-lg border border-[#23293B] bg-[#090B10] px-2.5 py-1.5 text-xs font-mono text-[#CBD5E1] focus:border-blue-500 focus:outline-none cursor-pointer"
-                    >
-                      {accountDatasets.map((ds) => (
-                        <option key={ds.id} value={ds.id}>
-                          {ds.name} ({ds.private ? "Privado" : "Público"})
-                        </option>
-                      ))}
-                    </select>
+                      align="left"
+                      className="w-full min-w-0"
+                      buttonClassName="w-full justify-between font-mono bg-[#090B10] hover:bg-[#10131C]"
+                      menuClassName="w-full max-h-60 overflow-y-auto"
+                      options={accountDatasets.map((ds) => ({
+                        value: ds.id,
+                        label: `${ds.name} (${ds.private ? "Privado" : "Público"})`,
+                        icon: ds.private ? (
+                          <Lock className="w-3.5 h-3.5 text-emerald-400" />
+                        ) : (
+                          <Globe className="w-3.5 h-3.5 text-amber-400" />
+                        ),
+                      }))}
+                      onChange={(val) => void handleSwitchDatasetOnLock(val)}
+                    />
                   </div>
                 )}
               </div>

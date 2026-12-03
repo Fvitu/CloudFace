@@ -68,16 +68,6 @@ function CloudFaceShell() {
     setState({ status: "locked", session: { connected: false } });
   }, [syncUnlockedIds]);
 
-  const handleLockVault = useCallback(() => {
-    unlockedVaultsRef.current.clear();
-    syncUnlockedIds();
-    setState((prev) =>
-      prev.status === "unlocked"
-        ? { status: "locked", session: prev.session }
-        : prev
-    );
-  }, [syncUnlockedIds]);
-
   const handleManifestChange = useCallback(
     (repoId: string, updatedManifest: VaultManifest) => {
       const existing = unlockedVaultsRef.current.get(repoId);
@@ -125,6 +115,86 @@ function CloudFaceShell() {
       return true;
     },
     []
+  );
+
+  const handleLockVault = useCallback(async () => {
+    const activeRepoId =
+      state.status === "unlocked" ? state.session.repoId : undefined;
+    if (activeRepoId) {
+      unlockedVaultsRef.current.delete(activeRepoId);
+    } else {
+      unlockedVaultsRef.current.clear();
+    }
+    syncUnlockedIds();
+
+    const nextRepoId = unlockedVaultsRef.current.keys().next().value as
+      | string
+      | undefined;
+    if (nextRepoId) {
+      try {
+        const switched = await handleSwitchToUnlockedVault(nextRepoId);
+        if (switched) return;
+      } catch {
+        // Fallback to locked screen if switching failed
+      }
+    }
+
+    setState((prev) =>
+      prev.status === "unlocked"
+        ? { status: "locked", session: prev.session }
+        : prev
+    );
+  }, [state, syncUnlockedIds, handleSwitchToUnlockedVault]);
+
+  const handleVaultDeleted = useCallback(
+    async (deletedRepoId: string, fallbackRepoId?: string) => {
+      unlockedVaultsRef.current.delete(deletedRepoId);
+      syncUnlockedIds();
+
+      const wasActive =
+        state.status === "unlocked" && state.session.repoId === deletedRepoId;
+      if (!wasActive) return;
+
+      const nextUnlockedId = unlockedVaultsRef.current.keys().next().value as
+        | string
+        | undefined;
+      if (nextUnlockedId) {
+        try {
+          const switched = await handleSwitchToUnlockedVault(nextUnlockedId);
+          if (switched) return;
+        } catch {
+          // Continue to locked/fallback
+        }
+      }
+
+      if (fallbackRepoId) {
+        try {
+          const res = await fetch("/api/hf/switch", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ repoId: fallbackRepoId }),
+          });
+          const data = await res.json();
+          if (res.ok) {
+            setState({
+              status: "locked",
+              session: {
+                connected: true,
+                username: data.username,
+                repoId: data.repoId,
+                repoPrivate: data.repoPrivate,
+              },
+            });
+            return;
+          }
+        } catch {
+          // Fallback to disconnect below
+        }
+      }
+
+      await handleDisconnect();
+    },
+    [state, syncUnlockedIds, handleSwitchToUnlockedVault, handleDisconnect]
   );
 
   const handleActivateVault = useCallback(
@@ -233,6 +303,7 @@ function CloudFaceShell() {
       }}
       onSwitchToUnlockedVault={handleSwitchToUnlockedVault}
       onActivateVault={handleActivateVault}
+      onVaultDeleted={handleVaultDeleted}
       onLockVault={handleLockVault}
       onDisconnect={handleDisconnect}
     />

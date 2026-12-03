@@ -4,12 +4,14 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { AnimatePresence, motion } from "motion/react";
 import {
   AlertCircle,
+  AlertTriangle,
   ArrowDown,
   ArrowDownAZ,
   ArrowUp,
   Calendar,
   Check,
   CheckCircle2,
+  ChevronDown,
   ChevronRight,
   ClipboardPaste,
   Clock,
@@ -25,6 +27,7 @@ import {
   Globe,
   HardDrive,
   Images,
+  KeyRound,
   Keyboard,
   LayoutGrid,
   List,
@@ -44,6 +47,7 @@ import {
   Star,
   Trash2,
   Undo2,
+  Unlock,
   Upload,
   X,
 } from "lucide-react";
@@ -128,6 +132,7 @@ interface CloudDashboardProps {
     meta: VaultMeta;
     manifest: VaultManifest;
   }) => Promise<void>;
+  onVaultDeleted: (deletedRepoId: string, fallbackRepoId?: string) => Promise<void>;
   onLockVault: () => void;
   onDisconnect: () => void;
 }
@@ -151,7 +156,8 @@ type ActiveModal =
   | { type: "preview"; file: VaultFile }
   | { type: "shortcuts" }
   | { type: "create-dataset" }
-  | { type: "unlock-dataset"; dataset: HfDatasetSummary };
+  | { type: "unlock-dataset"; dataset: HfDatasetSummary }
+  | { type: "delete-dataset"; dataset: HfDatasetSummary };
 
 interface ClipboardState {
   mode: "copy" | "cut";
@@ -194,6 +200,7 @@ export function CloudDashboard({
   onManifestChange,
   onSwitchToUnlockedVault,
   onActivateVault,
+  onVaultDeleted,
   onLockVault,
   onDisconnect,
 }: CloudDashboardProps) {
@@ -233,13 +240,14 @@ export function CloudDashboard({
   const [hfStorageLoading, setHfStorageLoading] = useState(true);
   const [datasets, setDatasets] = useState<HfDatasetSummary[]>([]);
   const [datasetsLoading, setDatasetsLoading] = useState(true);
+  const [unitsExpanded, setUnitsExpanded] = useState(true);
   const [switchingDatasetId, setSwitchingDatasetId] = useState<string | null>(
     null
   );
   const [modal, setModal] = useState<ActiveModal>({ type: "none" });
   const [recentlyCreatedId, setRecentlyCreatedId] = useState<string | null>(null);
 
-  // Create/Unlock Dataset modal states
+  // Create/Unlock/Delete Dataset modal states
   const [newDatasetName, setNewDatasetName] = useState("");
   const [newDatasetVisibility, setNewDatasetVisibility] =
     useState<RepoVisibility>("private");
@@ -248,6 +256,8 @@ export function CloudDashboard({
   const [datasetShowPassword, setDatasetShowPassword] = useState(false);
   const [datasetBusy, setDatasetBusy] = useState(false);
   const [datasetError, setDatasetError] = useState<string | null>(null);
+  const [deleteDatasetConfirmChecked, setDeleteDatasetConfirmChecked] =
+    useState(false);
   const [unlockTargetMeta, setUnlockTargetMeta] = useState<VaultMeta | null>(
     null
   );
@@ -708,17 +718,8 @@ export function CloudDashboard({
     const trashCount =
       manifest.files.filter((f) => f.trashed).length +
       manifest.folders.filter((f) => f.trashed).length;
-    const seenBlobs = new Set<string>();
-    let totalBytes = 0;
-    for (const f of activeFiles) {
-      if (!seenBlobs.has(f.blobId)) {
-        seenBlobs.add(f.blobId);
-        totalBytes += f.size;
-      }
-    }
     return {
       activeCount: activeFiles.length,
-      totalBytes,
       trashCount,
     };
   }, [manifest]);
@@ -1112,6 +1113,113 @@ export function CloudDashboard({
     }
   }
 
+  function openDeleteDatasetModal(dataset: HfDatasetSummary) {
+    if (hasBusyTransfer) {
+      notify({
+        type: "info",
+        title: "Operación en curso",
+        description:
+          "Esperá a que terminen las subidas o sincronización antes de eliminar un dataset.",
+      });
+      return;
+    }
+    setDatasetPassword("");
+    setDatasetShowPassword(false);
+    setDatasetError(null);
+    setDeleteDatasetConfirmChecked(false);
+    setMobileNavOpen(false);
+    setModal({ type: "delete-dataset", dataset });
+  }
+
+  async function handleDeleteDatasetSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    if (modal.type !== "delete-dataset") return;
+    setDatasetError(null);
+
+    if (!deleteDatasetConfirmChecked) {
+      setDatasetError(
+        "Confirmá que entendés que esta acción eliminará el dataset de forma permanente."
+      );
+      return;
+    }
+    if (!datasetPassword) {
+      setDatasetError("Ingresa la contraseña maestra del dataset.");
+      return;
+    }
+
+    const target = modal.dataset;
+    setDatasetBusy(true);
+    try {
+      const metaRes = await fetch(
+        `/api/hf/vault?part=meta&repoId=${encodeURIComponent(target.id)}`,
+        { cache: "no-store" }
+      );
+      const metaData = await metaRes.json();
+      if (!metaRes.ok) {
+        throw new Error(metaData.error ?? "No se pudo consultar la bóveda.");
+      }
+
+      if (metaData.exists && metaData.meta) {
+        const meta = metaData.meta as VaultMeta;
+        const salt = fromBase64(meta.salt);
+        const [key, encRes] = await Promise.all([
+          deriveMasterKey(datasetPassword, salt, meta.iterations),
+          fetch(
+            `/api/hf/vault?part=enc&repoId=${encodeURIComponent(target.id)}`,
+            { cache: "no-store" }
+          ),
+        ]);
+        if (!encRes.ok) {
+          const errData = await encRes.json().catch(() => ({}));
+          throw new Error(
+            errData.error ?? "No se pudo descargar el índice cifrado."
+          );
+        }
+        const encBytes = new Uint8Array(await encRes.arrayBuffer());
+        await decryptManifestOffMainThread(key, encBytes);
+      }
+
+      const delRes = await fetch("/api/hf/datasets", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ repoId: target.id }),
+      });
+      const delData = await delRes.json();
+      if (!delRes.ok) {
+        throw new Error(
+          delData.error ?? "No se pudo eliminar el dataset en Hugging Face."
+        );
+      }
+
+      const remainingDatasets = datasets.filter((d) => d.id !== target.id);
+      setDatasets(remainingDatasets);
+      setDatasetPassword("");
+      setDeleteDatasetConfirmChecked(false);
+      setModal({ type: "none" });
+      notify({
+        type: "success",
+        title: "Dataset eliminado",
+        description: `Se eliminó permanentemente ${target.id}.`,
+      });
+      void refreshHfStorage();
+      await onVaultDeleted(target.id, remainingDatasets[0]?.id);
+    } catch (err: unknown) {
+      if (err instanceof DOMException && err.name === "OperationError") {
+        setDatasetError(
+          "Contraseña maestra incorrecta. No se pudo verificar la firma AES-GCM."
+        );
+      } else {
+        setDatasetError(
+          err instanceof Error
+            ? err.message
+            : "Error al eliminar el dataset."
+        );
+      }
+    } finally {
+      setDatasetBusy(false);
+    }
+  }
+
   // Marquee rubber-band selection handler on empty explorer background
   function handleMainPointerDown(e: React.PointerEvent<HTMLElement>) {
     if (e.button !== 0 || modal.type !== "none") return;
@@ -1334,7 +1442,11 @@ export function CloudDashboard({
             setUploadTasks((prev) =>
               prev.map((t) =>
                 t.id === taskId
-                  ? { ...t, stage: "encrypting", progress: Math.round(pct * 0.5) }
+                  ? {
+                      ...t,
+                      stage: "encrypting",
+                      progress: Math.min(1, Math.round(pct * 0.01)),
+                    }
                   : t
               )
             );
@@ -1343,7 +1455,7 @@ export function CloudDashboard({
 
         setUploadTasks((prev) =>
           prev.map((t) =>
-            t.id === taskId ? { ...t, stage: "uploading", progress: 65 } : t
+            t.id === taskId ? { ...t, stage: "uploading", progress: 1 } : t
           )
         );
 
@@ -1356,14 +1468,43 @@ export function CloudDashboard({
           new Blob([encCopy], { type: "application/octet-stream" })
         );
 
-        const res = await fetch("/api/hf/blob", {
-          method: "POST",
-          body: formData,
+        await new Promise<void>((resolve, reject) => {
+          const xhr = new XMLHttpRequest();
+          xhr.open("POST", "/api/hf/blob");
+          xhr.upload.onprogress = (ev) => {
+            if (!ev.lengthComputable || ev.total <= 0) return;
+            const uploadPct = Math.min(
+              99,
+              Math.max(1, 1 + Math.round((ev.loaded / ev.total) * 98))
+            );
+            setUploadTasks((prev) =>
+              prev.map((t) =>
+                t.id === taskId
+                  ? { ...t, stage: "uploading", progress: uploadPct }
+                  : t
+              )
+            );
+          };
+          xhr.onload = () => {
+            if (xhr.status >= 200 && xhr.status < 300) {
+              resolve();
+              return;
+            }
+            try {
+              const data = JSON.parse(xhr.responseText);
+              reject(new Error(data.error ?? "Fallo al subir blob cifrado."));
+            } catch {
+              reject(new Error("Fallo al subir blob cifrado."));
+            }
+          };
+          xhr.onerror = () => {
+            reject(new Error("Error de red al subir blob cifrado."));
+          };
+          xhr.onabort = () => {
+            reject(new Error("Subida cancelada."));
+          };
+          xhr.send(formData);
         });
-        if (!res.ok) {
-          const data = await res.json().catch(() => ({}));
-          throw new Error(data.error ?? "Fallo al subir blob cifrado.");
-        }
 
         const extMatch = file.name.match(/(\.[^.]+)$/);
         const now = new Date().toISOString();
@@ -2622,19 +2763,31 @@ export function CloudDashboard({
         {/* Shared Drives / CloudFace Datasets */}
         <div className="pt-4 mt-3 border-t border-[#23293B]/70 space-y-2">
           <div className="flex items-center justify-between px-2">
-            <span className="text-[11px] font-semibold uppercase tracking-wider text-[#64748B]">
-              Unidades
-            </span>
+            <button
+              type="button"
+              onClick={() => setUnitsExpanded((v) => !v)}
+              aria-expanded={unitsExpanded}
+              className="cf-press inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#64748B] hover:text-[#CBD5E1] cursor-pointer"
+            >
+              <ChevronDown
+                className={`w-3.5 h-3.5 transition-transform duration-200 ease-[cubic-bezier(0.23,1,0.32,1)] ${
+                  unitsExpanded ? "rotate-0" : "-rotate-90"
+                }`}
+              />
+              <span>Unidades</span>
+            </button>
             <div className="flex items-center gap-1">
               <button
                 type="button"
                 onClick={() => void refreshDatasets()}
                 title="Actualizar unidades"
                 aria-label="Actualizar unidades"
-                className="cf-press p-1 rounded-md text-[#64748B] hover:text-[#F1F5F9] hover:bg-[#151926] cursor-pointer"
+                className="cf-press cf-btn p-1 rounded-md text-[#64748B] hover:text-[#F1F5F9] hover:bg-[#151926] cursor-pointer"
               >
                 <RefreshCw
-                  className={`w-3 h-3 ${datasetsLoading ? "animate-spin" : ""}`}
+                  className={`w-3 h-3 ${
+                    datasetsLoading ? "animate-spin" : "cf-icon-motion cf-icon-spin"
+                  }`}
                 />
               </button>
               <button
@@ -2642,76 +2795,117 @@ export function CloudDashboard({
                 onClick={openCreateDatasetModal}
                 title="Crear nuevo Dataset"
                 aria-label="Crear nuevo Dataset"
-                className="cf-press inline-flex items-center gap-1 rounded-md bg-blue-600/15 hover:bg-blue-600/25 border border-blue-500/30 px-1.5 py-0.5 text-[11px] font-medium text-blue-300 cursor-pointer"
+                className="cf-press cf-btn inline-flex items-center gap-1 rounded-md bg-blue-600/15 hover:bg-blue-600/25 border border-blue-500/30 px-1.5 py-0.5 text-[11px] font-medium text-blue-300 cursor-pointer"
               >
-                <Plus className="w-3 h-3" />
+                <Plus className="w-3 h-3 cf-icon-motion cf-icon-pop" />
                 <span>Nuevo</span>
               </button>
             </div>
           </div>
 
-          <div className="space-y-1 max-h-52 overflow-y-auto pr-0.5">
-            {datasetsLoading && datasets.length === 0 ? (
-              <div className="px-3 py-2 text-xs text-[#64748B] flex items-center gap-2">
-                <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-400" />
-                <span>Cargando unidades...</span>
-              </div>
-            ) : datasets.length === 0 ? (
-              <p className="px-3 py-1.5 text-[11px] text-[#64748B]">
-                Sin unidades encontradas
-              </p>
-            ) : (
-              datasets.map((ds) => {
-                const isActive = ds.id === session.repoId;
-                const isUnlockedInMemory = unlockedRepoIds.includes(ds.id);
-                const isSwitching = switchingDatasetId === ds.id;
-                return (
-                  <button
-                    key={ds.id}
-                    type="button"
-                    disabled={isSwitching}
-                    onClick={() => void handleSelectDataset(ds)}
-                    title={`${ds.id} (${ds.private ? "Privado" : "Público"} · ${formatBytes(ds.usedBytes)})`}
-                    className={`cf-press w-full flex items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-xs cursor-pointer transition-colors ${
-                      isActive
-                        ? "bg-blue-600/15 border border-blue-500/30 text-[#F1F5F9]"
-                        : "border border-transparent text-[#94A3B8] hover:text-[#F1F5F9] hover:bg-[#151926]/80"
-                    }`}
-                  >
-                    <span className="flex items-center gap-2 min-w-0">
-                      {isSwitching ? (
-                        <Loader2 className="w-3.5 h-3.5 shrink-0 animate-spin text-blue-400" />
-                      ) : ds.private ? (
-                        <Lock
-                          className={`w-3.5 h-3.5 shrink-0 ${
-                            isActive ? "text-emerald-400" : "text-emerald-500/80"
+          <AnimatePresence initial={false}>
+            {unitsExpanded && (
+              <motion.div
+                key="sidebar-units-list"
+                initial={{ opacity: 0, height: 0 }}
+                animate={{ opacity: 1, height: "auto" }}
+                exit={{ opacity: 0, height: 0 }}
+                transition={{ duration: 0.2, ease: [0.23, 1, 0.32, 1] }}
+                className="overflow-hidden"
+              >
+                <div className="space-y-1 max-h-52 overflow-y-auto pr-0.5">
+                  {datasetsLoading && datasets.length === 0 ? (
+                    <div className="px-3 py-2 text-xs text-[#64748B] flex items-center gap-2">
+                      <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-400" />
+                      <span>Cargando unidades...</span>
+                    </div>
+                  ) : datasets.length === 0 ? (
+                    <p className="px-3 py-1.5 text-[11px] text-[#64748B]">
+                      Sin unidades encontradas
+                    </p>
+                  ) : (
+                    datasets.map((ds) => {
+                      const isActive = ds.id === session.repoId;
+                      const isUnlockedInMemory = unlockedRepoIds.includes(ds.id);
+                      const isSwitching = switchingDatasetId === ds.id;
+                      return (
+                        <div
+                          key={ds.id}
+                          className={`group flex items-center gap-1 rounded-xl border transition-colors ${
+                            isActive
+                              ? "bg-blue-600/15 border-blue-500/30 text-[#F1F5F9]"
+                              : "border-transparent text-[#94A3B8] hover:text-[#F1F5F9] hover:bg-[#151926]/80"
                           }`}
-                        />
-                      ) : (
-                        <Globe
-                          className={`w-3.5 h-3.5 shrink-0 ${
-                            isActive ? "text-amber-400" : "text-amber-500/80"
-                          }`}
-                        />
-                      )}
-                      <span className="truncate font-medium">{ds.name}</span>
-                    </span>
-                    <span className="flex items-center gap-1.5 shrink-0">
-                      {isUnlockedInMemory && !isActive && (
-                        <span
-                          title="Desbloqueada en esta sesión"
-                          className="w-1.5 h-1.5 rounded-full bg-emerald-400"
-                        />
-                      )}
-                      <span className="text-[10px] font-mono text-[#64748B] tabular-nums">
-                        {formatBytes(ds.usedBytes)}
-                      </span>
-                    </span>
-                  </button>
-                );
-              })
+                        >
+                          <button
+                            type="button"
+                            disabled={isSwitching}
+                            onClick={() => void handleSelectDataset(ds)}
+                            title={`${ds.id} (${ds.private ? "Privado" : "Público"} · ${formatBytes(ds.usedBytes)} · ${isUnlockedInMemory ? "Desbloqueada en memoria" : "Requiere desbloqueo"})`}
+                            className="cf-press flex-1 min-w-0 flex items-center justify-between gap-2 px-2.5 py-2 text-xs cursor-pointer text-left"
+                          >
+                            <span className="flex items-center gap-2 min-w-0">
+                              {isSwitching ? (
+                                <Loader2 className="w-3.5 h-3.5 shrink-0 animate-spin text-blue-400" />
+                              ) : ds.private ? (
+                                <Lock
+                                  className={`w-3.5 h-3.5 shrink-0 ${
+                                    isActive
+                                      ? "text-emerald-400"
+                                      : "text-emerald-500/80"
+                                  }`}
+                                />
+                              ) : (
+                                <Globe
+                                  className={`w-3.5 h-3.5 shrink-0 ${
+                                    isActive
+                                      ? "text-amber-400"
+                                      : "text-amber-500/80"
+                                  }`}
+                                />
+                              )}
+                              <span className="truncate font-medium">
+                                {ds.name}
+                              </span>
+                            </span>
+                            <span className="flex items-center gap-1.5 shrink-0">
+                              {isUnlockedInMemory ? (
+                                <span
+                                  title="Desbloqueada en memoria"
+                                  className="inline-flex items-center justify-center rounded-full bg-emerald-500/15 border border-emerald-500/30 p-0.5 text-emerald-400"
+                                >
+                                  <Unlock className="w-2.5 h-2.5" />
+                                </span>
+                              ) : (
+                                <span
+                                  title="Requiere desbloqueo"
+                                  className="inline-flex items-center justify-center rounded-full bg-[#1C2233] border border-[#23293B] p-0.5 text-[#64748B]"
+                                >
+                                  <KeyRound className="w-2.5 h-2.5" />
+                                </span>
+                              )}
+                              <span className="text-[10px] font-mono text-[#64748B] tabular-nums">
+                                {formatBytes(ds.usedBytes)}
+                              </span>
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => openDeleteDatasetModal(ds)}
+                            title={`Eliminar dataset ${ds.name}`}
+                            aria-label={`Eliminar dataset ${ds.name}`}
+                            className="cf-press shrink-0 mr-1.5 p-1 rounded-lg text-[#64748B] hover:text-red-400 hover:bg-red-500/15 opacity-70 sm:opacity-0 sm:group-hover:opacity-100 sm:focus-visible:opacity-100 transition-opacity cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+              </motion.div>
             )}
-          </div>
+          </AnimatePresence>
         </div>
       </nav>
 
@@ -2746,15 +2940,8 @@ export function CloudDashboard({
             </p>
             <p className="flex items-center gap-1.5 text-xs text-[#64748B]">
               <Database className="w-3 h-3 text-blue-400 shrink-0" />
-              <span>
-                {stats.activeCount} archivos · {formatBytes(stats.totalBytes)}
-              </span>
+              <span>{stats.activeCount} archivos</span>
             </p>
-            {hfStorage && (
-              <p className="text-[11px] text-[#64748B] tabular-nums">
-                En HF: {formatBytes(hfStorage.activeRepoUsedBytes)} ocupados
-              </p>
-            )}
           </div>
 
           <div
@@ -3931,7 +4118,16 @@ export function CloudDashboard({
             >
               <div className="flex items-center justify-between text-xs font-medium text-[#F1F5F9]">
                 <span className="flex items-center gap-2">
-                  <ShieldCheck className="w-4 h-4 text-blue-400" />
+                  {uploadTasks.some(
+                    (t) =>
+                      t.stage === "encrypting" ||
+                      t.stage === "uploading" ||
+                      t.stage === "syncing"
+                  ) ? (
+                    <Loader2 className="w-4 h-4 text-blue-400 animate-spin" />
+                  ) : (
+                    <ShieldCheck className="w-4 h-4 text-blue-400" />
+                  )}
                   <span>Cola de cifrado y subida</span>
                 </span>
                 <span className="rounded-full bg-[#090B10] px-2 py-0.5 text-[11px] font-mono text-[#94A3B8]">
@@ -3950,11 +4146,11 @@ export function CloudDashboard({
                       className="space-y-1.5"
                     >
                       <div className="flex items-center justify-between gap-2 text-xs">
-                        <span className="text-[#CBD5E1] truncate max-w-[170px]">
+                        <span className="text-[#CBD5E1] truncate max-w-[155px]">
                           {task.fileName}
                         </span>
                         <span
-                          className={`inline-flex items-center gap-1 text-[11px] font-medium ${
+                          className={`inline-flex items-center gap-1.5 text-[11px] font-medium tabular-nums ${
                             task.stage === "error"
                               ? "text-red-400"
                               : task.stage === "done"
@@ -3962,11 +4158,19 @@ export function CloudDashboard({
                                 : "text-blue-300"
                           }`}
                         >
+                          {(task.stage === "encrypting" ||
+                            task.stage === "uploading" ||
+                            task.stage === "syncing") && (
+                            <Loader2 className="w-3 h-3 animate-spin" />
+                          )}
                           {task.stage === "done" && (
                             <CheckCircle2 className="w-3 h-3" />
                           )}
-                          {task.stage === "encrypting" && "Cifrando..."}
-                          {task.stage === "uploading" && "Subiendo..."}
+                          {task.stage === "encrypting" &&
+                            `Cifrando... ${task.progress}%`}
+                          {task.stage === "uploading" &&
+                            `Subiendo... ${task.progress}%`}
+                          {task.stage === "syncing" && "Sincronizando..."}
                           {task.stage === "done" && "Listo"}
                           {task.stage === "error" && "Error"}
                         </span>
@@ -4757,6 +4961,157 @@ export function CloudDashboard({
                   </div>
                 </>
               )}
+            </motion.form>
+          </motion.div>
+        )}
+
+        {modal.type === "delete-dataset" && (
+          <motion.div
+            key="modal-delete-dataset"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.18, ease: [0.23, 1, 0.32, 1] }}
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-xs p-4"
+            onClick={() => {
+              if (!datasetBusy) {
+                setDatasetError(null);
+                setModal({ type: "none" });
+              }
+            }}
+          >
+            <motion.form
+              initial={{ opacity: 0, transform: "scale(0.96)" }}
+              animate={{ opacity: 1, transform: "scale(1)" }}
+              exit={{ opacity: 0, transform: "scale(0.96)" }}
+              transition={{ duration: 0.18, ease: [0.23, 1, 0.32, 1] }}
+              onClick={(e) => e.stopPropagation()}
+              onSubmit={handleDeleteDatasetSubmit}
+              className="w-full max-w-md rounded-2xl border border-red-500/30 bg-[#10131C] p-6 space-y-4 shadow-2xl"
+            >
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-8 h-8 rounded-lg bg-red-500/15 border border-red-500/30 flex items-center justify-center">
+                    <AlertTriangle className="w-4 h-4 text-red-400" />
+                  </div>
+                  <div className="min-w-0">
+                    <h3 className="text-base font-medium text-[#F1F5F9]">
+                      Eliminar Dataset
+                    </h3>
+                    <p className="text-xs font-mono text-[#94A3B8] truncate">
+                      {modal.dataset.id}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={datasetBusy}
+                  onClick={() => setModal({ type: "none" })}
+                  className="p-1 text-[#64748B] hover:text-[#F1F5F9] cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="rounded-xl border border-red-500/25 bg-red-500/10 p-3 text-xs text-red-200 leading-relaxed">
+                Esta acción eliminará el repositorio completo en Hugging Face
+                junto con todos sus archivos cifrados y no se puede deshacer.
+              </div>
+
+              <label className="flex items-start gap-2.5 text-xs text-[#CBD5E1] cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={deleteDatasetConfirmChecked}
+                  onChange={(e) => {
+                    setDeleteDatasetConfirmChecked(e.target.checked);
+                    if (datasetError) setDatasetError(null);
+                  }}
+                  className="mt-0.5 h-4 w-4 rounded border-[#334155] bg-[#090B10] accent-red-500 cursor-pointer"
+                />
+                <span>
+                  Confirmo que deseo eliminar permanentemente{" "}
+                  <strong className="font-mono text-[#F1F5F9]">
+                    {modal.dataset.name}
+                  </strong>
+                  .
+                </span>
+              </label>
+
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="delete-dataset-password"
+                  className="block text-xs font-medium text-[#CBD5E1]"
+                >
+                  Contraseña maestra de esta unidad
+                </label>
+                <div className="relative">
+                  <input
+                    id="delete-dataset-password"
+                    type={datasetShowPassword ? "text" : "password"}
+                    value={datasetPassword}
+                    onChange={(e) => {
+                      setDatasetPassword(e.target.value);
+                      if (datasetError) setDatasetError(null);
+                    }}
+                    placeholder="••••••••••••••••"
+                    autoComplete="current-password"
+                    required
+                    className="w-full rounded-xl border border-[#23293B] bg-[#090B10] px-3.5 py-2.5 pr-10 text-sm text-[#F1F5F9] placeholder:text-[#475569] focus:border-red-500 focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setDatasetShowPassword((v) => !v)}
+                    aria-label={
+                      datasetShowPassword
+                        ? "Ocultar contraseña"
+                        : "Mostrar contraseña"
+                    }
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-[#64748B] hover:text-[#F1F5F9] cursor-pointer"
+                  >
+                    {datasetShowPassword ? (
+                      <EyeOff className="w-4 h-4" />
+                    ) : (
+                      <Eye className="w-4 h-4" />
+                    )}
+                  </button>
+                </div>
+              </div>
+
+              {datasetError && (
+                <p
+                  role="alert"
+                  className="rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-300"
+                >
+                  {datasetError}
+                </p>
+              )}
+
+              <div className="flex justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  disabled={datasetBusy}
+                  onClick={() => setModal({ type: "none" })}
+                  className="cf-press rounded-xl border border-[#23293B] px-3.5 py-2 text-xs font-medium text-[#CBD5E1] hover:bg-[#151926] cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={
+                    datasetBusy ||
+                    !deleteDatasetConfirmChecked ||
+                    !datasetPassword
+                  }
+                  className="cf-press inline-flex items-center gap-2 rounded-xl bg-red-600 hover:bg-red-500 disabled:opacity-50 px-4 py-2 text-xs font-medium text-white cursor-pointer"
+                >
+                  {datasetBusy && (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  )}
+                  <span>
+                    {datasetBusy ? "Eliminando..." : "Eliminar permanentemente"}
+                  </span>
+                </button>
+              </div>
             </motion.form>
           </motion.div>
         )}
