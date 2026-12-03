@@ -20,7 +20,9 @@ const nextConfig: NextConfig = {
     // inyecta scripts inline de hidratación (self.__next_f.push) incompatibles con nonces dinámicos por request.
     const csp = [
       "default-src 'self'",
-      "script-src 'self' 'unsafe-inline'",
+      isProd
+        ? "script-src 'self' 'unsafe-inline'"
+        : "script-src 'self' 'unsafe-inline' 'unsafe-eval'",
       "style-src 'self' 'unsafe-inline'",
       "img-src 'self' data: blob:",
       "font-src 'self' data:",
