@@ -16,15 +16,17 @@ const nextConfig: NextConfig = {
   },
   async headers() {
     const isProd = process.env.NODE_ENV === "production";
+    // 'unsafe-inline' en script-src es necesario porque cacheComponents (PPR/shells estáticos)
+    // inyecta scripts inline de hidratación (self.__next_f.push) incompatibles con nonces dinámicos por request.
     const csp = [
       "default-src 'self'",
-      "script-src 'self' 'unsafe-inline' blob:",
+      "script-src 'self' 'unsafe-inline'",
       "style-src 'self' 'unsafe-inline'",
       "img-src 'self' data: blob:",
       "font-src 'self' data:",
       "media-src 'self' blob:",
       "worker-src 'self' blob:",
-      "frame-src 'self' blob:",
+      "frame-src 'self'",
       "connect-src 'self'",
       "object-src 'none'",
       "base-uri 'self'",

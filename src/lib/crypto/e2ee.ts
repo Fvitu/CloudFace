@@ -579,6 +579,11 @@ export async function decryptManifest(
     plainBytes = await decryptBytes(key, payload.subarray(8), aad);
     expectedSeq = seq;
   } else {
+    if (options?.minSeq !== undefined) {
+      throw new Error(
+        "Posible downgrade detectado: el índice de bóveda usa formato heredado sin número de secuencia (CFM2 requerido)."
+      );
+    }
     plainBytes = await decryptBytes(key, payload, MANIFEST_AAD);
   }
 

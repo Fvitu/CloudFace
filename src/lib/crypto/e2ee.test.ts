@@ -191,5 +191,15 @@ describe("CloudFace E2EE Web Crypto Engine", () => {
     await expect(
       decryptManifest(key, encManifest, { repoId: "user/vault-a", minSeq: 6 })
     ).rejects.toThrow();
+
+    // Downgrade attack: reject legacy v1 manifest when minSeq is already known
+    const v1Encrypted = await encryptBytes(
+      key,
+      new TextEncoder().encode(JSON.stringify(manifest)),
+      "CLOUDFACE_MANIFEST_V1"
+    );
+    await expect(
+      decryptManifest(key, v1Encrypted, { repoId: "user/vault-a", minSeq: 1 })
+    ).rejects.toThrow(/downgrade/i);
   });
 });

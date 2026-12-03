@@ -48,6 +48,10 @@ import {
 } from "@/lib/vault/types";
 import { getFriendlyErrorMessage } from "@/lib/errors";
 import { toast } from "@/lib/toast";
+import {
+  getStoredMinSeq,
+  recordVerifiedManifestSeq,
+} from "@/lib/vault/seq-store";
 import { CustomSelect } from "./CustomSelect";
 
 interface VaultSetupScreenProps {
@@ -447,9 +451,12 @@ export function VaultSetupScreen({
         const [key, encBytes] = await Promise.all([keyPromise, encPromise]);
         setUnlockStage("decrypting");
 
+        const storedMinSeq = getStoredMinSeq(session.repoId);
         const manifest = await decryptManifestOffMainThread(key, encBytes, {
           repoId: session.repoId,
+          minSeq: storedMinSeq,
         });
+        recordVerifiedManifestSeq(session.repoId, manifest.seq);
         remoteVaultEncRef.current = null;
         encPrefetchRef.current = null;
         setPassword("");
@@ -495,6 +502,8 @@ export function VaultSetupScreen({
         if (!res.ok) {
           throw new Error(data.error ?? "No se pudo inicializar la bóveda.");
         }
+
+        recordVerifiedManifestSeq(session.repoId, manifest.seq);
 
         setPassword("");
         setConfirmPassword("");

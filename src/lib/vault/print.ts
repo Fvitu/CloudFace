@@ -57,30 +57,18 @@ function escapeHtml(value: string): string {
 }
 
 /**
- * Prints an in-memory PDF document using a hidden iframe so all pages
- * render through the browser's native PDF print pipeline.
+ * Opens an in-memory PDF document in a new tab so the user can view or print
+ * it through the browser's native PDF pipeline without embedding blob: URLs in an iframe.
  */
 export function printPdfBytes(bytes: Uint8Array): void {
   const copy = new Uint8Array(bytes.byteLength);
   copy.set(bytes);
   const blob = new Blob([copy], { type: "application/pdf" });
   const url = URL.createObjectURL(blob);
-  const { iframe, scheduleCleanup } = createHiddenPrintFrame();
-
-  iframe.onload = () => {
-    window.setTimeout(() => {
-      try {
-        iframe.contentWindow?.focus();
-        iframe.contentWindow?.print();
-      } catch {
-        // Fallback if browser blocks iframe printing
-        window.open(url, "_blank", "noopener,noreferrer");
-      }
-    }, 150);
-  };
-
-  iframe.src = url;
-  scheduleCleanup(url);
+  window.open(url, "_blank", "noopener,noreferrer");
+  window.setTimeout(() => {
+    URL.revokeObjectURL(url);
+  }, 60_000);
 }
 
 /**

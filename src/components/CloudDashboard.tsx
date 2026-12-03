@@ -87,6 +87,11 @@ import {
   VaultHistoryState,
 } from "@/lib/vault/history";
 import { detectIsMac, formatShortcut } from "@/lib/vault/shortcuts";
+import {
+  clearStoredMinSeq,
+  getStoredMinSeq,
+  recordVerifiedManifestSeq,
+} from "@/lib/vault/seq-store";
 import { buildVaultUrl, parseVaultUrl } from "@/lib/vault/url-state";
 import {
   HfAccountStorageInfo,
@@ -632,6 +637,7 @@ export function CloudDashboard({
             const data = await res.json().catch(() => ({}));
             throw new Error(data.error ?? "No se pudo sincronizar la bóveda.");
           }
+          recordVerifiedManifestSeq(session.repoId, updated.seq);
         } catch (err) {
           manifestRef.current = previous;
           setManifest(previous);
@@ -727,10 +733,16 @@ export function CloudDashboard({
         throw new Error(data.error ?? "No se pudo leer la bóveda remota.");
       }
       const encBytes = new Uint8Array(await res.arrayBuffer());
+      const storedMinSeq = getStoredMinSeq(session.repoId);
+      const effectiveMinSeq =
+        storedMinSeq !== undefined
+          ? Math.max(manifestRef.current.seq ?? 0, storedMinSeq)
+          : manifestRef.current.seq;
       const decrypted = await decryptManifestOffMainThread(masterKey, encBytes, {
         repoId: session.repoId,
-        minSeq: manifestRef.current.seq,
+        minSeq: effectiveMinSeq,
       });
+      recordVerifiedManifestSeq(session.repoId, decrypted.seq);
       manifestRef.current = decrypted;
       setManifest(decrypted);
       onManifestChange(decrypted);
@@ -1082,6 +1094,7 @@ export function CloudDashboard({
           vaultData.error ?? "No se pudo inicializar la bóveda cifrada."
         );
       }
+      recordVerifiedManifestSeq(created.id, emptyManifest.seq);
 
       previewCache.clear();
       await onActivateVault({
@@ -1157,8 +1170,9 @@ export function CloudDashboard({
         const decryptedManifest = await decryptManifestOffMainThread(
           key,
           encBytes,
-          { repoId: target.id }
+          { repoId: target.id, minSeq: getStoredMinSeq(target.id) }
         );
+        recordVerifiedManifestSeq(target.id, decryptedManifest.seq);
 
         previewCache.clear();
         await onActivateVault({
@@ -1214,6 +1228,7 @@ export function CloudDashboard({
             data.error ?? "No se pudo inicializar la bóveda cifrada."
           );
         }
+        recordVerifiedManifestSeq(target.id, emptyManifest.seq);
 
         previewCache.clear();
         await onActivateVault({
@@ -1309,6 +1324,7 @@ export function CloudDashboard({
         const encBytes = new Uint8Array(await encRes.arrayBuffer());
         await decryptManifestOffMainThread(key, encBytes, {
           repoId: target.id,
+          minSeq: getStoredMinSeq(target.id),
         });
       }
 
@@ -1323,6 +1339,7 @@ export function CloudDashboard({
           delData.error ?? "No se pudo eliminar el dataset en Hugging Face."
         );
       }
+      clearStoredMinSeq(target.id);
 
       const remainingDatasets = datasets.filter((d) => d.id !== target.id);
       setDatasets(remainingDatasets);
