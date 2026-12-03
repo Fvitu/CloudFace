@@ -58,6 +58,7 @@ import {
   VaultMeta,
   ViewMode,
 } from "@/lib/vault/types";
+import { CustomSlider, CustomSwitch } from "./CustomControls";
 import { useSettings } from "./SettingsContext";
 import { useToast } from "./ToastProvider";
 
@@ -1170,14 +1171,14 @@ export function SettingsModal({
                           {settings.quotas.storageWarningThresholdPct}%
                         </span>
                       </label>
-                      <input
+                      <CustomSlider
                         id="quota-storage-threshold"
-                        type="range"
                         min={50}
                         max={99}
                         value={settings.quotas.storageWarningThresholdPct}
-                        onChange={(e) => {
-                          const val = Number(e.target.value);
+                        ariaLabel="Alerta de espacio"
+                        accent="blue"
+                        onChange={(val) => {
                           updateSettings((prev) => ({
                             ...prev,
                             quotas: {
@@ -1186,7 +1187,6 @@ export function SettingsModal({
                             },
                           }));
                         }}
-                        className="w-full accent-blue-500 cursor-pointer"
                       />
                       <p className="text-[11px] text-[#64748B]">
                         Marca en rojo la barra lateral al superar este porcentaje.
@@ -1203,14 +1203,14 @@ export function SettingsModal({
                           ≤ {settings.quotas.commitWarningRemaining}
                         </span>
                       </label>
-                      <input
+                      <CustomSlider
                         id="quota-commit-warning"
-                        type="range"
                         min={5}
                         max={64}
                         value={settings.quotas.commitWarningRemaining}
-                        onChange={(e) => {
-                          const val = Number(e.target.value);
+                        ariaLabel="Aviso commits por hora"
+                        accent="amber"
+                        onChange={(val) => {
                           updateSettings((prev) => ({
                             ...prev,
                             quotas: {
@@ -1219,7 +1219,6 @@ export function SettingsModal({
                             },
                           }));
                         }}
-                        className="w-full accent-amber-400 cursor-pointer"
                       />
                       <p className="text-[11px] text-[#64748B]">
                         Resalta en ámbar cuando queden pocos commits de 128/h.
@@ -1537,19 +1536,19 @@ export function SettingsModal({
                           </span>
                         </span>
                       </span>
-                      <input
-                        type="checkbox"
+                      <CustomSwitch
                         checked={settings.notifications.soundEnabled}
-                        onChange={(e) =>
+                        accent="emerald"
+                        ariaLabel="Efectos de sonido de interfaz"
+                        onChange={(checked) =>
                           updateSettings((prev) => ({
                             ...prev,
                             notifications: {
                               ...prev.notifications,
-                              soundEnabled: e.target.checked,
+                              soundEnabled: checked,
                             },
                           }))
                         }
-                        className="h-4 w-4 accent-blue-500 rounded cursor-pointer"
                       />
                     </label>
 
@@ -1565,19 +1564,19 @@ export function SettingsModal({
                           </span>
                         </span>
                       </span>
-                      <input
-                        type="checkbox"
+                      <CustomSwitch
                         checked={settings.notifications.confirmBeforeTrash}
-                        onChange={(e) =>
+                        accent="amber"
+                        ariaLabel="Confirmar antes de mover a la papelera"
+                        onChange={(checked) =>
                           updateSettings((prev) => ({
                             ...prev,
                             notifications: {
                               ...prev.notifications,
-                              confirmBeforeTrash: e.target.checked,
+                              confirmBeforeTrash: checked,
                             },
                           }))
                         }
-                        className="h-4 w-4 accent-blue-500 rounded cursor-pointer"
                       />
                     </label>
 
@@ -1593,19 +1592,19 @@ export function SettingsModal({
                           </span>
                         </span>
                       </span>
-                      <input
-                        type="checkbox"
+                      <CustomSwitch
                         checked={settings.notifications.confirmBeforeDisconnect}
-                        onChange={(e) =>
+                        accent="red"
+                        ariaLabel="Confirmar al salir de la cuenta"
+                        onChange={(checked) =>
                           updateSettings((prev) => ({
                             ...prev,
                             notifications: {
                               ...prev.notifications,
-                              confirmBeforeDisconnect: e.target.checked,
+                              confirmBeforeDisconnect: checked,
                             },
                           }))
                         }
-                        className="h-4 w-4 accent-blue-500 rounded cursor-pointer"
                       />
                     </label>
                   </div>

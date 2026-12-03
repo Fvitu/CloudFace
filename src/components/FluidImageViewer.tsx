@@ -8,6 +8,7 @@ import {
   useSpring,
 } from "motion/react";
 import { RotateCcw, ZoomIn, ZoomOut } from "lucide-react";
+import { CustomSlider } from "./CustomControls";
 
 interface FluidImageViewerProps {
   src: string;
@@ -286,14 +287,12 @@ export function FluidImageViewer({
           <ZoomOut className="w-3.5 h-3.5 cf-icon-motion cf-icon-pop" />
         </button>
 
-        <input
-          type="range"
+        <CustomSlider
           min={0.5}
           max={6}
           step={0.01}
           value={sliderValue}
-          onChange={(e) => {
-            const val = parseFloat(e.target.value);
+          onChange={(val) => {
             const ratio = val / targetZoomRef.current;
             applyTransform(
               val,
@@ -301,8 +300,8 @@ export function FluidImageViewer({
               val <= 1.01 ? 0 : targetPanRef.current.y * ratio
             );
           }}
-          aria-label="Nivel de zoom"
-          className="w-24 sm:w-32 accent-blue-500 cursor-pointer h-1.5 bg-[#23293B] rounded-lg"
+          ariaLabel="Nivel de zoom"
+          className="w-24 sm:w-32"
         />
 
         <span className="w-11 text-center font-mono text-[11px] text-[#CBD5E1] tabular-nums">
