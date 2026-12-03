@@ -317,7 +317,7 @@ export function FilePreviewThumbnailCard({
                 preload="metadata"
                 draggable={false}
                 onDragStart={(e) => e.preventDefault()}
-                className="w-full h-full object-cover select-none"
+                className="w-full h-full object-cover select-none transition-transform duration-300 ease-[cubic-bezier(0.23,1,0.32,1)] group-hover:scale-[1.04]"
               />
               <span className="absolute bottom-2 left-2 inline-flex items-center gap-1 rounded-md bg-black/70 backdrop-blur-xs px-1.5 py-0.5 text-[10px] font-medium text-violet-300">
                 <Film className="w-3 h-3" />
@@ -344,7 +344,7 @@ export function FilePreviewThumbnailCard({
               </pre>
             </div>
           ) : category === "audio" ? (
-            <div className="w-full h-full flex flex-col items-center justify-center gap-2 bg-gradient-to-br from-pink-500/10 via-[#0D1017] to-violet-500/10">
+            <div className="w-full h-full flex flex-col items-center justify-center gap-2 bg-gradient-to-br from-pink-500/10 via-[#0D1017] to-violet-500/10 transition-transform duration-300 ease-[cubic-bezier(0.23,1,0.32,1)] group-hover:scale-[1.04]">
               <Music className="w-8 h-8 text-pink-400" />
               <div className="flex items-end gap-1 h-4">
                 {[40, 85, 60, 100, 50, 75, 45].map((h, i) => (
@@ -357,7 +357,7 @@ export function FilePreviewThumbnailCard({
               </div>
             </div>
           ) : (
-            <div className="w-full h-full flex flex-col items-center justify-center gap-1.5 bg-[#0D1017]">
+            <div className="w-full h-full flex flex-col items-center justify-center gap-1.5 bg-[#0D1017] transition-transform duration-300 ease-[cubic-bezier(0.23,1,0.32,1)] group-hover:scale-[1.04]">
               <FileIcon
                 extension={file.extension}
                 mimeType={file.mimeType}
