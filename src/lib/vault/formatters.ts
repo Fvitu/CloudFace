@@ -272,3 +272,24 @@ export function getPasswordStrength(password: string): {
   };
   return { score: clamped, ...map[clamped] };
 }
+
+const PASSWORD_CHARSET =
+  "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!@#$%^&*()-_=+[]{}|;:,.<>?";
+
+/** Generates a cryptographically random password of the given length. */
+export function generateSecurePassword(length = 64): string {
+  const charsetLength = PASSWORD_CHARSET.length;
+  const maxValid = Math.floor(256 / charsetLength) * charsetLength;
+  const result: string[] = [];
+  const buf = new Uint8Array(length * 2);
+
+  while (result.length < length) {
+    crypto.getRandomValues(buf);
+    for (let i = 0; i < buf.length && result.length < length; i++) {
+      if (buf[i] < maxValid) {
+        result.push(PASSWORD_CHARSET[buf[i] % charsetLength]);
+      }
+    }
+  }
+  return result.join("");
+}

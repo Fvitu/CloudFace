@@ -40,6 +40,7 @@ import {
   Plus,
   Redo2,
   RefreshCw,
+  Sparkles,
   RotateCcw,
   Scissors,
   Search,
@@ -67,6 +68,7 @@ import {
   FOLDER_COLORS,
   formatBytes,
   formatRelativeDate,
+  generateSecurePassword,
   getPasswordStrength,
 } from "@/lib/vault/formatters";
 import {
@@ -4710,12 +4712,28 @@ export function CloudDashboard({
 
               <div className="space-y-3 pt-1 border-t border-[#23293B]/70">
                 <div className="space-y-1.5">
-                  <label
-                    htmlFor="new-dataset-password"
-                    className="block text-xs font-medium text-[#CBD5E1]"
-                  >
-                    Contraseña maestra E2EE
-                  </label>
+                  <div className="flex items-center justify-between gap-2">
+                    <label
+                      htmlFor="new-dataset-password"
+                      className="block text-xs font-medium text-[#CBD5E1]"
+                    >
+                      Contraseña maestra E2EE
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const generated = generateSecurePassword(64);
+                        setDatasetPassword(generated);
+                        setDatasetConfirmPassword(generated);
+                        setDatasetShowPassword(true);
+                        setDatasetError(null);
+                      }}
+                      className="inline-flex items-center gap-1 rounded-lg border border-blue-500/30 bg-blue-500/10 px-2 py-0.5 text-[11px] font-medium text-blue-300 hover:bg-blue-500/20 hover:text-blue-200 transition-colors cursor-pointer"
+                    >
+                      <Sparkles className="w-3 h-3" />
+                      <span>Generar (64)</span>
+                    </button>
+                  </div>
                   <div className="relative">
                     <input
                       id="new-dataset-password"
@@ -4887,14 +4905,32 @@ export function CloudDashboard({
               ) : (
                 <>
                   <div className="space-y-1.5">
-                    <label
-                      htmlFor="unlock-dataset-password"
-                      className="block text-xs font-medium text-[#CBD5E1]"
-                    >
-                      {unlockTargetMeta
-                        ? "Contraseña maestra de esta unidad"
-                        : "Crear contraseña maestra E2EE"}
-                    </label>
+                    <div className="flex items-center justify-between gap-2">
+                      <label
+                        htmlFor="unlock-dataset-password"
+                        className="block text-xs font-medium text-[#CBD5E1]"
+                      >
+                        {unlockTargetMeta
+                          ? "Contraseña maestra de esta unidad"
+                          : "Crear contraseña maestra E2EE"}
+                      </label>
+                      {!unlockTargetMeta && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const generated = generateSecurePassword(64);
+                            setDatasetPassword(generated);
+                            setDatasetConfirmPassword(generated);
+                            setDatasetShowPassword(true);
+                            setDatasetError(null);
+                          }}
+                          className="inline-flex items-center gap-1 rounded-lg border border-blue-500/30 bg-blue-500/10 px-2 py-0.5 text-[11px] font-medium text-blue-300 hover:bg-blue-500/20 hover:text-blue-200 transition-colors cursor-pointer"
+                        >
+                          <Sparkles className="w-3 h-3" />
+                          <span>Generar (64)</span>
+                        </button>
+                      )}
+                    </div>
                     <div className="relative">
                       <input
                         id="unlock-dataset-password"

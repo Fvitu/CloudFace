@@ -34,7 +34,10 @@ import {
   decryptManifestOffMainThread,
   encryptManifestOffMainThread,
 } from "@/lib/crypto/manifest-client";
-import { getPasswordStrength } from "@/lib/vault/formatters";
+import {
+  generateSecurePassword,
+  getPasswordStrength,
+} from "@/lib/vault/formatters";
 import {
   HfDatasetSummary,
   HfSessionInfo,
@@ -775,12 +778,30 @@ export function VaultSetupScreen({
                   </div>
 
                   <div className="space-y-1.5">
-                    <label
-                      htmlFor="master-password"
-                      className="block text-xs font-medium text-[#CBD5E1]"
-                    >
-                      Contraseña maestra (solo en tu navegador)
-                    </label>
+                    <div className="flex items-center justify-between gap-2">
+                      <label
+                        htmlFor="master-password"
+                        className="block text-xs font-medium text-[#CBD5E1]"
+                      >
+                        Contraseña maestra (solo en tu navegador)
+                      </label>
+                      {vaultExists === false && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const generated = generateSecurePassword(64);
+                            setPassword(generated);
+                            setConfirmPassword(generated);
+                            setShowPassword(true);
+                            setErrorMsg(null);
+                          }}
+                          className="inline-flex items-center gap-1 rounded-lg border border-blue-500/30 bg-blue-500/10 px-2 py-0.5 text-[11px] font-medium text-blue-300 hover:bg-blue-500/20 hover:text-blue-200 transition-colors cursor-pointer"
+                        >
+                          <Sparkles className="w-3 h-3" />
+                          <span>Generar (64)</span>
+                        </button>
+                      )}
+                    </div>
                     <div className="relative">
                       <input
                         id="master-password"
