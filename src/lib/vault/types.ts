@@ -55,17 +55,37 @@ export const VaultManifestSchema = z.object({
 
 export type VaultManifest = z.infer<typeof VaultManifestSchema>;
 
+export type RepoVisibility = "private" | "public";
+
+export interface HfDatasetSummary {
+  id: string;
+  name: string;
+  private: boolean;
+  usedBytes: number;
+  updatedAt?: string;
+}
+
 export interface HfSessionInfo {
   connected: boolean;
   username?: string;
   repoId?: string;
+  repoPrivate?: boolean;
 }
 
 export interface HfAccountStorageInfo {
-  privateUsedBytes: number;
+  activeRepoId: string;
+  activeRepoPrivate: boolean;
+  activeRepoUsedBytes: number;
+  usedBytes: number;
   quotaBytes: number;
-  isPro: boolean;
+  remainingBytes: number;
+  privateUsedBytes: number;
+  privateQuotaBytes: number;
   privateRepoCount: number;
+  publicUsedBytes: number;
+  publicQuotaBytes: number;
+  publicDatasetCount: number;
+  isPro: boolean;
   fetchedAt: string;
 }
 

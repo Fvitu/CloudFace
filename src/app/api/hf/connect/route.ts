@@ -6,6 +6,7 @@ import { setHfSessionCookie } from "@/lib/server/session";
 const ConnectSchema = z.object({
   token: z.string().min(10, "Token inválido"),
   repoName: z.string().min(1, "Nombre de repositorio requerido").max(96),
+  visibility: z.enum(["private", "public"]).optional(),
 });
 
 export async function POST(request: Request) {
@@ -19,11 +20,11 @@ export async function POST(request: Request) {
       );
     }
 
-    const { token, repoName } = parsed.data;
-    const { username, repoId, isNewRepo } = await verifyAndPrepareRepo(
-      token,
-      repoName
-    );
+    const { token, repoName, visibility } = parsed.data;
+    const { username, repoId, isNewRepo, isPrivate } =
+      await verifyAndPrepareRepo(token, repoName, {
+        isPrivate: visibility !== "public",
+      });
 
     await setHfSessionCookie({
       token: token.trim(),
@@ -37,6 +38,7 @@ export async function POST(request: Request) {
       username,
       repoId,
       isNewRepo,
+      repoPrivate: isPrivate,
     });
   } catch (err: unknown) {
     const message =

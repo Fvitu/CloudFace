@@ -1,12 +1,18 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { MotionConfig, motion } from "motion/react";
 import { Cloud } from "lucide-react";
 import { HfSessionInfo, VaultManifest, VaultMeta } from "@/lib/vault/types";
 import { CloudDashboard } from "./CloudDashboard";
 import { ToastProvider } from "./ToastProvider";
 import { VaultSetupScreen } from "./VaultSetupScreen";
+
+interface UnlockedVaultRecord {
+  key: CryptoKey;
+  meta: VaultMeta;
+  manifest: VaultManifest;
+}
 
 type AppState =
   | { status: "booting" }
@@ -21,6 +27,12 @@ type AppState =
 
 function CloudFaceShell() {
   const [state, setState] = useState<AppState>({ status: "booting" });
+  const unlockedVaultsRef = useRef<Map<string, UnlockedVaultRecord>>(new Map());
+  const [unlockedRepoIds, setUnlockedRepoIds] = useState<string[]>([]);
+
+  const syncUnlockedIds = useCallback(() => {
+    setUnlockedRepoIds(Array.from(unlockedVaultsRef.current.keys()));
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -49,10 +61,116 @@ function CloudFaceShell() {
     };
   }, []);
 
-  async function handleDisconnect() {
+  const handleDisconnect = useCallback(async () => {
+    unlockedVaultsRef.current.clear();
+    syncUnlockedIds();
     await fetch("/api/hf/disconnect", { method: "POST" });
     setState({ status: "locked", session: { connected: false } });
-  }
+  }, [syncUnlockedIds]);
+
+  const handleLockVault = useCallback(() => {
+    unlockedVaultsRef.current.clear();
+    syncUnlockedIds();
+    setState((prev) =>
+      prev.status === "unlocked"
+        ? { status: "locked", session: prev.session }
+        : prev
+    );
+  }, [syncUnlockedIds]);
+
+  const handleManifestChange = useCallback(
+    (repoId: string, updatedManifest: VaultManifest) => {
+      const existing = unlockedVaultsRef.current.get(repoId);
+      if (existing) {
+        unlockedVaultsRef.current.set(repoId, {
+          ...existing,
+          manifest: updatedManifest,
+        });
+      }
+    },
+    []
+  );
+
+  const handleSwitchToUnlockedVault = useCallback(
+    async (repoId: string): Promise<boolean> => {
+      const cached = unlockedVaultsRef.current.get(repoId);
+      if (!cached) return false;
+
+      const res = await fetch("/api/hf/switch", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ repoId }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error ?? "No se pudo cambiar de dataset.");
+      }
+
+      if (typeof window !== "undefined" && window.location.pathname !== "/") {
+        window.history.replaceState(null, "", "/");
+      }
+
+      setState({
+        status: "unlocked",
+        session: {
+          connected: true,
+          username: data.username,
+          repoId: data.repoId,
+          repoPrivate: data.repoPrivate,
+        },
+        key: cached.key,
+        meta: cached.meta,
+        manifest: cached.manifest,
+      });
+      return true;
+    },
+    []
+  );
+
+  const handleActivateVault = useCallback(
+    async (payload: {
+      repoId: string;
+      repoPrivate?: boolean;
+      key: CryptoKey;
+      meta: VaultMeta;
+      manifest: VaultManifest;
+    }) => {
+      const res = await fetch("/api/hf/switch", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ repoId: payload.repoId }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error ?? "No se pudo activar el dataset.");
+      }
+
+      unlockedVaultsRef.current.set(data.repoId, {
+        key: payload.key,
+        meta: payload.meta,
+        manifest: payload.manifest,
+      });
+      syncUnlockedIds();
+
+      if (typeof window !== "undefined" && window.location.pathname !== "/") {
+        window.history.replaceState(null, "", "/");
+      }
+
+      setState({
+        status: "unlocked",
+        session: {
+          connected: true,
+          username: data.username,
+          repoId: data.repoId,
+          repoPrivate: data.repoPrivate ?? payload.repoPrivate,
+        },
+        key: payload.key,
+        meta: payload.meta,
+        manifest: payload.manifest,
+      });
+    },
+    [syncUnlockedIds]
+  );
 
   if (state.status === "booting") {
     return (
@@ -80,27 +198,42 @@ function CloudFaceShell() {
       <VaultSetupScreen
         session={state.session}
         onSessionChange={(session) => setState({ status: "locked", session })}
-        onUnlocked={({ key, meta, manifest }) =>
+        onUnlocked={({ key, meta, manifest }) => {
+          if (state.session.repoId) {
+            unlockedVaultsRef.current.set(state.session.repoId, {
+              key,
+              meta,
+              manifest,
+            });
+            syncUnlockedIds();
+          }
           setState({
             status: "unlocked",
             session: state.session,
             key,
             meta,
             manifest,
-          })
-        }
+          });
+        }}
       />
     );
   }
 
   return (
     <CloudDashboard
+      key={state.session.repoId ?? "default"}
       session={state.session}
       masterKey={state.key}
       initialManifest={state.manifest}
-      onLockVault={() =>
-        setState({ status: "locked", session: state.session })
-      }
+      unlockedRepoIds={unlockedRepoIds}
+      onManifestChange={(updated) => {
+        if (state.session.repoId) {
+          handleManifestChange(state.session.repoId, updated);
+        }
+      }}
+      onSwitchToUnlockedVault={handleSwitchToUnlockedVault}
+      onActivateVault={handleActivateVault}
+      onLockVault={handleLockVault}
       onDisconnect={handleDisconnect}
     />
   );

@@ -1,6 +1,10 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { downloadRepoFile, uploadRepoFiles } from "@/lib/server/hf-client";
+import {
+  downloadRepoFile,
+  uploadRepoFiles,
+  validateOwnedRepoId,
+} from "@/lib/server/hf-client";
 import { getHfSession } from "@/lib/server/session";
 import { VaultMetaSchema } from "@/lib/vault/types";
 
@@ -8,6 +12,7 @@ const PutVaultSchema = z.object({
   meta: VaultMetaSchema.optional(),
   vaultEncBase64: z.string().min(16),
   commitTitle: z.string().max(120).optional(),
+  repoId: z.string().max(160).optional(),
 });
 
 export async function GET(request: Request) {
@@ -16,13 +21,27 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: "No autenticado" }, { status: 401 });
   }
 
-  const part = new URL(request.url).searchParams.get("part");
+  const searchParams = new URL(request.url).searchParams;
+  const part = searchParams.get("part");
+  const requestedRepoId = searchParams.get("repoId");
+
+  let targetRepoId = session.repoId;
+  if (requestedRepoId) {
+    try {
+      targetRepoId = validateOwnedRepoId(session.username, requestedRepoId);
+    } catch (err: unknown) {
+      return NextResponse.json(
+        { error: err instanceof Error ? err.message : "Repositorio inválido" },
+        { status: 400 }
+      );
+    }
+  }
 
   try {
     if (part === "meta") {
       const metaBlob = await downloadRepoFile(
         session.token,
-        session.repoId,
+        targetRepoId,
         "vault.meta.json"
       );
 
@@ -51,7 +70,7 @@ export async function GET(request: Request) {
     if (part === "enc") {
       const encBlob = await downloadRepoFile(
         session.token,
-        session.repoId,
+        targetRepoId,
         "vault.enc"
       );
 
@@ -73,8 +92,8 @@ export async function GET(request: Request) {
     }
 
     const [metaBlob, encBlob] = await Promise.all([
-      downloadRepoFile(session.token, session.repoId, "vault.meta.json"),
-      downloadRepoFile(session.token, session.repoId, "vault.enc"),
+      downloadRepoFile(session.token, targetRepoId, "vault.meta.json"),
+      downloadRepoFile(session.token, targetRepoId, "vault.enc"),
     ]);
 
     if (!metaBlob || !encBlob) {
@@ -120,12 +139,18 @@ export async function PUT(request: Request) {
     let encBlobToUpload: Blob;
     let parsedMeta: z.infer<typeof VaultMetaSchema> | undefined;
     let commitTitle: string | undefined;
+    let targetRepoId = session.repoId;
 
     if (contentType.includes("multipart/form-data")) {
       const formData = await request.formData();
       const rawEnc = formData.get("vaultEnc");
       const rawMeta = formData.get("meta");
       const rawTitle = formData.get("commitTitle");
+      const rawRepoId = formData.get("repoId");
+
+      if (typeof rawRepoId === "string" && rawRepoId.trim().length > 0) {
+        targetRepoId = validateOwnedRepoId(session.username, rawRepoId);
+      }
 
       if (!(rawEnc instanceof Blob) || rawEnc.size < 12) {
         return NextResponse.json(
@@ -160,6 +185,12 @@ export async function PUT(request: Request) {
         );
       }
 
+      if (parsed.data.repoId) {
+        targetRepoId = validateOwnedRepoId(
+          session.username,
+          parsed.data.repoId
+        );
+      }
       parsedMeta = parsed.data.meta;
       commitTitle = parsed.data.commitTitle;
       const encBytes = Buffer.from(parsed.data.vaultEncBase64, "base64");
@@ -186,7 +217,7 @@ export async function PUT(request: Request) {
 
     await uploadRepoFiles(
       session.token,
-      session.repoId,
+      targetRepoId,
       files,
       commitTitle ?? "CloudFace: sync encrypted vault"
     );

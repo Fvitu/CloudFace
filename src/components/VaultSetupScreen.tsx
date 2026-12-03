@@ -11,9 +11,11 @@ import { AnimatePresence, motion } from "motion/react";
 import {
   ArrowRight,
   Cloud,
+  Database,
   ExternalLink,
   Eye,
   EyeOff,
+  Globe,
   KeyRound,
   Lock,
   LogOut,
@@ -33,7 +35,13 @@ import {
   encryptManifestOffMainThread,
 } from "@/lib/crypto/manifest-client";
 import { getPasswordStrength } from "@/lib/vault/formatters";
-import { HfSessionInfo, VaultManifest, VaultMeta } from "@/lib/vault/types";
+import {
+  HfDatasetSummary,
+  HfSessionInfo,
+  RepoVisibility,
+  VaultManifest,
+  VaultMeta,
+} from "@/lib/vault/types";
 import { useToast } from "./ToastProvider";
 
 interface VaultSetupScreenProps {
@@ -144,9 +152,13 @@ export function VaultSetupScreen({
   const [token, setToken] = useState("");
   const [showToken, setShowToken] = useState(false);
   const [repoName, setRepoName] = useState("cloudface-vault");
+  const [repoVisibility, setRepoVisibility] =
+    useState<RepoVisibility>("private");
   const [connecting, setConnecting] = useState(false);
 
-  // Step 2: E2EE Vault
+  // Step 2: E2EE Vault & dataset switcher
+  const [accountDatasets, setAccountDatasets] = useState<HfDatasetSummary[]>([]);
+  const [switchingRepo, setSwitchingRepo] = useState(false);
   const [checkingVault, setCheckingVault] = useState(false);
   const [vaultExists, setVaultExists] = useState<boolean | null>(null);
   const [remoteMeta, setRemoteMeta] = useState<VaultMeta | null>(null);
@@ -252,6 +264,55 @@ export function VaultSetupScreen({
     };
   }, [session.connected, session.repoId, startBackgroundEncPrefetch]);
 
+  useEffect(() => {
+    if (!session.connected) {
+      return;
+    }
+    let cancelled = false;
+    fetch("/api/hf/datasets", { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (!cancelled && data?.datasets && Array.isArray(data.datasets)) {
+          setAccountDatasets(data.datasets);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [session.connected, session.username]);
+
+  async function handleSwitchDatasetOnLock(nextRepoId: string) {
+    if (!nextRepoId || nextRepoId === session.repoId || switchingRepo) return;
+    setSwitchingRepo(true);
+    setErrorMsg(null);
+    try {
+      const res = await fetch("/api/hf/switch", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ repoId: nextRepoId }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error ?? "No se pudo cambiar de dataset.");
+      }
+      setPassword("");
+      setConfirmPassword("");
+      onSessionChange({
+        connected: true,
+        username: data.username,
+        repoId: data.repoId,
+        repoPrivate: data.repoPrivate,
+      });
+    } catch (err: unknown) {
+      setErrorMsg(
+        err instanceof Error ? err.message : "No se pudo cambiar de dataset."
+      );
+    } finally {
+      setSwitchingRepo(false);
+    }
+  }
+
   async function handleConnectHf(e: React.FormEvent) {
     e.preventDefault();
     setErrorMsg(null);
@@ -261,7 +322,11 @@ export function VaultSetupScreen({
       const res = await fetch("/api/hf/connect", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ token, repoName }),
+        body: JSON.stringify({
+          token,
+          repoName,
+          visibility: repoVisibility,
+        }),
       });
       const data = await res.json();
       if (!res.ok) {
@@ -271,7 +336,9 @@ export function VaultSetupScreen({
       notify({
         type: "success",
         title: data.isNewRepo
-          ? "Repositorio privado creado"
+          ? data.repoPrivate === false
+            ? "Repositorio público creado"
+            : "Repositorio privado creado"
           : "Conectado a Hugging Face",
         description: `Repositorio activo: ${data.repoId}`,
       });
@@ -279,6 +346,7 @@ export function VaultSetupScreen({
         connected: true,
         username: data.username,
         repoId: data.repoId,
+        repoPrivate: data.repoPrivate,
       });
     } catch (err: unknown) {
       setErrorMsg(
@@ -302,6 +370,7 @@ export function VaultSetupScreen({
     setRemoteMeta(null);
     setDownloadProgress(null);
     setUnlockStage("idle");
+    setAccountDatasets([]);
     onSessionChange({ connected: false });
   }
 
@@ -563,7 +632,7 @@ export function VaultSetupScreen({
                   htmlFor="hf-repo"
                   className="block text-xs font-medium text-[#CBD5E1]"
                 >
-                  Nombre del repositorio (Dataset privado)
+                  Nombre del repositorio (Dataset)
                 </label>
                 <input
                   id="hf-repo"
@@ -574,9 +643,35 @@ export function VaultSetupScreen({
                   required
                   className="w-full rounded-xl border border-[#23293B] bg-[#090B10] px-3.5 py-2.5 text-sm font-mono text-[#F1F5F9] placeholder:text-[#475569] focus:border-blue-500 focus:outline-none transition-colors"
                 />
+                <div className="grid grid-cols-2 gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setRepoVisibility("private")}
+                    className={`cf-press flex items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium cursor-pointer ${
+                      repoVisibility === "private"
+                        ? "border-emerald-500/50 bg-emerald-500/10 text-emerald-300"
+                        : "border-[#23293B] bg-[#090B10] text-[#94A3B8] hover:text-[#F1F5F9]"
+                    }`}
+                  >
+                    <Lock className="w-3.5 h-3.5" />
+                    <span>Privado · 100 GB</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setRepoVisibility("public")}
+                    className={`cf-press flex items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium cursor-pointer ${
+                      repoVisibility === "public"
+                        ? "border-amber-500/50 bg-amber-500/10 text-amber-300"
+                        : "border-[#23293B] bg-[#090B10] text-[#94A3B8] hover:text-[#F1F5F9]"
+                    }`}
+                  >
+                    <Globe className="w-3.5 h-3.5" />
+                    <span>Público · 6.9 TB</span>
+                  </button>
+                </div>
                 <p className="text-xs text-[#64748B]">
                   Si no existe en tu cuenta, CloudFace lo creará automáticamente
-                  como privado.
+                  como {repoVisibility === "private" ? "privado" : "público"}.
                 </p>
               </div>
 
@@ -614,22 +709,44 @@ export function VaultSetupScreen({
               className="space-y-5"
             >
               {/* Connected Repo Banner */}
-              <div className="flex items-center justify-between rounded-xl border border-[#23293B] bg-[#151926] px-3.5 py-2.5">
-                <div className="min-w-0">
-                  <p className="text-xs text-[#94A3B8]">Repositorio conectado</p>
-                  <p className="text-sm font-mono text-[#F1F5F9] truncate">
-                    {session.repoId}
-                  </p>
+              <div className="rounded-xl border border-[#23293B] bg-[#151926] px-3.5 py-2.5 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="text-xs text-[#94A3B8]">
+                      Repositorio conectado
+                    </p>
+                    <p className="text-sm font-mono text-[#F1F5F9] truncate">
+                      {session.repoId}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleDisconnect}
+                    title="Cambiar cuenta o repositorio"
+                    className="cf-press cf-btn inline-flex items-center gap-1.5 rounded-lg border border-[#23293B] bg-[#10131C] hover:bg-[#1C2233] px-2.5 py-1.5 text-xs text-[#CBD5E1] cursor-pointer shrink-0"
+                  >
+                    <LogOut className="w-3.5 h-3.5 cf-icon-motion cf-icon-right" />
+                    <span>Salir</span>
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  onClick={handleDisconnect}
-                  title="Cambiar cuenta o repositorio"
-                  className="cf-press cf-btn inline-flex items-center gap-1.5 rounded-lg border border-[#23293B] bg-[#10131C] hover:bg-[#1C2233] px-2.5 py-1.5 text-xs text-[#CBD5E1] cursor-pointer shrink-0"
-                >
-                  <LogOut className="w-3.5 h-3.5 cf-icon-motion cf-icon-right" />
-                  <span>Salir</span>
-                </button>
+                {accountDatasets.length > 1 && (
+                  <div className="pt-2 border-t border-[#23293B]/70 flex items-center gap-2">
+                    <Database className="w-3.5 h-3.5 text-blue-400 shrink-0" />
+                    <select
+                      aria-label="Cambiar unidad CloudFace"
+                      value={session.repoId ?? ""}
+                      disabled={switchingRepo || unlocking}
+                      onChange={(e) => handleSwitchDatasetOnLock(e.target.value)}
+                      className="w-full rounded-lg border border-[#23293B] bg-[#090B10] px-2.5 py-1.5 text-xs font-mono text-[#CBD5E1] focus:border-blue-500 focus:outline-none cursor-pointer"
+                    >
+                      {accountDatasets.map((ds) => (
+                        <option key={ds.id} value={ds.id}>
+                          {ds.name} ({ds.private ? "Privado" : "Público"})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
               </div>
 
               {checkingVault ? (

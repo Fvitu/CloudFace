@@ -12,7 +12,11 @@ export async function GET() {
   }
 
   try {
-    const storage = await getHfAccountStorage(session.token, session.username);
+    const storage = await getHfAccountStorage(
+      session.token,
+      session.username,
+      session.repoId
+    );
     return NextResponse.json(storage, {
       headers: { "Cache-Control": "no-store" },
     });

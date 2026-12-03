@@ -2,16 +2,51 @@ import {
   createRepo,
   deleteFiles,
   downloadFile,
+  fileExists,
   repoExists,
   uploadFiles,
   whoAmI,
 } from "@huggingface/hub";
-import { REPO_NAME_REGEX, type HfAccountStorageInfo } from "@/lib/vault/types";
+import {
+  REPO_NAME_REGEX,
+  type HfAccountStorageInfo,
+  type HfDatasetSummary,
+} from "@/lib/vault/types";
+
+export function validateOwnedRepoId(
+  username: string,
+  rawRepoName: string
+): string {
+  let repoSlug = rawRepoName.trim();
+  if (repoSlug.includes("/")) {
+    const parts = repoSlug.split("/");
+    if (parts.length !== 2 || parts[0] !== username || !parts[1]) {
+      throw new Error(
+        `El repositorio debe pertenecer a tu cuenta (${username}/${parts[1] ?? ""}).`
+      );
+    }
+    repoSlug = parts[1];
+  }
+
+  if (!REPO_NAME_REGEX.test(repoSlug)) {
+    throw new Error(
+      "Nombre de repositorio inválido. Usa solo letras, números, puntos, guiones o guiones bajos."
+    );
+  }
+
+  return `${username}/${repoSlug}`;
+}
 
 export async function verifyAndPrepareRepo(
   accessToken: string,
-  rawRepoName: string
-): Promise<{ username: string; repoId: string; isNewRepo: boolean }> {
+  rawRepoName: string,
+  options?: { isPrivate?: boolean }
+): Promise<{
+  username: string;
+  repoId: string;
+  isNewRepo: boolean;
+  isPrivate: boolean;
+}> {
   const trimmedToken = accessToken.trim();
   if (!trimmedToken.startsWith("hf_") || trimmedToken.length < 16) {
     throw new Error("El token de Hugging Face debe comenzar con 'hf_'.");
@@ -23,39 +58,30 @@ export async function verifyAndPrepareRepo(
     throw new Error("No se pudo obtener el nombre de usuario de Hugging Face.");
   }
 
-  let repoSlug = rawRepoName.trim();
-  if (repoSlug.includes("/")) {
-    const [owner, name] = repoSlug.split("/");
-    if (owner !== username || !name) {
-      throw new Error(
-        `El repositorio debe pertenecer a tu cuenta (${username}/${name ?? ""}).`
-      );
-    }
-    repoSlug = name;
-  }
-
-  if (!REPO_NAME_REGEX.test(repoSlug)) {
-    throw new Error(
-      "Nombre de repositorio inválido. Usa solo letras, números, puntos, guiones o guiones bajos."
-    );
-  }
-
-  const repoId = `${username}/${repoSlug}`;
+  const repoId = validateOwnedRepoId(username, rawRepoName);
   const repo = { type: "dataset" as const, name: repoId };
 
   const exists = await repoExists({ repo, accessToken: trimmedToken });
   let isNewRepo = false;
+  let isPrivate = options?.isPrivate ?? true;
 
   if (!exists) {
     await createRepo({
       repo,
       accessToken: trimmedToken,
-      private: true,
+      visibility: isPrivate ? "private" : "public",
     });
     isNewRepo = true;
+  } else {
+    const meta = await fetchRepoMeta(trimmedToken, "datasets", repoId).catch(
+      () => null
+    );
+    if (meta) {
+      isPrivate = meta.private;
+    }
   }
 
-  return { username, repoId, isNewRepo };
+  return { username, repoId, isNewRepo, isPrivate };
 }
 
 export async function downloadRepoFile(
@@ -114,12 +140,16 @@ export async function deleteRepoFiles(
 
 export const HF_FREE_PRIVATE_QUOTA_BYTES = 100 * 1024 * 1024 * 1024; // 100 GiB
 export const HF_PRO_PRIVATE_QUOTA_BYTES = 1024 * 1024 * 1024 * 1024; // 1 TiB
+export const HF_PUBLIC_QUOTA_BYTES = Math.round(
+  6.9 * 1024 * 1024 * 1024 * 1024
+); // 6.9 TiB
 
 interface HfRepoListEntry {
   id?: unknown;
   private?: unknown;
   usedStorage?: unknown;
   mainSize?: unknown;
+  lastModified?: unknown;
 }
 
 export function parseNextLinkHeader(linkHeader: string | null): string | null {
@@ -165,6 +195,38 @@ export function sumPrivateRepoStorage(entries: HfRepoListEntry[]): {
   return { usedBytes, privateCount };
 }
 
+export async function fetchRepoMeta(
+  accessToken: string,
+  repoType: "datasets" | "models" | "spaces",
+  repoId: string
+): Promise<{ private: boolean; usedStorage: number }> {
+  const res = await fetch(
+    `https://huggingface.co/api/${repoType}/${repoId}?expand[]=private&expand[]=usedStorage`,
+    {
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+      },
+      cache: "no-store",
+      signal: AbortSignal.timeout(10_000),
+    }
+  );
+  if (!res.ok) {
+    throw new Error(`HF ${repoType} metadata error (${res.status})`);
+  }
+  const data: unknown = await res.json();
+  const obj =
+    data && typeof data === "object" ? (data as Record<string, unknown>) : {};
+  const isPrivate = obj.private === true;
+  const rawStorage = obj.usedStorage;
+  const usedStorage =
+    typeof rawStorage === "number" &&
+    Number.isFinite(rawStorage) &&
+    rawStorage > 0
+      ? rawStorage
+      : 0;
+  return { private: isPrivate, usedStorage };
+}
+
 async function fetchRepoUsedStorage(
   accessToken: string,
   repoType: "datasets" | "models" | "spaces",
@@ -195,16 +257,17 @@ async function fetchRepoUsedStorage(
   return 0;
 }
 
-async function fetchPrivateRepoStorageForType(
+async function listAuthorRepoEntries(
   accessToken: string,
   username: string,
-  repoType: "datasets" | "models" | "spaces"
-): Promise<{ usedBytes: number; privateCount: number }> {
+  repoType: "datasets" | "models" | "spaces",
+  extraParams = ""
+): Promise<HfRepoListEntry[]> {
   let nextUrl: string | null =
     `https://huggingface.co/api/${repoType}?author=${encodeURIComponent(username)}` +
-    `&expand[]=private&limit=1000`;
+    `&expand[]=private${extraParams}&limit=1000`;
 
-  const privateRepoIds: string[] = [];
+  const entries: HfRepoListEntry[] = [];
   const maxPages = 5;
 
   for (let page = 0; page < maxPages && nextUrl; page += 1) {
@@ -225,13 +288,22 @@ async function fetchPrivateRepoStorageForType(
       throw new Error(`HF ${repoType} API returned invalid payload`);
     }
 
-    for (const entry of data as HfRepoListEntry[]) {
-      if (entry?.private === true && typeof entry.id === "string" && entry.id) {
-        privateRepoIds.push(entry.id);
-      }
-    }
+    entries.push(...(data as HfRepoListEntry[]));
     nextUrl = parseNextLinkHeader(res.headers.get("link"));
   }
+
+  return entries;
+}
+
+async function fetchPrivateRepoStorageForType(
+  accessToken: string,
+  username: string,
+  repoType: "datasets" | "models" | "spaces"
+): Promise<{ usedBytes: number; privateCount: number }> {
+  const entries = await listAuthorRepoEntries(accessToken, username, repoType);
+  const privateRepoIds = entries
+    .filter((entry) => entry?.private === true && typeof entry.id === "string" && entry.id)
+    .map((entry) => entry.id as string);
 
   if (privateRepoIds.length === 0) {
     return { usedBytes: 0, privateCount: 0 };
@@ -245,52 +317,226 @@ async function fetchPrivateRepoStorageForType(
   return { usedBytes: totalUsedBytes, privateCount: privateRepoIds.length };
 }
 
-export async function getHfAccountStorage(
+async function fetchDatasetsStorageBreakdown(
   accessToken: string,
   username: string
+): Promise<{
+  privateUsedBytes: number;
+  privateCount: number;
+  publicUsedBytes: number;
+  publicCount: number;
+}> {
+  const entries = await listAuthorRepoEntries(accessToken, username, "datasets");
+  const privateIds: string[] = [];
+  const publicIds: string[] = [];
+
+  for (const entry of entries) {
+    if (typeof entry.id !== "string" || !entry.id) continue;
+    if (entry.private === true) {
+      privateIds.push(entry.id);
+    } else {
+      publicIds.push(entry.id);
+    }
+  }
+
+  const [privateSizes, publicSizes] = await Promise.all([
+    Promise.all(
+      privateIds.map((id) => fetchRepoUsedStorage(accessToken, "datasets", id))
+    ),
+    Promise.all(
+      publicIds.map((id) => fetchRepoUsedStorage(accessToken, "datasets", id))
+    ),
+  ]);
+
+  return {
+    privateUsedBytes: privateSizes.reduce((sum, s) => sum + s, 0),
+    privateCount: privateIds.length,
+    publicUsedBytes: publicSizes.reduce((sum, s) => sum + s, 0),
+    publicCount: publicIds.length,
+  };
+}
+
+export async function listCloudFaceDatasets(
+  accessToken: string,
+  username: string
+): Promise<HfDatasetSummary[]> {
+  const entries = await listAuthorRepoEntries(
+    accessToken,
+    username,
+    "datasets",
+    "&expand[]=lastModified"
+  );
+
+  const validEntries = entries.filter(
+    (entry): entry is HfRepoListEntry & { id: string } =>
+      typeof entry.id === "string" && entry.id.length > 0
+  );
+
+  const vaultChecks = await Promise.allSettled(
+    validEntries.map(async (entry) => {
+      const hasVault = await fileExists({
+        repo: { type: "dataset", name: entry.id },
+        path: "vault.meta.json",
+        accessToken,
+      });
+      if (!hasVault) return null;
+      const usedBytes = await fetchRepoUsedStorage(
+        accessToken,
+        "datasets",
+        entry.id
+      );
+      const slug = entry.id.includes("/")
+        ? entry.id.split("/").slice(1).join("/")
+        : entry.id;
+      const summary: HfDatasetSummary = {
+        id: entry.id,
+        name: slug,
+        private: entry.private === true,
+        usedBytes,
+        updatedAt:
+          typeof entry.lastModified === "string"
+            ? entry.lastModified
+            : undefined,
+      };
+      return summary;
+    })
+  );
+
+  const datasets: HfDatasetSummary[] = [];
+  for (const res of vaultChecks) {
+    if (res.status === "fulfilled" && res.value) {
+      datasets.push(res.value);
+    }
+  }
+
+  return datasets.sort((a, b) => {
+    const tA = a.updatedAt ? new Date(a.updatedAt).getTime() : 0;
+    const tB = b.updatedAt ? new Date(b.updatedAt).getTime() : 0;
+    return tB - tA;
+  });
+}
+
+export async function createUserDataset(
+  accessToken: string,
+  username: string,
+  rawName: string,
+  isPrivate: boolean
+): Promise<HfDatasetSummary> {
+  const repoId = validateOwnedRepoId(username, rawName);
+  const repo = { type: "dataset" as const, name: repoId };
+
+  const exists = await repoExists({ repo, accessToken });
+  if (exists) {
+    throw new Error(`Ya existe un dataset con el nombre ${repoId}.`);
+  }
+
+  await createRepo({
+    repo,
+    accessToken,
+    visibility: isPrivate ? "private" : "public",
+  });
+
+  const slug = repoId.split("/").slice(1).join("/");
+  return {
+    id: repoId,
+    name: slug,
+    private: isPrivate,
+    usedBytes: 0,
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+export async function getHfAccountStorage(
+  accessToken: string,
+  username: string,
+  activeRepoId?: string
 ): Promise<HfAccountStorageInfo> {
-  const [whoAmIResult, datasetsResult, modelsResult, spacesResult] =
-    await Promise.allSettled([
-      whoAmI({ accessToken }),
-      fetchPrivateRepoStorageForType(accessToken, username, "datasets"),
-      fetchPrivateRepoStorageForType(accessToken, username, "models"),
-      fetchPrivateRepoStorageForType(accessToken, username, "spaces"),
-    ]);
+  const [
+    whoAmIResult,
+    datasetsResult,
+    modelsResult,
+    spacesResult,
+    activeMetaResult,
+  ] = await Promise.allSettled([
+    whoAmI({ accessToken }),
+    fetchDatasetsStorageBreakdown(accessToken, username),
+    fetchPrivateRepoStorageForType(accessToken, username, "models"),
+    fetchPrivateRepoStorageForType(accessToken, username, "spaces"),
+    activeRepoId
+      ? fetchRepoMeta(accessToken, "datasets", activeRepoId)
+      : Promise.resolve(null),
+  ]);
 
   const isPro =
     whoAmIResult.status === "fulfilled" &&
     whoAmIResult.value.type === "user" &&
     whoAmIResult.value.isPro === true;
 
-  const repoResults = [datasetsResult, modelsResult, spacesResult];
-  const fulfilled = repoResults.filter(
-    (
-      r
-    ): r is PromiseFulfilledResult<{ usedBytes: number; privateCount: number }> =>
-      r.status === "fulfilled"
-  );
-
-  if (fulfilled.length === 0) {
+  if (
+    datasetsResult.status !== "fulfilled" &&
+    modelsResult.status !== "fulfilled" &&
+    spacesResult.status !== "fulfilled"
+  ) {
     throw new Error("No se pudo consultar el uso de espacio en Hugging Face.");
   }
 
-  const privateUsedBytes = fulfilled.reduce(
-    (sum, r) => sum + r.value.usedBytes,
-    0
-  );
-  const privateRepoCount = fulfilled.reduce(
-    (sum, r) => sum + r.value.privateCount,
-    0
-  );
-  const quotaBytes = isPro
+  const dsBreakdown =
+    datasetsResult.status === "fulfilled"
+      ? datasetsResult.value
+      : {
+          privateUsedBytes: 0,
+          privateCount: 0,
+          publicUsedBytes: 0,
+          publicCount: 0,
+        };
+  const modelsPrivate =
+    modelsResult.status === "fulfilled"
+      ? modelsResult.value
+      : { usedBytes: 0, privateCount: 0 };
+  const spacesPrivate =
+    spacesResult.status === "fulfilled"
+      ? spacesResult.value
+      : { usedBytes: 0, privateCount: 0 };
+
+  const privateUsedBytes =
+    dsBreakdown.privateUsedBytes +
+    modelsPrivate.usedBytes +
+    spacesPrivate.usedBytes;
+  const privateRepoCount =
+    dsBreakdown.privateCount +
+    modelsPrivate.privateCount +
+    spacesPrivate.privateCount;
+  const privateQuotaBytes = isPro
     ? HF_PRO_PRIVATE_QUOTA_BYTES
     : HF_FREE_PRIVATE_QUOTA_BYTES;
 
+  const publicUsedBytes = dsBreakdown.publicUsedBytes;
+  const publicDatasetCount = dsBreakdown.publicCount;
+  const publicQuotaBytes = HF_PUBLIC_QUOTA_BYTES;
+
+  const activeMeta =
+    activeMetaResult.status === "fulfilled" ? activeMetaResult.value : null;
+  const activeRepoPrivate = activeMeta ? activeMeta.private : true;
+  const activeRepoUsedBytes = activeMeta ? activeMeta.usedStorage : 0;
+
+  const usedBytes = activeRepoPrivate ? privateUsedBytes : publicUsedBytes;
+  const quotaBytes = activeRepoPrivate ? privateQuotaBytes : publicQuotaBytes;
+  const remainingBytes = Math.max(0, quotaBytes - usedBytes);
+
   return {
-    privateUsedBytes,
+    activeRepoId: activeRepoId ?? "",
+    activeRepoPrivate,
+    activeRepoUsedBytes,
+    usedBytes,
     quotaBytes,
-    isPro,
+    remainingBytes,
+    privateUsedBytes,
+    privateQuotaBytes,
     privateRepoCount,
+    publicUsedBytes,
+    publicQuotaBytes,
+    publicDatasetCount,
+    isPro,
     fetchedAt: new Date().toISOString(),
   };
 }

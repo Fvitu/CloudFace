@@ -1,0 +1,85 @@
+import { NextResponse } from "next/server";
+import { z } from "zod";
+import {
+  createUserDataset,
+  listCloudFaceDatasets,
+} from "@/lib/server/hf-client";
+import { getHfSession } from "@/lib/server/session";
+
+const CreateDatasetSchema = z.object({
+  name: z.string().min(1, "Nombre de dataset requerido").max(96),
+  visibility: z.enum(["private", "public"]).default("private"),
+});
+
+export async function GET() {
+  const session = await getHfSession();
+  if (!session) {
+    return NextResponse.json(
+      { error: "Sesión de Hugging Face no conectada." },
+      { status: 401, headers: { "Cache-Control": "no-store" } }
+    );
+  }
+
+  try {
+    const datasets = await listCloudFaceDatasets(
+      session.token,
+      session.username
+    );
+    return NextResponse.json(
+      {
+        datasets,
+        activeRepoId: session.repoId,
+      },
+      { headers: { "Cache-Control": "no-store" } }
+    );
+  } catch (err: unknown) {
+    const message =
+      err instanceof Error
+        ? err.message
+        : "No se pudieron listar los datasets de Hugging Face.";
+    return NextResponse.json(
+      { error: message },
+      { status: 502, headers: { "Cache-Control": "no-store" } }
+    );
+  }
+}
+
+export async function POST(request: Request) {
+  const session = await getHfSession();
+  if (!session) {
+    return NextResponse.json(
+      { error: "Sesión de Hugging Face no conectada." },
+      { status: 401, headers: { "Cache-Control": "no-store" } }
+    );
+  }
+
+  try {
+    const body = await request.json();
+    const parsed = CreateDatasetSchema.safeParse(body);
+    if (!parsed.success) {
+      return NextResponse.json(
+        { error: parsed.error.issues[0]?.message ?? "Datos inválidos" },
+        { status: 400 }
+      );
+    }
+
+    const { name, visibility } = parsed.data;
+    const dataset = await createUserDataset(
+      session.token,
+      session.username,
+      name,
+      visibility === "private"
+    );
+
+    return NextResponse.json(
+      { dataset },
+      { status: 201, headers: { "Cache-Control": "no-store" } }
+    );
+  } catch (err: unknown) {
+    const message =
+      err instanceof Error
+        ? err.message
+        : "No se pudo crear el dataset en Hugging Face.";
+    return NextResponse.json({ error: message }, { status: 400 });
+  }
+}
