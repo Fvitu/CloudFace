@@ -9,7 +9,6 @@ import {
   Film,
   Music,
   Pencil,
-  Zap,
 } from "lucide-react";
 import {
   formatBytes,
@@ -340,7 +339,7 @@ export function FilePreviewThumbnailCard({
             />
           ) : cached && category === "code" && cached.textSnippet !== undefined ? (
             <div className="w-full h-full p-3 bg-[#0B0E15] overflow-hidden flex flex-col justify-between">
-              <pre className="font-mono text-[10px] leading-[1.45] text-[#94A3B8] whitespace-pre-wrap break-all overflow-hidden line-clamp-6">
+              <pre className="font-mono text-[10px] leading-[1.45] text-[#94A3B8] whitespace-pre-wrap break-all overflow-hidden line-clamp-6 transition-transform duration-300 ease-[cubic-bezier(0.23,1,0.32,1)] group-hover:scale-[1.04]">
                 {cached.textSnippet || "(Archivo vacío)"}
               </pre>
             </div>
@@ -390,17 +389,6 @@ export function FilePreviewThumbnailCard({
         >
           <Check className="w-3 h-3" />
         </button>
-
-        {/* Memory Cache Indicator */}
-        {cached && (
-          <span
-            title="Guardado en caché en memoria (apertura instantánea)"
-            className="absolute top-2.5 left-2.5 inline-flex items-center gap-1 rounded-md bg-[#090B10]/75 backdrop-blur-xs border border-emerald-500/30 px-1.5 py-0.5 text-[10px] font-medium text-emerald-300 pointer-events-none"
-          >
-            <Zap className="w-2.5 h-2.5" />
-            <span>Caché</span>
-          </span>
-        )}
       </div>
 
       {/* Card Footer */}
