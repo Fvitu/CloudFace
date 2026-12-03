@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, type CSSProperties } from "react";
+import { useEffect, useState, type CSSProperties } from "react";
 import { Toaster } from "sonner";
 import { useOptionalSettings } from "./SettingsContext";
 import { setToastFilterMode } from "@/lib/toast";
@@ -19,15 +19,27 @@ export function SonnerToaster() {
   const toastMode = settingsCtx?.settings.notifications.toastMode ?? "all";
   const toastDurationMs =
     settingsCtx?.settings.notifications.toastDurationMs ?? 4200;
+  const [isCompactViewport, setIsCompactViewport] = useState(false);
 
   useEffect(() => {
     setToastFilterMode(toastMode);
   }, [toastMode]);
 
+  useEffect(() => {
+    const mediaQuery = window.matchMedia("(max-width: 1023px)");
+    const updateViewport = () => setIsCompactViewport(mediaQuery.matches);
+    updateViewport();
+    mediaQuery.addEventListener("change", updateViewport);
+    return () => mediaQuery.removeEventListener("change", updateViewport);
+  }, []);
+
   return (
     <Toaster
       theme="dark"
-      position="bottom-right"
+      position={isCompactViewport ? "top-right" : "bottom-right"}
+      swipeDirections={
+        isCompactViewport ? ["right", "top"] : ["right", "bottom"]
+      }
       closeButton
       duration={toastDurationMs}
       visibleToasts={4}
