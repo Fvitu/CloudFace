@@ -4295,23 +4295,37 @@ export function CloudDashboard({
               </h3>
 
               <div className="space-y-2">
-                <input
-                  ref={renameInputRef}
-                  type="text"
-                  value={folderNameInput}
-                  onChange={(e) => {
-                    setFolderNameInput(e.target.value);
-                    if (modalError) setModalError(null);
-                  }}
-                  placeholder="Nombre..."
-                  autoFocus
-                  required
-                  className={`w-full rounded-xl border bg-[#090B10] px-3.5 py-2.5 text-sm text-[#F1F5F9] focus:outline-none transition-colors ${
-                    modalError
-                      ? "border-red-500/70 focus:border-red-400"
-                      : "border-[#23293B] focus:border-blue-500"
-                  }`}
-                />
+                <div className="flex items-center gap-2.5">
+                  {(modal.type === "new-folder" ||
+                    (modal.type === "rename" && modal.kind === "folder")) && (
+                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#23293B] bg-[#090B10]">
+                      <Folder
+                        className="w-5 h-5"
+                        style={{
+                          color: folderColorInput,
+                          fill: `${folderColorInput}28`,
+                        }}
+                      />
+                    </div>
+                  )}
+                  <input
+                    ref={renameInputRef}
+                    type="text"
+                    value={folderNameInput}
+                    onChange={(e) => {
+                      setFolderNameInput(e.target.value);
+                      if (modalError) setModalError(null);
+                    }}
+                    placeholder="Nombre..."
+                    autoFocus
+                    required
+                    className={`w-full rounded-xl border bg-[#090B10] px-3.5 py-2.5 text-sm text-[#F1F5F9] focus:outline-none transition-colors ${
+                      modalError
+                        ? "border-red-500/70 focus:border-red-400"
+                        : "border-[#23293B] focus:border-blue-500"
+                    }`}
+                  />
+                </div>
                 {modalError && (
                   <p
                     role="alert"
