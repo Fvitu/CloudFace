@@ -57,14 +57,34 @@ export class DecryptedPreviewCache {
   private activeCount = 0;
   private queue: Array<() => void> = [];
 
-  private readonly maxEntries: number;
-  private readonly maxTotalBytes: number;
-  private readonly maxConcurrentLoads: number;
+  private maxEntries: number;
+  private maxTotalBytes: number;
+  private maxConcurrentLoads: number;
 
   constructor(config: PreviewCacheConfig = {}) {
     this.maxEntries = config.maxEntries ?? 80;
     this.maxTotalBytes = config.maxTotalBytes ?? 150 * 1024 * 1024; // 150 MiB
     this.maxConcurrentLoads = config.maxConcurrentLoads ?? 4;
+  }
+
+  get maxBytesLimit(): number {
+    return this.maxTotalBytes;
+  }
+
+  configure(config: PreviewCacheConfig): void {
+    if (typeof config.maxEntries === "number" && config.maxEntries > 0) {
+      this.maxEntries = config.maxEntries;
+    }
+    if (typeof config.maxTotalBytes === "number" && config.maxTotalBytes > 0) {
+      this.maxTotalBytes = config.maxTotalBytes;
+    }
+    if (
+      typeof config.maxConcurrentLoads === "number" &&
+      config.maxConcurrentLoads > 0
+    ) {
+      this.maxConcurrentLoads = config.maxConcurrentLoads;
+    }
+    this.evictIfNeeded("");
   }
 
   get size(): number {

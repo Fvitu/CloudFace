@@ -3,12 +3,17 @@ import {
   createUserDataset,
   deleteUserDataset,
   getHfAccountStorage,
+  getHfApiUsage,
   HF_FREE_PRIVATE_QUOTA_BYTES,
+  HF_HOURLY_COMMIT_LIMIT,
   HF_PRO_PRIVATE_QUOTA_BYTES,
   HF_PUBLIC_QUOTA_BYTES,
   listCloudFaceDatasets,
   parseNextLinkHeader,
+  parseRateLimitHeaders,
+  renameUserDataset,
   sumPrivateRepoStorage,
+  updateDatasetVisibility,
   validateOwnedRepoId,
 } from "./hf-client";
 
@@ -334,5 +339,138 @@ describe("deleteUserDataset", () => {
     await expect(
       deleteUserDataset("hf_testtoken123456", "alice", "bob/other-vault")
     ).rejects.toThrow("El repositorio debe pertenecer a tu cuenta");
+  });
+});
+
+describe("parseRateLimitHeaders", () => {
+  it("parses IETF RateLimit and RateLimit-Policy headers", () => {
+    const headers = new Headers({
+      RateLimit: '"api";r=412;t=180',
+      "RateLimit-Policy": '"api";q=500;w=300',
+    });
+    expect(parseRateLimitHeaders(headers)).toEqual({
+      name: "api",
+      remaining: 412,
+      limit: 500,
+      resetSeconds: 180,
+      windowSeconds: 300,
+    });
+  });
+
+  it("returns null when no rate limit headers exist", () => {
+    expect(parseRateLimitHeaders(new Headers())).toBeNull();
+  });
+});
+
+describe("renameUserDataset & updateDatasetVisibility", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("calls HF /api/repos/move for owned datasets", async () => {
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(new Response(JSON.stringify({ ok: true }), { status: 200 }));
+
+    const result = await renameUserDataset(
+      "hf_testtoken123456",
+      "alice",
+      "alice/old-name",
+      "new-name"
+    );
+
+    expect(result).toEqual({
+      fromRepoId: "alice/old-name",
+      toRepoId: "alice/new-name",
+      name: "new-name",
+    });
+    expect(fetchSpy).toHaveBeenCalledWith(
+      "https://huggingface.co/api/repos/move",
+      expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify({
+          fromRepo: "alice/old-name",
+          toRepo: "alice/new-name",
+          type: "dataset",
+        }),
+      })
+    );
+  });
+
+  it("updates dataset visibility via settings endpoint", async () => {
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(new Response(JSON.stringify({ ok: true }), { status: 200 }));
+
+    const result = await updateDatasetVisibility(
+      "hf_testtoken123456",
+      "alice",
+      "alice/my-vault",
+      false
+    );
+
+    expect(result).toEqual({ repoId: "alice/my-vault", private: false });
+    expect(fetchSpy).toHaveBeenCalledWith(
+      "https://huggingface.co/api/datasets/alice/my-vault/settings",
+      expect.objectContaining({
+        method: "PUT",
+        body: JSON.stringify({ private: false }),
+      })
+    );
+  });
+});
+
+describe("getHfApiUsage", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("counts commits within the last hour out of 128 and computes next slot release", async () => {
+    const nowMs = Date.parse("2026-12-03T15:00:00.000Z");
+    const commits = [
+      {
+        id: "aaaa111",
+        title: "CloudFace: add file",
+        date: "2026-12-03T14:50:00.000Z",
+        authors: [{ user: "alice" }],
+      },
+      {
+        id: "bbbb222",
+        title: "CloudFace: create folder",
+        date: "2026-12-03T14:15:00.000Z",
+        authors: [{ user: "alice" }],
+      },
+      {
+        id: "cccc333",
+        title: "CloudFace: older commit",
+        date: "2026-12-03T13:30:00.000Z",
+        authors: [{ user: "alice" }],
+      },
+    ];
+
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response(JSON.stringify(commits), {
+        status: 200,
+        headers: {
+          RateLimit: '"api";r=495;t=240',
+          "RateLimit-Policy": '"api";q=500;w=300',
+        },
+      })
+    );
+
+    const usage = await getHfApiUsage(
+      "hf_testtoken123456",
+      "alice",
+      "alice/my-vault",
+      nowMs
+    );
+
+    expect(usage.commitsLimitPerHour).toBe(HF_HOURLY_COMMIT_LIMIT);
+    expect(usage.commitsUsedLastHour).toBe(2);
+    expect(usage.commitsRemaining).toBe(126);
+    expect(usage.oldestCommitInWindowAt).toBe("2026-12-03T14:15:00.000Z");
+    expect(usage.nextSlotReleaseAt).toBe("2026-12-03T15:15:00.000Z");
+    expect(usage.recentCommits).toHaveLength(3);
+    expect(usage.apiRateLimit?.remaining).toBe(495);
   });
 });

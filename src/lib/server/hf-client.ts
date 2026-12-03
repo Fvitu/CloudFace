@@ -11,7 +11,10 @@ import {
 import {
   REPO_NAME_REGEX,
   type HfAccountStorageInfo,
+  type HfApiUsageInfo,
   type HfDatasetSummary,
+  type HfRateLimitBucket,
+  type HfRecentCommit,
 } from "@/lib/vault/types";
 
 export function validateOwnedRepoId(
@@ -552,5 +555,282 @@ export async function getHfAccountStorage(
     publicDatasetCount,
     isPro,
     fetchedAt: new Date().toISOString(),
+  };
+}
+
+export const HF_HOURLY_COMMIT_LIMIT = 128;
+
+export function parseRateLimitHeaders(
+  headers: Headers
+): HfRateLimitBucket | null {
+  const rateLimitRaw = headers.get("ratelimit");
+  const policyRaw = headers.get("ratelimit-policy");
+
+  if (rateLimitRaw) {
+    // Format: "api";r=498;t=295 (or similar key-value segments)
+    const segments = rateLimitRaw.split(";").map((s) => s.trim());
+    const nameMatch = segments[0]?.match(/^"([^"]+)"$/);
+    const name = nameMatch?.[1] ?? "api";
+    let remaining: number | null = null;
+    let resetSeconds: number | null = null;
+    for (const seg of segments.slice(1)) {
+      const [k, v] = seg.split("=");
+      if (k === "r" && v !== undefined) {
+        const num = Number(v);
+        if (Number.isFinite(num) && num >= 0) remaining = num;
+      } else if (k === "t" && v !== undefined) {
+        const num = Number(v);
+        if (Number.isFinite(num) && num >= 0) resetSeconds = num;
+      }
+    }
+
+    let limit: number | null = null;
+    let windowSeconds: number | null = null;
+    if (policyRaw) {
+      for (const seg of policyRaw.split(";").map((s) => s.trim()).slice(1)) {
+        const [k, v] = seg.split("=");
+        if (k === "q" && v !== undefined) {
+          const num = Number(v);
+          if (Number.isFinite(num) && num > 0) limit = num;
+        } else if (k === "w" && v !== undefined) {
+          const num = Number(v);
+          if (Number.isFinite(num) && num > 0) windowSeconds = num;
+        }
+      }
+    }
+
+    if (remaining !== null || limit !== null) {
+      return { name, remaining, limit, resetSeconds, windowSeconds };
+    }
+  }
+
+  const xRemaining = headers.get("x-ratelimit-remaining");
+  const xLimit = headers.get("x-ratelimit-limit");
+  const xReset = headers.get("x-ratelimit-reset");
+  if (xRemaining !== null || xLimit !== null) {
+    const remaining = xRemaining !== null ? Number(xRemaining) : null;
+    const limit = xLimit !== null ? Number(xLimit) : null;
+    const resetSeconds = xReset !== null ? Number(xReset) : null;
+    return {
+      name: "api",
+      remaining:
+        remaining !== null && Number.isFinite(remaining) ? remaining : null,
+      limit: limit !== null && Number.isFinite(limit) ? limit : null,
+      resetSeconds:
+        resetSeconds !== null && Number.isFinite(resetSeconds)
+          ? resetSeconds
+          : null,
+      windowSeconds: null,
+    };
+  }
+
+  return null;
+}
+
+async function readHfErrorMessage(
+  res: Response,
+  fallback: string
+): Promise<string> {
+  try {
+    const data = (await res.json()) as { error?: unknown; message?: unknown };
+    if (typeof data?.error === "string" && data.error.trim()) {
+      return data.error.trim();
+    }
+    if (typeof data?.message === "string" && data.message.trim()) {
+      return data.message.trim();
+    }
+  } catch {
+    // Ignore JSON parse failure
+  }
+  return `${fallback} (${res.status})`;
+}
+
+export async function renameUserDataset(
+  accessToken: string,
+  username: string,
+  rawFromRepoId: string,
+  rawNewName: string
+): Promise<{ fromRepoId: string; toRepoId: string; name: string }> {
+  const fromRepoId = validateOwnedRepoId(username, rawFromRepoId);
+  const toRepoId = validateOwnedRepoId(username, rawNewName);
+
+  if (fromRepoId === toRepoId) {
+    throw new Error("El nuevo nombre debe ser diferente al actual.");
+  }
+
+  const res = await fetch("https://huggingface.co/api/repos/move", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      fromRepo: fromRepoId,
+      toRepo: toRepoId,
+      type: "dataset",
+    }),
+    cache: "no-store",
+    signal: AbortSignal.timeout(15_000),
+  });
+
+  if (!res.ok) {
+    throw new Error(
+      await readHfErrorMessage(
+        res,
+        "No se pudo renombrar el repositorio en Hugging Face"
+      )
+    );
+  }
+
+  const slug = toRepoId.split("/").slice(1).join("/");
+  return { fromRepoId, toRepoId, name: slug };
+}
+
+export async function updateDatasetVisibility(
+  accessToken: string,
+  username: string,
+  rawRepoId: string,
+  isPrivate: boolean
+): Promise<{ repoId: string; private: boolean }> {
+  const repoId = validateOwnedRepoId(username, rawRepoId);
+  const res = await fetch(
+    `https://huggingface.co/api/datasets/${repoId}/settings`,
+    {
+      method: "PUT",
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ private: isPrivate }),
+      cache: "no-store",
+      signal: AbortSignal.timeout(12_000),
+    }
+  );
+
+  if (!res.ok) {
+    throw new Error(
+      await readHfErrorMessage(
+        res,
+        "No se pudo actualizar la visibilidad del dataset"
+      )
+    );
+  }
+
+  return { repoId, private: isPrivate };
+}
+
+interface HfCommitApiItem {
+  id?: unknown;
+  title?: unknown;
+  date?: unknown;
+  authors?: Array<{ user?: unknown }>;
+}
+
+export async function getHfApiUsage(
+  accessToken: string,
+  username: string,
+  rawRepoId: string,
+  nowMs = Date.now()
+): Promise<HfApiUsageInfo> {
+  const repoId = validateOwnedRepoId(username, rawRepoId);
+  const windowMs = 60 * 60 * 1000;
+  const cutoffMs = nowMs - windowMs;
+
+  let nextUrl: string | null =
+    `https://huggingface.co/api/datasets/${repoId}/commits/main?limit=100`;
+  const maxPages = 3;
+  const recentCommits: HfRecentCommit[] = [];
+  let commitsUsedLastHour = 0;
+  let oldestInWindowMs: number | null = null;
+  let apiRateLimit: HfRateLimitBucket | null = null;
+
+  for (let page = 0; page < maxPages && nextUrl; page += 1) {
+    const res = await fetch(nextUrl, {
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+      },
+      cache: "no-store",
+      signal: AbortSignal.timeout(10_000),
+    });
+
+    const parsedBucket = parseRateLimitHeaders(res.headers);
+    if (parsedBucket) {
+      apiRateLimit = parsedBucket;
+    }
+
+    if (res.status === 404) {
+      break;
+    }
+    if (!res.ok) {
+      throw new Error(
+        await readHfErrorMessage(
+          res,
+          "No se pudo consultar el historial de commits"
+        )
+      );
+    }
+
+    const payload: unknown = await res.json();
+    if (!Array.isArray(payload) || payload.length === 0) {
+      break;
+    }
+
+    let hitOlderThanWindow = false;
+    for (const rawItem of payload as HfCommitApiItem[]) {
+      const dateStr = typeof rawItem?.date === "string" ? rawItem.date : "";
+      const commitMs = Date.parse(dateStr);
+      const oid = typeof rawItem?.id === "string" ? rawItem.id : "";
+      const title =
+        typeof rawItem?.title === "string" ? rawItem.title : "Commit";
+      const author =
+        Array.isArray(rawItem?.authors) &&
+        typeof rawItem.authors[0]?.user === "string"
+          ? rawItem.authors[0].user
+          : undefined;
+
+      if (recentCommits.length < 10 && oid && dateStr) {
+        recentCommits.push({ oid, title, date: dateStr, author });
+      }
+
+      if (Number.isFinite(commitMs)) {
+        if (commitMs >= cutoffMs && commitMs <= nowMs + 60_000) {
+          commitsUsedLastHour += 1;
+          if (oldestInWindowMs === null || commitMs < oldestInWindowMs) {
+            oldestInWindowMs = commitMs;
+          }
+        } else if (commitMs < cutoffMs) {
+          hitOlderThanWindow = true;
+        }
+      }
+    }
+
+    if (hitOlderThanWindow) {
+      break;
+    }
+    nextUrl = parseNextLinkHeader(res.headers.get("link"));
+  }
+
+  const commitsRemaining = Math.max(
+    0,
+    HF_HOURLY_COMMIT_LIMIT - commitsUsedLastHour
+  );
+  const oldestCommitInWindowAt =
+    oldestInWindowMs !== null ? new Date(oldestInWindowMs).toISOString() : null;
+  const nextSlotReleaseAt =
+    oldestInWindowMs !== null
+      ? new Date(oldestInWindowMs + windowMs).toISOString()
+      : null;
+
+  return {
+    repoId,
+    commitsLimitPerHour: HF_HOURLY_COMMIT_LIMIT,
+    commitsUsedLastHour,
+    commitsRemaining,
+    windowMinutes: 60,
+    oldestCommitInWindowAt,
+    nextSlotReleaseAt,
+    recentCommits,
+    apiRateLimit,
+    fetchedAt: new Date(nowMs).toISOString(),
   };
 }

@@ -3,6 +3,7 @@
 import React, { createContext, useCallback, useContext, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { AlertCircle, CheckCircle2, Info, X } from "lucide-react";
+import { useOptionalSettings } from "./SettingsContext";
 
 type ToastType = "success" | "error" | "info";
 
@@ -29,6 +30,10 @@ export function useToast() {
 
 export function ToastProvider({ children }: { children: React.ReactNode }) {
   const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const settingsCtx = useOptionalSettings();
+  const toastMode = settingsCtx?.settings.notifications.toastMode ?? "all";
+  const toastDurationMs =
+    settingsCtx?.settings.notifications.toastDurationMs ?? 4200;
 
   const dismiss = useCallback((id: string) => {
     setToasts((prev) => prev.filter((t) => t.id !== id));
@@ -36,13 +41,16 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
 
   const notify = useCallback(
     ({ type, title, description }: Omit<ToastItem, "id">) => {
+      if (toastMode === "errors" && type !== "error") return;
+      if (toastMode === "important" && type === "info") return;
+
       const id = crypto.randomUUID();
       setToasts((prev) => [...prev.slice(-3), { id, type, title, description }]);
       setTimeout(() => {
         dismiss(id);
-      }, 4200);
+      }, toastDurationMs);
     },
-    [dismiss]
+    [dismiss, toastDurationMs, toastMode]
   );
 
   return (

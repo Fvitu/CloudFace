@@ -89,6 +89,34 @@ export interface HfAccountStorageInfo {
   fetchedAt: string;
 }
 
+export interface HfRecentCommit {
+  oid: string;
+  title: string;
+  date: string;
+  author?: string;
+}
+
+export interface HfRateLimitBucket {
+  name: string;
+  remaining: number | null;
+  limit: number | null;
+  resetSeconds: number | null;
+  windowSeconds: number | null;
+}
+
+export interface HfApiUsageInfo {
+  repoId: string;
+  commitsLimitPerHour: number;
+  commitsUsedLastHour: number;
+  commitsRemaining: number;
+  windowMinutes: number;
+  oldestCommitInWindowAt: string | null;
+  nextSlotReleaseAt: string | null;
+  recentCommits: HfRecentCommit[];
+  apiRateLimit: HfRateLimitBucket | null;
+  fetchedAt: string;
+}
+
 export type SortField = "name" | "updatedAt" | "size";
 export type SortDirection = "asc" | "desc";
 export type ViewMode = "grid" | "preview" | "list";

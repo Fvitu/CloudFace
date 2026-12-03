@@ -45,7 +45,7 @@ export async function GET(_request: Request, context: RouteContext) {
   }
 }
 
-export async function DELETE(_request: Request, context: RouteContext) {
+export async function DELETE(request: Request, context: RouteContext) {
   const session = await getHfSession();
   if (!session) {
     return NextResponse.json({ error: "No autenticado" }, { status: 401 });
@@ -56,12 +56,20 @@ export async function DELETE(_request: Request, context: RouteContext) {
     return NextResponse.json({ error: "blobId inválido" }, { status: 400 });
   }
 
+  const rawCommitTitle = new URL(request.url).searchParams.get("commitTitle");
+  const commitTitle =
+    rawCommitTitle &&
+    rawCommitTitle.trim().length > 0 &&
+    rawCommitTitle.trim().length <= 120
+      ? rawCommitTitle.trim()
+      : `CloudFace: delete encrypted blob ${blobId}`;
+
   try {
     await deleteRepoFiles(
       session.token,
       session.repoId,
       [`blobs/${blobId}.enc`],
-      `CloudFace: delete encrypted blob ${blobId}`
+      commitTitle
     );
     return NextResponse.json({ ok: true });
   } catch (err: unknown) {

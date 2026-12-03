@@ -6,6 +6,7 @@ import { UUID_REGEX } from "@/lib/vault/types";
 
 const BatchDeleteSchema = z.object({
   blobIds: z.array(z.string().regex(UUID_REGEX)).min(1).max(200),
+  commitTitle: z.string().trim().min(1).max(120).optional(),
 });
 
 export async function POST(request: Request) {
@@ -26,7 +27,8 @@ export async function POST(request: Request) {
       session.token,
       session.repoId,
       paths,
-      `CloudFace: delete ${paths.length} encrypted blob(s)`
+      parsed.data.commitTitle ??
+        `CloudFace: delete ${paths.length} encrypted blob(s)`
     );
 
     return NextResponse.json({ ok: true, deleted: paths.length });

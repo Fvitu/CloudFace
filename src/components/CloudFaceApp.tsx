@@ -5,10 +5,12 @@ import { MotionConfig, motion } from "motion/react";
 import { Cloud } from "lucide-react";
 import { HfSessionInfo, VaultManifest, VaultMeta } from "@/lib/vault/types";
 import { CloudDashboard } from "./CloudDashboard";
+import { SettingsProvider } from "./SettingsContext";
 import { ToastProvider } from "./ToastProvider";
 import { VaultSetupScreen } from "./VaultSetupScreen";
 
 interface UnlockedVaultRecord {
+  instanceId: string;
   key: CryptoKey;
   meta: VaultMeta;
   manifest: VaultManifest;
@@ -19,6 +21,7 @@ type AppState =
   | { status: "locked"; session: HfSessionInfo }
   | {
       status: "unlocked";
+      instanceId: string;
       session: HfSessionInfo;
       key: CryptoKey;
       meta: VaultMeta;
@@ -102,6 +105,7 @@ function CloudFaceShell() {
 
       setState({
         status: "unlocked",
+        instanceId: cached.instanceId,
         session: {
           connected: true,
           username: data.username,
@@ -224,7 +228,11 @@ function CloudFaceShell() {
         throw new Error(data.error ?? "No se pudo activar el dataset.");
       }
 
+      const instanceId =
+        unlockedVaultsRef.current.get(data.repoId)?.instanceId ??
+        crypto.randomUUID();
       unlockedVaultsRef.current.set(data.repoId, {
+        instanceId,
         key: payload.key,
         meta: payload.meta,
         manifest: payload.manifest,
@@ -237,6 +245,7 @@ function CloudFaceShell() {
 
       setState({
         status: "unlocked",
+        instanceId,
         session: {
           connected: true,
           username: data.username,
@@ -249,6 +258,48 @@ function CloudFaceShell() {
       });
     },
     [syncUnlockedIds]
+  );
+
+  const handleRepoRenamed = useCallback(
+    (oldRepoId: string, newRepoId: string) => {
+      const existing = unlockedVaultsRef.current.get(oldRepoId);
+      if (existing) {
+        unlockedVaultsRef.current.delete(oldRepoId);
+        unlockedVaultsRef.current.set(newRepoId, existing);
+        syncUnlockedIds();
+      }
+      setState((prev) => {
+        if (prev.status !== "unlocked" || prev.session.repoId !== oldRepoId) {
+          return prev;
+        }
+        return {
+          ...prev,
+          session: {
+            ...prev.session,
+            repoId: newRepoId,
+          },
+        };
+      });
+    },
+    [syncUnlockedIds]
+  );
+
+  const handleRepoVisibilityChanged = useCallback(
+    (repoId: string, isPrivate: boolean) => {
+      setState((prev) => {
+        if (prev.status !== "unlocked" || prev.session.repoId !== repoId) {
+          return prev;
+        }
+        return {
+          ...prev,
+          session: {
+            ...prev.session,
+            repoPrivate: isPrivate,
+          },
+        };
+      });
+    },
+    []
   );
 
   if (state.status === "booting") {
@@ -278,8 +329,10 @@ function CloudFaceShell() {
         session={state.session}
         onSessionChange={(session) => setState({ status: "locked", session })}
         onUnlocked={({ key, meta, manifest }) => {
+          const instanceId = crypto.randomUUID();
           if (state.session.repoId) {
             unlockedVaultsRef.current.set(state.session.repoId, {
+              instanceId,
               key,
               meta,
               manifest,
@@ -288,6 +341,7 @@ function CloudFaceShell() {
           }
           setState({
             status: "unlocked",
+            instanceId,
             session: state.session,
             key,
             meta,
@@ -300,9 +354,10 @@ function CloudFaceShell() {
 
   return (
     <CloudDashboard
-      key={state.session.repoId ?? "default"}
+      key={state.instanceId}
       session={state.session}
       masterKey={state.key}
+      vaultMeta={state.meta}
       initialManifest={state.manifest}
       unlockedRepoIds={unlockedRepoIds}
       onManifestChange={(updated) => {
@@ -312,6 +367,8 @@ function CloudFaceShell() {
       }}
       onSwitchToUnlockedVault={handleSwitchToUnlockedVault}
       onActivateVault={handleActivateVault}
+      onRepoRenamed={handleRepoRenamed}
+      onRepoVisibilityChanged={handleRepoVisibilityChanged}
       onVaultDeleted={handleVaultDeleted}
       onLockVault={handleLockVault}
       onDisconnect={handleDisconnect}
@@ -322,9 +379,11 @@ function CloudFaceShell() {
 export function CloudFaceApp() {
   return (
     <MotionConfig reducedMotion="user">
-      <ToastProvider>
-        <CloudFaceShell />
-      </ToastProvider>
+      <SettingsProvider>
+        <ToastProvider>
+          <CloudFaceShell />
+        </ToastProvider>
+      </SettingsProvider>
     </MotionConfig>
   );
 }

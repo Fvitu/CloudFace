@@ -4,8 +4,10 @@ import {
   createUserDataset,
   deleteUserDataset,
   listCloudFaceDatasets,
+  renameUserDataset,
+  updateDatasetVisibility,
 } from "@/lib/server/hf-client";
-import { getHfSession } from "@/lib/server/session";
+import { getHfSession, setHfSessionCookie } from "@/lib/server/session";
 
 const CreateDatasetSchema = z.object({
   name: z.string().min(1, "Nombre de dataset requerido").max(96),
@@ -15,6 +17,19 @@ const CreateDatasetSchema = z.object({
 const DeleteDatasetSchema = z.object({
   repoId: z.string().min(1, "Repositorio requerido").max(160),
 });
+
+const PatchDatasetSchema = z.discriminatedUnion("action", [
+  z.object({
+    action: z.literal("rename"),
+    repoId: z.string().min(1, "Repositorio requerido").max(160),
+    newName: z.string().min(1, "Nuevo nombre requerido").max(96),
+  }),
+  z.object({
+    action: z.literal("visibility"),
+    repoId: z.string().min(1, "Repositorio requerido").max(160),
+    visibility: z.enum(["private", "public"]),
+  }),
+]);
 
 export async function GET() {
   const session = await getHfSession();
@@ -123,6 +138,68 @@ export async function DELETE(request: Request) {
       err instanceof Error
         ? err.message
         : "No se pudo eliminar el dataset en Hugging Face.";
+    return NextResponse.json({ error: message }, { status: 400 });
+  }
+}
+
+export async function PATCH(request: Request) {
+  const session = await getHfSession();
+  if (!session) {
+    return NextResponse.json(
+      { error: "Sesión de Hugging Face no conectada." },
+      { status: 401, headers: { "Cache-Control": "no-store" } }
+    );
+  }
+
+  try {
+    const body = await request.json();
+    const parsed = PatchDatasetSchema.safeParse(body);
+    if (!parsed.success) {
+      return NextResponse.json(
+        { error: parsed.error.issues[0]?.message ?? "Datos inválidos" },
+        { status: 400 }
+      );
+    }
+
+    if (parsed.data.action === "rename") {
+      const result = await renameUserDataset(
+        session.token,
+        session.username,
+        parsed.data.repoId,
+        parsed.data.newName
+      );
+
+      if (result.fromRepoId === session.repoId) {
+        await setHfSessionCookie({
+          token: session.token,
+          username: session.username,
+          repoId: result.toRepoId,
+          iat: session.iat,
+        });
+      }
+
+      return NextResponse.json(
+        { ok: true, ...result },
+        { headers: { "Cache-Control": "no-store" } }
+      );
+    }
+
+    const result = await updateDatasetVisibility(
+      session.token,
+      session.username,
+      parsed.data.repoId,
+      parsed.data.visibility === "private"
+    );
+
+    return NextResponse.json(
+      { ok: true, ...result },
+      { headers: { "Cache-Control": "no-store" } }
+    );
+  } catch (err: unknown) {
+    const message =
+      err instanceof Error
+        ? err.message
+        : "No se pudo actualizar el dataset en Hugging Face.";
     return NextResponse.json({ error: message }, { status: 400 });
   }
 }

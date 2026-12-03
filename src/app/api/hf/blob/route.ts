@@ -13,6 +13,13 @@ export async function POST(request: Request) {
     const formData = await request.formData();
     const blobId = formData.get("blobId");
     const file = formData.get("file");
+    const rawCommitTitle = formData.get("commitTitle");
+    const commitTitle =
+      typeof rawCommitTitle === "string" &&
+      rawCommitTitle.trim().length > 0 &&
+      rawCommitTitle.trim().length <= 120
+        ? rawCommitTitle.trim()
+        : `CloudFace: upload encrypted blob ${blobId}`;
 
     if (typeof blobId !== "string" || !UUID_REGEX.test(blobId)) {
       return NextResponse.json({ error: "blobId inválido" }, { status: 400 });
@@ -30,7 +37,7 @@ export async function POST(request: Request) {
       session.token,
       session.repoId,
       [{ path: targetPath, content: file }],
-      `CloudFace: upload encrypted blob ${blobId}`
+      commitTitle
     );
 
     return NextResponse.json({ ok: true, blobId });

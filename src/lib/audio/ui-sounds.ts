@@ -1,7 +1,16 @@
 let sharedAudioCtx: AudioContext | null = null;
+let soundEnabled = true;
+
+export function setUiSoundEnabled(enabled: boolean): void {
+  soundEnabled = enabled;
+}
+
+export function isUiSoundEnabled(): boolean {
+  return soundEnabled;
+}
 
 function getAudioContext(): AudioContext | null {
-  if (typeof window === "undefined") return null;
+  if (!soundEnabled || typeof window === "undefined") return null;
   const AudioCtx =
     window.AudioContext ||
     (window as unknown as { webkitAudioContext?: typeof AudioContext })

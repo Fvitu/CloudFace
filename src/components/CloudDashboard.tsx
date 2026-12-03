@@ -33,13 +33,13 @@ import {
   List,
   Loader2,
   Lock,
-  LogOut,
   Menu,
   Palette,
   Pencil,
   Plus,
   Redo2,
   RefreshCw,
+  Settings,
   Sparkles,
   RotateCcw,
   Scissors,
@@ -109,6 +109,9 @@ import { FileIcon } from "./FileIcon";
 import { FilePreviewModal } from "./FilePreviewModal";
 import { FilePreviewThumbnailCard } from "./FilePreviewThumbnailCard";
 import { ShortcutsModal } from "./ShortcutsModal";
+import { SettingsModal } from "./SettingsModal";
+import { useSettings } from "./SettingsContext";
+import { formatCommitTitle } from "@/lib/vault/settings";
 import { StarButton } from "./StarButton";
 import { useToast } from "./ToastProvider";
 import {
@@ -123,6 +126,7 @@ import {
 interface CloudDashboardProps {
   session: HfSessionInfo;
   masterKey: CryptoKey;
+  vaultMeta?: VaultMeta;
   initialManifest: VaultManifest;
   unlockedRepoIds: string[];
   onManifestChange: (manifest: VaultManifest) => void;
@@ -134,6 +138,8 @@ interface CloudDashboardProps {
     meta: VaultMeta;
     manifest: VaultManifest;
   }) => Promise<void>;
+  onRepoRenamed: (oldRepoId: string, newRepoId: string) => void;
+  onRepoVisibilityChanged: (repoId: string, isPrivate: boolean) => void;
   onVaultDeleted: (deletedRepoId: string, fallbackRepoId?: string) => Promise<void>;
   onLockVault: (repoId?: string) => void;
   onDisconnect: () => void;
@@ -151,12 +157,17 @@ type ActiveModal =
     }
   | { type: "move"; items: Array<{ kind: "file" | "folder"; id: string }> }
   | {
+      type: "confirm-trash";
+      items: Array<{ kind: "file" | "folder"; id: string }>;
+    }
+  | {
       type: "confirm-permanent-delete";
       items: Array<{ kind: "file" | "folder"; id: string }>;
       isEmptyTrash?: boolean;
     }
   | { type: "preview"; file: VaultFile }
   | { type: "shortcuts" }
+  | { type: "settings" }
   | { type: "create-dataset" }
   | { type: "unlock-dataset"; dataset: HfDatasetSummary }
   | { type: "delete-dataset"; dataset: HfDatasetSummary };
@@ -197,16 +208,20 @@ const SORT_OPTIONS: CustomSelectOption<SortField>[] = [
 export function CloudDashboard({
   session,
   masterKey,
+  vaultMeta,
   initialManifest,
   unlockedRepoIds,
   onManifestChange,
   onSwitchToUnlockedVault,
   onActivateVault,
+  onRepoRenamed,
+  onRepoVisibilityChanged,
   onVaultDeleted,
   onLockVault,
   onDisconnect,
 }: CloudDashboardProps) {
   const { notify } = useToast();
+  const { settings } = useSettings();
   const [manifest, setManifest] = useState<VaultManifest>(initialManifest);
   const manifestRef = useRef<VaultManifest>(initialManifest);
   const persistQueueRef = useRef<Promise<void>>(Promise.resolve());
@@ -214,7 +229,18 @@ export function CloudDashboard({
   const historyRef = useRef<VaultHistoryState>(EMPTY_VAULT_HISTORY);
 
   // Shared in-memory decrypted file cache (cleared when locking/disconnecting)
-  const [previewCache] = useState(() => new DecryptedPreviewCache());
+  const [previewCache] = useState(
+    () =>
+      new DecryptedPreviewCache({
+        maxTotalBytes: settings.explorer.previewCacheMaxMb * 1024 * 1024,
+      })
+  );
+
+  useEffect(() => {
+    previewCache.configure({
+      maxTotalBytes: settings.explorer.previewCacheMaxMb * 1024 * 1024,
+    });
+  }, [previewCache, settings.explorer.previewCacheMaxMb]);
 
   const [initialRoute] = useState(() =>
     typeof window !== "undefined"
@@ -227,9 +253,15 @@ export function CloudDashboard({
   const [currentFolderId, setCurrentFolderId] = useState<string | null>(
     initialRoute.folderId
   );
-  const [viewMode, setViewMode] = useState<ViewMode>("grid");
-  const [sortField, setSortField] = useState<SortField>("updatedAt");
-  const [sortDir, setSortDir] = useState<SortDirection>("desc");
+  const [viewMode, setViewMode] = useState<ViewMode>(
+    () => settings.explorer.defaultViewMode
+  );
+  const [sortField, setSortField] = useState<SortField>(
+    () => settings.explorer.defaultSortField
+  );
+  const [sortDir, setSortDir] = useState<SortDirection>(
+    () => settings.explorer.defaultSortDir
+  );
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [clipboard, setClipboard] = useState<ClipboardState | null>(null);
@@ -569,7 +601,7 @@ export function CloudDashboard({
     try {
       await persistManifest(
         () => entry.before,
-        `CloudFace: undo ${entry.label}`
+        formatCommitTitle(settings, "undo", entry.label)
       );
       if (
         currentFolderId &&
@@ -589,7 +621,7 @@ export function CloudDashboard({
         description: err instanceof Error ? err.message : "Error de red.",
       });
     }
-  }, [currentFolderId, navigateTo, notify, persistManifest]);
+  }, [currentFolderId, navigateTo, notify, persistManifest, settings]);
 
   const handleRedo = useCallback(async () => {
     const prevHistory = historyRef.current;
@@ -604,7 +636,7 @@ export function CloudDashboard({
     try {
       await persistManifest(
         () => entry.after,
-        `CloudFace: redo ${entry.label}`
+        formatCommitTitle(settings, "redo", entry.label)
       );
       if (
         currentFolderId &&
@@ -624,7 +656,7 @@ export function CloudDashboard({
         description: err instanceof Error ? err.message : "Error de red.",
       });
     }
-  }, [currentFolderId, navigateTo, notify, persistManifest]);
+  }, [currentFolderId, navigateTo, notify, persistManifest, settings]);
 
   async function handleRefreshFromHf() {
     setSyncing(true);
@@ -770,7 +802,7 @@ export function CloudDashboard({
         ? 0
         : Math.min(100, Math.max(2, rawPercent));
 
-    if (rawPercent >= 85) {
+    if (rawPercent >= settings.quotas.storageWarningThresholdPct) {
       return {
         percentLabel,
         barWidth,
@@ -778,7 +810,7 @@ export function CloudDashboard({
         badgeClass: "text-red-400 bg-red-500/10 border-red-500/25",
       };
     }
-    if (rawPercent >= 60) {
+    if (rawPercent >= Math.max(40, settings.quotas.storageWarningThresholdPct - 25)) {
       return {
         percentLabel,
         barWidth,
@@ -792,7 +824,7 @@ export function CloudDashboard({
       barClass: "bg-emerald-500",
       badgeClass: "text-emerald-400 bg-emerald-500/10 border-emerald-500/20",
     };
-  }, [hfStorage]);
+  }, [hfStorage, settings.quotas.storageWarningThresholdPct]);
 
   const isActiveDatasetPrivate =
     hfStorage?.activeRepoPrivate ?? session.repoPrivate ?? true;
@@ -961,7 +993,7 @@ export function CloudDashboard({
       formData.append("repoId", created.id);
       formData.append(
         "commitTitle",
-        "CloudFace: initialize zero-knowledge vault"
+        formatCommitTitle(settings, "init_vault")
       );
 
       const vaultRes = await fetch("/api/hf/vault", {
@@ -1090,7 +1122,7 @@ export function CloudDashboard({
         formData.append("repoId", target.id);
         formData.append(
           "commitTitle",
-          "CloudFace: initialize zero-knowledge vault"
+          formatCommitTitle(settings, "init_vault")
         );
 
         const res = await fetch("/api/hf/vault", {
@@ -1511,6 +1543,10 @@ export function CloudDashboard({
           "file",
           new Blob([encCopy], { type: "application/octet-stream" })
         );
+        formData.append(
+          "commitTitle",
+          formatCommitTitle(settings, "upload_blob", blobId)
+        );
 
         await new Promise<void>((resolve, reject) => {
           const xhr = new XMLHttpRequest();
@@ -1597,7 +1633,11 @@ export function CloudDashboard({
             ...curr,
             files: [...curr.files, ...uploadedRecords],
           }),
-          `CloudFace: add ${uploadedRecords.length} encrypted file(s)`,
+          formatCommitTitle(
+            settings,
+            "add_files",
+            `${uploadedRecords.length} archivo(s)`
+          ),
           uploadedRecords.length === 1 ? "subir archivo" : "subir archivos"
         );
         highlightNewItem(uploadedRecords[uploadedRecords.length - 1].id);
@@ -1709,7 +1749,7 @@ export function CloudDashboard({
     try {
       await persistManifest(
         (curr) => ({ ...curr, folders: [...curr.folders, newFolder] }),
-        "CloudFace: create folder",
+        formatCommitTitle(settings, "create_folder"),
         "crear carpeta"
       );
       notify({ type: "success", title: "Carpeta creada", description: name });
@@ -1796,7 +1836,7 @@ export function CloudDashboard({
                   f.id === renameId ? { ...f, name, updatedAt: now } : f
                 ),
               },
-        "CloudFace: rename item",
+        formatCommitTitle(settings, "rename_item"),
         "renombrar"
       );
       notify({ type: "success", title: "Elemento actualizado" });
@@ -1832,7 +1872,7 @@ export function CloudDashboard({
                   f.id === id ? { ...f, starred: !f.starred } : f
                 ),
               },
-        "CloudFace: toggle star",
+        formatCommitTitle(settings, "toggle_star"),
         "favorito"
       );
     } catch (err: unknown) {
@@ -1844,7 +1884,7 @@ export function CloudDashboard({
     }
   }
 
-  async function handleTrashItems(
+  async function executeTrashItems(
     items: Array<{ kind: "file" | "folder"; id: string }>,
     trashed: boolean
   ) {
@@ -1872,7 +1912,10 @@ export function CloudDashboard({
             fileIds.has(f.id) ? { ...f, trashed } : f
           ),
         }),
-        trashed ? "CloudFace: move to trash" : "CloudFace: restore from trash",
+        formatCommitTitle(
+          settings,
+          trashed ? "trash_items" : "restore_items"
+        ),
         trashed ? "mover a papelera" : "restaurar"
       );
       notify({
@@ -1886,6 +1929,17 @@ export function CloudDashboard({
         description: err instanceof Error ? err.message : "Error de red.",
       });
     }
+  }
+
+  async function handleTrashItems(
+    items: Array<{ kind: "file" | "folder"; id: string }>,
+    trashed: boolean
+  ) {
+    if (trashed && settings.notifications.confirmBeforeTrash && items.length > 0) {
+      setModal({ type: "confirm-trash", items });
+      return;
+    }
+    await executeTrashItems(items, trashed);
   }
 
   function requestPermanentDelete(
@@ -1950,7 +2004,14 @@ export function CloudDashboard({
         const res = await fetch("/api/hf/blobs/delete", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ blobIds: blobIdsToDelete }),
+          body: JSON.stringify({
+            blobIds: blobIdsToDelete,
+            commitTitle: formatCommitTitle(
+              settings,
+              "delete_blobs",
+              `${blobIdsToDelete.length} blob(s)`
+            ),
+          }),
         });
         if (!res.ok) {
           const data = await res.json().catch(() => ({}));
@@ -1971,7 +2032,7 @@ export function CloudDashboard({
           folders: curr.folders.filter((f) => !allFolderIds.has(f.id)),
           files: curr.files.filter((f) => !fileIdsToDelete.has(f.id)),
         }),
-        "CloudFace: permanent delete"
+        formatCommitTitle(settings, "permanent_delete")
       );
       notify({
         type: "success",
@@ -2029,7 +2090,7 @@ export function CloudDashboard({
             fileIds.has(f.id) ? { ...f, folderId: targetId } : f
           ),
         }),
-        "CloudFace: move items",
+        formatCommitTitle(settings, "move_items"),
         "mover"
       );
       notify({ type: "success", title: "Elementos movidos" });
@@ -2331,7 +2392,11 @@ export function CloudDashboard({
 
     setSelectedIds(new Set(createdKeys));
     try {
-      await persistManifest(() => nextManifest, "CloudFace: copy items", "pegar");
+      await persistManifest(
+        () => nextManifest,
+        formatCommitTitle(settings, "copy_items"),
+        "pegar"
+      );
       notify({
         type: "success",
         title: `${createdKeys.length} elemento(s) pegado(s)`,
@@ -2374,7 +2439,7 @@ export function CloudDashboard({
             fileIds.has(f.id) ? { ...f, starred: nextStarred } : f
           ),
         }),
-        "CloudFace: toggle star",
+        formatCommitTitle(settings, "toggle_star"),
         "favorito"
       );
     } catch (err: unknown) {
@@ -3059,17 +3124,26 @@ export function CloudDashboard({
                   {formatBytes(hfStorage.quotaBytes)}
                 </p>
               )}
+              {hfStorage && settings.quotas.customVaultQuotaGb && (
+                <p className="text-[10px] text-blue-300/90 tabular-nums truncate">
+                  Cuota local: {formatBytes(hfStorage.activeRepoUsedBytes)} /{" "}
+                  {settings.quotas.customVaultQuotaGb} GB
+                </p>
+              )}
             </div>
           </div>
         </div>
 
         <button
           type="button"
-          onClick={handleDisconnectAll}
-          className="cf-press cf-btn w-full flex items-center justify-center gap-1.5 rounded-lg border border-[#23293B] bg-[#151926] hover:bg-red-500/15 hover:text-red-300 hover:border-red-500/30 px-2.5 py-1.5 text-xs font-medium text-[#94A3B8] cursor-pointer"
+          onClick={() => {
+            setMobileNavOpen(false);
+            setModal({ type: "settings" });
+          }}
+          className="cf-press cf-btn w-full flex items-center justify-center gap-1.5 rounded-lg border border-[#23293B] bg-[#151926] hover:bg-[#1C2233] hover:text-[#F1F5F9] hover:border-[#334155] px-2.5 py-2 text-xs font-medium text-[#CBD5E1] cursor-pointer"
         >
-          <LogOut className="w-3.5 h-3.5 cf-icon-motion cf-icon-right" />
-          <span>Salir</span>
+          <Settings className="w-3.5 h-3.5 cf-icon-motion cf-icon-spin text-blue-400" />
+          <span>Ajustes</span>
         </button>
       </div>
     </div>
@@ -4466,6 +4540,71 @@ export function CloudDashboard({
           </motion.div>
         )}
 
+        {modal.type === "confirm-trash" && (
+          <motion.div
+            key="modal-confirm-trash"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.18, ease: [0.23, 1, 0.32, 1] }}
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-xs p-4"
+            onClick={() => setModal({ type: "none" })}
+          >
+            <motion.div
+              role="alertdialog"
+              aria-modal="true"
+              aria-labelledby="confirm-trash-title"
+              initial={{ opacity: 0, transform: "scale(0.95) translateY(6px)" }}
+              animate={{ opacity: 1, transform: "scale(1) translateY(0px)" }}
+              exit={{ opacity: 0, transform: "scale(0.95) translateY(6px)" }}
+              transition={{ duration: 0.18, ease: [0.23, 1, 0.32, 1] }}
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-sm rounded-2xl border border-amber-500/30 bg-[#10131C] p-6 space-y-4 shadow-2xl"
+            >
+              <div className="flex items-start gap-3">
+                <div className="w-10 h-10 rounded-xl bg-amber-500/15 border border-amber-500/30 flex items-center justify-center shrink-0">
+                  <Trash2 className="w-5 h-5 text-amber-400" />
+                </div>
+                <div className="min-w-0 space-y-1">
+                  <h3
+                    id="confirm-trash-title"
+                    className="text-base font-medium text-[#F1F5F9]"
+                  >
+                    {modal.items.length === 1
+                      ? "¿Mover a la papelera?"
+                      : `¿Mover ${modal.items.length} elementos a la papelera?`}
+                  </h3>
+                  <p className="text-xs text-[#94A3B8] leading-relaxed">
+                    Podrás restaurarlos más tarde desde la sección Papelera.
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  autoFocus
+                  onClick={() => setModal({ type: "none" })}
+                  className="cf-press rounded-xl border border-[#23293B] px-3.5 py-2 text-xs font-medium text-[#CBD5E1] hover:bg-[#151926] cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const items = modal.items;
+                    setModal({ type: "none" });
+                    void executeTrashItems(items, true);
+                  }}
+                  className="cf-press rounded-xl bg-amber-600 hover:bg-amber-500 px-4 py-2 text-xs font-medium text-white cursor-pointer shadow-sm"
+                >
+                  Mover a papelera
+                </button>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+
         {modal.type === "confirm-permanent-delete" && (
           <motion.div
             key="modal-confirm-permanent-delete"
@@ -4574,15 +4713,18 @@ export function CloudDashboard({
                     f.id === updatedFile.id ? updatedFile : f
                   ),
                 }),
-                "CloudFace: update file"
+                formatCommitTitle(settings, "update_file")
               );
               const stillReferenced = manifestRef.current.files.some(
                 (f) => f.blobId === oldBlobId
               );
               if (!stillReferenced) {
-                fetch(`/api/hf/blob/${oldBlobId}`, { method: "DELETE" }).catch(
-                  () => {}
+                const delTitle = encodeURIComponent(
+                  formatCommitTitle(settings, "delete_blob", oldBlobId)
                 );
+                fetch(`/api/hf/blob/${oldBlobId}?commitTitle=${delTitle}`, {
+                  method: "DELETE",
+                }).catch(() => {});
               }
               historyRef.current = EMPTY_VAULT_HISTORY;
               setHistory(EMPTY_VAULT_HISTORY);
@@ -4596,6 +4738,42 @@ export function CloudDashboard({
             key="modal-shortcuts"
             isMac={isMac}
             onClose={() => setModal({ type: "none" })}
+          />
+        )}
+
+        {modal.type === "settings" && (
+          <SettingsModal
+            key="modal-settings"
+            session={session}
+            vaultMeta={vaultMeta}
+            manifest={manifest}
+            datasets={datasets}
+            hfStorage={hfStorage}
+            hfStorageLoading={hfStorageLoading}
+            previewCacheBytes={previewCache.bytesUsed}
+            previewCacheCount={previewCache.size}
+            hasBusyTransfer={hasBusyTransfer}
+            onClose={() => setModal({ type: "none" })}
+            onRefreshStorage={refreshHfStorage}
+            onRefreshDatasets={refreshDatasets}
+            onRepoRenamed={onRepoRenamed}
+            onRepoVisibilityChanged={onRepoVisibilityChanged}
+            onOpenCreateDataset={openCreateDatasetModal}
+            onOpenShortcuts={() => setModal({ type: "shortcuts" })}
+            onClearPreviewCache={() => previewCache.clear()}
+            onApplyExplorerDefaults={(nextView, nextSortField, nextSortDir) => {
+              setViewMode(nextView);
+              setSortField(nextSortField);
+              setSortDir(nextSortDir);
+            }}
+            onLockVault={() => {
+              setModal({ type: "none" });
+              handleLock();
+            }}
+            onDisconnect={() => {
+              setModal({ type: "none" });
+              handleDisconnectAll();
+            }}
           />
         )}
 
