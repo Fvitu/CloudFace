@@ -409,10 +409,10 @@ export function FilePreviewThumbnailCard({
             starred={file.starred}
             onToggle={() => onToggleStar(file.id)}
             ariaLabel="Favorito"
-            className={`p-1 rounded-lg transition-opacity ${
+            className={`p-1 rounded-lg transition-opacity opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto focus-visible:opacity-100 focus-visible:pointer-events-auto hover:bg-[#1C2233] ${
               file.starred
-                ? "text-amber-400 opacity-100"
-                : "opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto focus-visible:opacity-100 focus-visible:pointer-events-auto hover:text-[#F1F5F9] hover:bg-[#1C2233]"
+                ? "text-amber-400"
+                : "hover:text-[#F1F5F9]"
             }`}
           />
           <button

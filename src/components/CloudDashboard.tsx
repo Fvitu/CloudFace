@@ -3811,10 +3811,10 @@ export function CloudDashboard({
                                           handleToggleStar("file", file.id)
                                         }
                                         ariaLabel="Favorito"
-                                        className={`p-1 rounded-md transition-opacity ${
+                                        className={`p-1 rounded-md transition-opacity opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto focus-visible:opacity-100 focus-visible:pointer-events-auto ${
                                           file.starred
-                                            ? "text-amber-400 opacity-100"
-                                            : "opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto focus-visible:opacity-100 focus-visible:pointer-events-auto hover:text-[#F1F5F9]"
+                                            ? "text-amber-400"
+                                            : "hover:text-[#F1F5F9]"
                                         }`}
                                       />
                                       <button
@@ -4080,10 +4080,10 @@ export function CloudDashboard({
                                     }
                                     ariaLabel="Favorito"
                                     iconClassName="w-4 h-4"
-                                    className={`p-1.5 rounded-lg transition-opacity ${
+                                    className={`p-1.5 rounded-lg transition-opacity opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto focus-visible:opacity-100 focus-visible:pointer-events-auto ${
                                       file.starred
-                                        ? "text-amber-400 opacity-100"
-                                        : "text-[#64748B] opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto focus-visible:opacity-100 focus-visible:pointer-events-auto hover:text-[#F1F5F9]"
+                                        ? "text-amber-400"
+                                        : "text-[#64748B] hover:text-[#F1F5F9]"
                                     }`}
                                   />
                                   <button
