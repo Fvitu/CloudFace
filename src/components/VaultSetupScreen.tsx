@@ -1,6 +1,12 @@
 "use client";
 
-import React, { useEffect, useState, useSyncExternalStore } from "react";
+import React, {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { AnimatePresence, motion } from "motion/react";
 import {
   ArrowRight,
@@ -17,13 +23,15 @@ import {
 import {
   createEmptyManifest,
   DEFAULT_KDF_ITERATIONS,
-  decryptManifest,
   deriveMasterKey,
-  encryptManifest,
   fromBase64,
   generateSalt,
   toBase64,
 } from "@/lib/crypto/e2ee";
+import {
+  decryptManifestOffMainThread,
+  encryptManifestOffMainThread,
+} from "@/lib/crypto/manifest-client";
 import { getPasswordStrength } from "@/lib/vault/formatters";
 import { HfSessionInfo, VaultManifest, VaultMeta } from "@/lib/vault/types";
 import { useToast } from "./ToastProvider";
@@ -36,6 +44,93 @@ interface VaultSetupScreenProps {
     meta: VaultMeta;
     manifest: VaultManifest;
   }) => void;
+}
+
+async function downloadEncryptedVaultBinary(
+  signal?: AbortSignal,
+  onProgress?: (percent: number | null) => void
+): Promise<Uint8Array> {
+  const res = await fetch("/api/hf/vault?part=enc", {
+    cache: "no-store",
+    signal,
+  });
+  if (!res.ok) {
+    const errData = await res.json().catch(() => ({}));
+    throw new Error(
+      errData.error ?? "No se pudo descargar el índice cifrado."
+    );
+  }
+
+  const contentLengthHeader = res.headers.get("Content-Length");
+  const totalLength = contentLengthHeader
+    ? Number.parseInt(contentLengthHeader, 10)
+    : 0;
+
+  if (!res.body) {
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    onProgress?.(100);
+    return bytes;
+  }
+
+  const reader = res.body.getReader();
+  if (Number.isFinite(totalLength) && totalLength > 0) {
+    const target = new Uint8Array(totalLength);
+    let received = 0;
+    const overflowChunks: Uint8Array[] = [];
+    let overflow = false;
+
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value || value.byteLength === 0) continue;
+
+      if (!overflow && received + value.byteLength <= totalLength) {
+        target.set(value, received);
+        received += value.byteLength;
+      } else {
+        if (!overflow) {
+          overflow = true;
+          if (received > 0) {
+            overflowChunks.push(target.subarray(0, received));
+          }
+        }
+        overflowChunks.push(value);
+        received += value.byteLength;
+      }
+      onProgress?.(Math.min(100, Math.round((received / totalLength) * 100)));
+    }
+
+    if (!overflow) {
+      return received === totalLength ? target : target.subarray(0, received);
+    }
+    const merged = new Uint8Array(received);
+    let offset = 0;
+    for (const chunk of overflowChunks) {
+      merged.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    return merged;
+  }
+
+  onProgress?.(null);
+  const chunks: Uint8Array[] = [];
+  let totalBytes = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (value && value.byteLength > 0) {
+      chunks.push(value);
+      totalBytes += value.byteLength;
+    }
+  }
+  const merged = new Uint8Array(totalBytes);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  onProgress?.(100);
+  return merged;
 }
 
 export function VaultSetupScreen({
@@ -55,7 +150,14 @@ export function VaultSetupScreen({
   const [checkingVault, setCheckingVault] = useState(false);
   const [vaultExists, setVaultExists] = useState<boolean | null>(null);
   const [remoteMeta, setRemoteMeta] = useState<VaultMeta | null>(null);
-  const [remoteVaultEnc, setRemoteVaultEnc] = useState<string | null>(null);
+  const [downloadProgress, setDownloadProgress] = useState<number | null>(null);
+  const [unlockStage, setUnlockStage] = useState<
+    "idle" | "deriving" | "downloading" | "decrypting"
+  >("idle");
+
+  const remoteVaultEncRef = useRef<Uint8Array | null>(null);
+  const encPrefetchRef = useRef<Promise<Uint8Array> | null>(null);
+  const prefetchAbortRef = useRef<AbortController | null>(null);
 
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
@@ -71,18 +173,52 @@ export function VaultSetupScreen({
 
   const strength = getPasswordStrength(password);
 
-  // When HF session is connected, inspect whether vault.enc already exists in the repo
+  const startBackgroundEncPrefetch = useCallback(
+    (controller: AbortController) => {
+      remoteVaultEncRef.current = null;
+      setDownloadProgress(0);
+      const promise = downloadEncryptedVaultBinary(
+        controller.signal,
+        (pct) => {
+          if (!controller.signal.aborted) {
+            setDownloadProgress(pct);
+          }
+        }
+      ).then((bytes) => {
+        remoteVaultEncRef.current = bytes;
+        return bytes;
+      });
+      // Prevent unhandled rejection if user hasn't submitted yet or aborted
+      promise.catch(() => {});
+      encPrefetchRef.current = promise;
+      return promise;
+    },
+    []
+  );
+
+  // When HF session is connected, inspect vault.meta.json first so password prompt shows immediately,
+  // while pre-fetching vault.enc binary in the background.
   useEffect(() => {
     if (!session.connected) {
       return;
     }
 
+    const controller = new AbortController();
+    prefetchAbortRef.current = controller;
     let cancelled = false;
+
     async function inspectVault() {
       setCheckingVault(true);
       setErrorMsg(null);
+      setDownloadProgress(null);
+      remoteVaultEncRef.current = null;
+      encPrefetchRef.current = null;
+
       try {
-        const res = await fetch("/api/hf/vault", { cache: "no-store" });
+        const res = await fetch("/api/hf/vault?part=meta", {
+          cache: "no-store",
+          signal: controller.signal,
+        });
         const data = await res.json();
         if (!res.ok) {
           throw new Error(data.error ?? "No se pudo consultar la bóveda.");
@@ -91,12 +227,12 @@ export function VaultSetupScreen({
         if (data.exists) {
           setVaultExists(true);
           setRemoteMeta(data.meta);
-          setRemoteVaultEnc(data.vaultEncBase64);
+          startBackgroundEncPrefetch(controller);
         } else {
           setVaultExists(false);
         }
       } catch (err: unknown) {
-        if (!cancelled) {
+        if (!cancelled && !(err instanceof DOMException && err.name === "AbortError")) {
           setErrorMsg(
             err instanceof Error ? err.message : "Error al verificar bóveda."
           );
@@ -109,8 +245,12 @@ export function VaultSetupScreen({
     inspectVault();
     return () => {
       cancelled = true;
+      controller.abort();
+      if (prefetchAbortRef.current === controller) {
+        prefetchAbortRef.current = null;
+      }
     };
-  }, [session.connected, session.repoId]);
+  }, [session.connected, session.repoId, startBackgroundEncPrefetch]);
 
   async function handleConnectHf(e: React.FormEvent) {
     e.preventDefault();
@@ -150,14 +290,35 @@ export function VaultSetupScreen({
   }
 
   async function handleDisconnect() {
+    prefetchAbortRef.current?.abort();
+    prefetchAbortRef.current = null;
+    remoteVaultEncRef.current = null;
+    encPrefetchRef.current = null;
     await fetch("/api/hf/disconnect", { method: "POST" });
     setPassword("");
     setConfirmPassword("");
     setErrorMsg(null);
     setVaultExists(null);
     setRemoteMeta(null);
-    setRemoteVaultEnc(null);
+    setDownloadProgress(null);
+    setUnlockStage("idle");
     onSessionChange({ connected: false });
+  }
+
+  async function ensureEncryptedVaultBytes(): Promise<Uint8Array> {
+    if (remoteVaultEncRef.current) {
+      return remoteVaultEncRef.current;
+    }
+    if (encPrefetchRef.current) {
+      try {
+        return await encPrefetchRef.current;
+      } catch {
+        // Retry once if background prefetch failed transiently
+      }
+    }
+    const controller = new AbortController();
+    prefetchAbortRef.current = controller;
+    return startBackgroundEncPrefetch(controller);
   }
 
   async function handleVaultSubmit(e: React.FormEvent) {
@@ -181,15 +342,32 @@ export function VaultSetupScreen({
     }
 
     setUnlocking(true);
+    setUnlockStage("deriving");
     try {
-      if (vaultExists && remoteMeta && remoteVaultEnc) {
+      if (vaultExists && remoteMeta) {
         const salt = fromBase64(remoteMeta.salt);
-        const key = await deriveMasterKey(
+        const keyPromise = deriveMasterKey(
           password,
           salt,
           remoteMeta.iterations
         );
-        const manifest = await decryptManifest(key, fromBase64(remoteVaultEnc));
+        const encPromise = ensureEncryptedVaultBytes();
+
+        // Update UI stage if key derivation finishes while vault.enc is still streaming
+        keyPromise
+          .then(() => {
+            if (!remoteVaultEncRef.current) {
+              setUnlockStage("downloading");
+            }
+          })
+          .catch(() => {});
+
+        const [key, encBytes] = await Promise.all([keyPromise, encPromise]);
+        setUnlockStage("decrypting");
+
+        const manifest = await decryptManifestOffMainThread(key, encBytes);
+        remoteVaultEncRef.current = null;
+        encPrefetchRef.current = null;
         setPassword("");
         notify({
           type: "success",
@@ -209,16 +387,25 @@ export function VaultSetupScreen({
         };
         const key = await deriveMasterKey(password, salt, meta.iterations);
         const manifest = createEmptyManifest();
-        const encrypted = await encryptManifest(key, manifest);
+        const encrypted = await encryptManifestOffMainThread(key, manifest);
+
+        const formData = new FormData();
+        formData.append(
+          "vaultEnc",
+          new Blob([encrypted as Uint8Array<ArrayBuffer>], {
+            type: "application/octet-stream",
+          }),
+          "vault.enc"
+        );
+        formData.append("meta", JSON.stringify(meta));
+        formData.append(
+          "commitTitle",
+          "CloudFace: initialize zero-knowledge vault"
+        );
 
         const res = await fetch("/api/hf/vault", {
           method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            meta,
-            vaultEncBase64: toBase64(encrypted),
-            commitTitle: "CloudFace: initialize zero-knowledge vault",
-          }),
+          body: formData,
         });
         const data = await res.json();
         if (!res.ok) {
@@ -248,6 +435,7 @@ export function VaultSetupScreen({
       }
     } finally {
       setUnlocking(false);
+      setUnlockStage("idle");
     }
   }
 
@@ -564,7 +752,15 @@ export function VaultSetupScreen({
                     className="cf-press cf-btn w-full flex items-center justify-center gap-2 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-50 px-4 py-2.5 text-sm font-medium text-white cursor-pointer"
                   >
                     {unlocking ? (
-                      <span>Derivando clave AES-256-GCM...</span>
+                      <span>
+                        {unlockStage === "downloading"
+                          ? downloadProgress !== null
+                            ? `Descargando índice cifrado (${downloadProgress}%)...`
+                            : "Descargando índice cifrado..."
+                          : unlockStage === "decrypting"
+                            ? "Descifrando índice..."
+                            : "Derivando clave AES-256-GCM..."}
+                      </span>
                     ) : vaultExists ? (
                       <>
                         <Lock className="w-4 h-4 cf-icon-motion cf-icon-tilt" />

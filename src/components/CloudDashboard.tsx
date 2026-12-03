@@ -44,11 +44,9 @@ import {
   X,
 } from "lucide-react";
 import {
-  decryptManifest,
-  encryptManifest,
-  fromBase64,
-  toBase64,
-} from "@/lib/crypto/e2ee";
+  decryptManifestOffMainThread,
+  encryptManifestOffMainThread,
+} from "@/lib/crypto/manifest-client";
 import {
   FOLDER_COLORS,
   formatBytes,
@@ -390,14 +388,22 @@ export function CloudDashboard({
       const task = persistQueueRef.current.then(async () => {
         setSyncing(true);
         try {
-          const encrypted = await encryptManifest(masterKey, updated);
+          const encrypted = await encryptManifestOffMainThread(
+            masterKey,
+            updated
+          );
+          const formData = new FormData();
+          formData.append(
+            "vaultEnc",
+            new Blob([encrypted as Uint8Array<ArrayBuffer>], {
+              type: "application/octet-stream",
+            }),
+            "vault.enc"
+          );
+          formData.append("commitTitle", commitTitle);
           const res = await fetch("/api/hf/vault", {
             method: "PUT",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              vaultEncBase64: toBase64(encrypted),
-              commitTitle,
-            }),
+            body: formData,
           });
           if (!res.ok) {
             const data = await res.json().catch(() => ({}));
@@ -496,15 +502,13 @@ export function CloudDashboard({
   async function handleRefreshFromHf() {
     setSyncing(true);
     try {
-      const res = await fetch("/api/hf/vault", { cache: "no-store" });
-      const data = await res.json();
-      if (!res.ok || !data.exists) {
+      const res = await fetch("/api/hf/vault?part=enc", { cache: "no-store" });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
         throw new Error(data.error ?? "No se pudo leer la bóveda remota.");
       }
-      const decrypted = await decryptManifest(
-        masterKey,
-        fromBase64(data.vaultEncBase64)
-      );
+      const encBytes = new Uint8Array(await res.arrayBuffer());
+      const decrypted = await decryptManifestOffMainThread(masterKey, encBytes);
       manifestRef.current = decrypted;
       setManifest(decrypted);
       historyRef.current = EMPTY_VAULT_HISTORY;

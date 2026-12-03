@@ -89,4 +89,60 @@ describe("CloudFace E2EE Web Crypto Engine", () => {
       decryptFileChunked(key, encLarge, crypto.randomUUID())
     ).rejects.toThrow();
   });
+
+  it("compresses large manifests transparently and stays backward compatible with raw JSON", async () => {
+    const salt = generateSalt(16);
+    const key = await deriveMasterKey("manifest-compression-test", salt, 100_000);
+    const now = new Date().toISOString();
+
+    // Build a manifest with >2,000 entries to exercise both CFZ1 compression and fast validation
+    const manifest = createEmptyManifest();
+    const sharedBlobId = crypto.randomUUID();
+    for (let i = 0; i < 2_200; i++) {
+      manifest.files.push({
+        id: crypto.randomUUID(),
+        blobId: sharedBlobId,
+        name: `documento-repetitivo-${i}.pdf`,
+        extension: "pdf",
+        mimeType: "application/pdf",
+        size: 1024 * 64,
+        encryptedSize: 1024 * 65,
+        folderId: null,
+        starred: false,
+        trashed: false,
+        createdAt: now,
+        updatedAt: now,
+      });
+    }
+
+    const rawJsonSize = new TextEncoder().encode(JSON.stringify(manifest)).byteLength;
+    const encrypted = await encryptManifest(key, manifest);
+    // Compressed encrypted payload should be dramatically smaller than raw JSON
+    expect(encrypted.byteLength).toBeLessThan(rawJsonSize / 3);
+
+    const decrypted = await decryptManifest(key, encrypted);
+    expect(decrypted.files).toHaveLength(2_200);
+    expect(decrypted.files[2_199].name).toBe("documento-repetitivo-2199.pdf");
+
+    // Simulate legacy uncompressed manifest encrypted directly with AES-GCM + MANIFEST_AAD
+    const legacyManifest = createEmptyManifest();
+    legacyManifest.folders.push({
+      id: crypto.randomUUID(),
+      name: "Legado",
+      parentId: null,
+      color: "#3B82F6",
+      starred: false,
+      trashed: false,
+      createdAt: now,
+      updatedAt: now,
+    });
+    const legacyEncrypted = await encryptBytes(
+      key,
+      new TextEncoder().encode(JSON.stringify(legacyManifest)),
+      "CLOUDFACE_MANIFEST_V1"
+    );
+    const legacyDecrypted = await decryptManifest(key, legacyEncrypted);
+    expect(legacyDecrypted.folders).toHaveLength(1);
+    expect(legacyDecrypted.folders[0].name).toBe("Legado");
+  });
 });

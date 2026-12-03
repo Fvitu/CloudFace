@@ -1,11 +1,20 @@
-import { VaultManifest, VaultManifestSchema } from "@/lib/vault/types";
+import {
+  VaultFile,
+  VaultFolder,
+  VaultManifest,
+  VaultManifestSchema,
+} from "@/lib/vault/types";
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
 export const DEFAULT_KDF_ITERATIONS = 600_000;
 export const CHUNK_SIZE_BYTES = 8 * 1024 * 1024; // 8 MiB per encrypted chunk
+export const MANIFEST_COMPRESSION_THRESHOLD_BYTES = 8 * 1024; // 8 KiB
+const FAST_MANIFEST_VALIDATION_THRESHOLD = 2_000;
+const STREAM_CHUNK_BYTES = 256 * 1024;
 const MAGIC_BYTES = new Uint8Array([0x43, 0x46, 0x30, 0x31]); // "CF01"
+const MANIFEST_COMP_MAGIC = new Uint8Array([0x43, 0x46, 0x5a, 0x31]); // "CFZ1"
 const IV_LENGTH = 12;
 const MANIFEST_AAD = "CLOUDFACE_MANIFEST_V1";
 
@@ -49,10 +58,16 @@ export function fromBase64(base64: string): Uint8Array {
   return bytes;
 }
 
-function toArrayBuffer(bytes: Uint8Array): ArrayBuffer {
+function toBufferSource(bytes: Uint8Array): BufferSource {
+  if (
+    typeof ArrayBuffer !== "undefined" &&
+    bytes.buffer instanceof ArrayBuffer
+  ) {
+    return bytes as Uint8Array<ArrayBuffer>;
+  }
   const copy = new Uint8Array(bytes.byteLength);
   copy.set(bytes);
-  return copy.buffer;
+  return copy;
 }
 
 /**
@@ -79,7 +94,7 @@ export async function deriveMasterKey(
   return subtle.deriveKey(
     {
       name: "PBKDF2",
-      salt: toArrayBuffer(salt),
+      salt: toBufferSource(salt),
       iterations,
       hash: "SHA-256",
     },
@@ -109,11 +124,11 @@ export async function encryptBytes(
   const encrypted = await subtle.encrypt(
     {
       name: "AES-GCM",
-      iv: toArrayBuffer(iv),
-      ...(aad ? { additionalData: toArrayBuffer(encoder.encode(aad)) } : {}),
+      iv: toBufferSource(iv),
+      ...(aad ? { additionalData: toBufferSource(encoder.encode(aad)) } : {}),
     },
     key,
-    toArrayBuffer(plaintext)
+    toBufferSource(plaintext)
   );
 
   const cipherBytes = new Uint8Array(encrypted);
@@ -141,11 +156,11 @@ export async function decryptBytes(
   const decrypted = await subtle.decrypt(
     {
       name: "AES-GCM",
-      iv: toArrayBuffer(iv),
-      ...(aad ? { additionalData: toArrayBuffer(encoder.encode(aad)) } : {}),
+      iv: toBufferSource(iv),
+      ...(aad ? { additionalData: toBufferSource(encoder.encode(aad)) } : {}),
     },
     key,
-    toArrayBuffer(cipherBytes)
+    toBufferSource(cipherBytes)
   );
 
   return new Uint8Array(decrypted);
@@ -257,11 +272,11 @@ export async function decryptFileChunked(
     const plainBuffer = await subtle.decrypt(
       {
         name: "AES-GCM",
-        iv: toArrayBuffer(iv),
-        additionalData: toArrayBuffer(encoder.encode(`${blobId}:${i}`)),
+        iv: toBufferSource(iv),
+        additionalData: toBufferSource(encoder.encode(`${blobId}:${i}`)),
       },
       key,
-      toArrayBuffer(cipher)
+      toBufferSource(cipher)
     );
 
     const plainBytes = new Uint8Array(plainBuffer);
@@ -294,12 +309,202 @@ export function createEmptyManifest(): VaultManifest {
   };
 }
 
+function hasMagicPrefix(bytes: Uint8Array, magic: Uint8Array): boolean {
+  if (bytes.byteLength < magic.byteLength) return false;
+  for (let i = 0; i < magic.byteLength; i++) {
+    if (bytes[i] !== magic[i]) return false;
+  }
+  return true;
+}
+
+async function readStreamBytes(
+  stream: ReadableStream<Uint8Array>
+): Promise<Uint8Array> {
+  const reader = stream.getReader();
+  const chunks: Uint8Array[] = [];
+  let totalLength = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (value && value.byteLength > 0) {
+      chunks.push(value);
+      totalLength += value.byteLength;
+    }
+  }
+  const out = new Uint8Array(totalLength);
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return out;
+}
+
+function createSliceReadableStream(bytes: Uint8Array): ReadableStream<Uint8Array> {
+  let offset = 0;
+  return new ReadableStream<Uint8Array>({
+    pull(controller) {
+      if (offset >= bytes.byteLength) {
+        controller.close();
+        return;
+      }
+      const end = Math.min(offset + STREAM_CHUNK_BYTES, bytes.byteLength);
+      controller.enqueue(bytes.subarray(offset, end));
+      offset = end;
+    },
+  });
+}
+
+async function gzipCompress(bytes: Uint8Array): Promise<Uint8Array | null> {
+  if (typeof CompressionStream === "undefined") return null;
+  const stream = createSliceReadableStream(bytes).pipeThrough(
+    new CompressionStream("gzip") as unknown as TransformStream<
+      Uint8Array,
+      Uint8Array
+    >
+  );
+  return readStreamBytes(stream);
+}
+
+async function gzipDecompress(bytes: Uint8Array): Promise<Uint8Array> {
+  if (typeof DecompressionStream === "undefined") {
+    throw new Error(
+      "Tu navegador no soporta DecompressionStream (gzip) para abrir bóvedas comprimidas."
+    );
+  }
+  const stream = createSliceReadableStream(bytes).pipeThrough(
+    new DecompressionStream("gzip") as unknown as TransformStream<
+      Uint8Array,
+      Uint8Array
+    >
+  );
+  return readStreamBytes(stream);
+}
+
+function validateManifestFast(parsed: unknown): VaultManifest {
+  if (!parsed || typeof parsed !== "object") {
+    throw new Error("Índice de bóveda inválido.");
+  }
+  const obj = parsed as Record<string, unknown>;
+  if (
+    obj.canary !== "CLOUDFACE_E2EE_V1" ||
+    obj.version !== 1 ||
+    typeof obj.updatedAt !== "string" ||
+    !Array.isArray(obj.folders) ||
+    !Array.isArray(obj.files)
+  ) {
+    throw new Error("Índice de bóveda inválido o corrupto.");
+  }
+
+  if (
+    obj.folders.length + obj.files.length <=
+    FAST_MANIFEST_VALIDATION_THRESHOLD
+  ) {
+    return VaultManifestSchema.parse(parsed);
+  }
+
+  const rawFolders = obj.folders;
+  const folders: VaultFolder[] = new Array(rawFolders.length);
+  for (let i = 0; i < rawFolders.length; i++) {
+    const item = rawFolders[i] as Record<string, unknown> | null;
+    if (
+      !item ||
+      typeof item !== "object" ||
+      typeof item.id !== "string" ||
+      typeof item.name !== "string" ||
+      item.name.length < 1 ||
+      item.name.length > 255 ||
+      (item.parentId !== null && typeof item.parentId !== "string") ||
+      typeof item.createdAt !== "string" ||
+      typeof item.updatedAt !== "string"
+    ) {
+      throw new Error("Carpeta inválida en el índice de bóveda.");
+    }
+    folders[i] = {
+      id: item.id,
+      name: item.name,
+      parentId: item.parentId as string | null,
+      color: typeof item.color === "string" ? item.color : "#3B82F6",
+      starred: typeof item.starred === "boolean" ? item.starred : false,
+      trashed: typeof item.trashed === "boolean" ? item.trashed : false,
+      createdAt: item.createdAt,
+      updatedAt: item.updatedAt,
+    };
+  }
+
+  const rawFiles = obj.files;
+  const files: VaultFile[] = new Array(rawFiles.length);
+  for (let i = 0; i < rawFiles.length; i++) {
+    const item = rawFiles[i] as Record<string, unknown> | null;
+    if (
+      !item ||
+      typeof item !== "object" ||
+      typeof item.id !== "string" ||
+      typeof item.blobId !== "string" ||
+      typeof item.name !== "string" ||
+      item.name.length < 1 ||
+      item.name.length > 255 ||
+      typeof item.extension !== "string" ||
+      typeof item.mimeType !== "string" ||
+      typeof item.size !== "number" ||
+      item.size < 0 ||
+      typeof item.encryptedSize !== "number" ||
+      item.encryptedSize < 0 ||
+      (item.folderId !== null && typeof item.folderId !== "string") ||
+      typeof item.createdAt !== "string" ||
+      typeof item.updatedAt !== "string"
+    ) {
+      throw new Error("Archivo inválido en el índice de bóveda.");
+    }
+    files[i] = {
+      id: item.id,
+      blobId: item.blobId,
+      name: item.name,
+      extension: item.extension,
+      mimeType: item.mimeType,
+      size: item.size,
+      encryptedSize: item.encryptedSize,
+      folderId: item.folderId as string | null,
+      starred: typeof item.starred === "boolean" ? item.starred : false,
+      trashed: typeof item.trashed === "boolean" ? item.trashed : false,
+      createdAt: item.createdAt,
+      updatedAt: item.updatedAt,
+    };
+  }
+
+  return {
+    canary: "CLOUDFACE_E2EE_V1",
+    version: 1,
+    updatedAt: obj.updatedAt,
+    folders,
+    files,
+  };
+}
+
 export async function encryptManifest(
   key: CryptoKey,
   manifest: VaultManifest
 ): Promise<Uint8Array> {
-  const json = JSON.stringify(manifest);
-  return encryptBytes(key, encoder.encode(json), MANIFEST_AAD);
+  const plainBytes = encoder.encode(JSON.stringify(manifest));
+  let payloadToEncrypt = plainBytes;
+
+  if (plainBytes.byteLength >= MANIFEST_COMPRESSION_THRESHOLD_BYTES) {
+    const compressed = await gzipCompress(plainBytes);
+    if (
+      compressed &&
+      MANIFEST_COMP_MAGIC.byteLength + compressed.byteLength <
+        plainBytes.byteLength
+    ) {
+      const enveloped = new Uint8Array(
+        MANIFEST_COMP_MAGIC.byteLength + compressed.byteLength
+      );
+      enveloped.set(MANIFEST_COMP_MAGIC, 0);
+      enveloped.set(compressed, MANIFEST_COMP_MAGIC.byteLength);
+      payloadToEncrypt = enveloped;
+    }
+  }
+
+  return encryptBytes(key, payloadToEncrypt, MANIFEST_AAD);
 }
 
 export async function decryptManifest(
@@ -307,6 +512,9 @@ export async function decryptManifest(
   payload: Uint8Array
 ): Promise<VaultManifest> {
   const plainBytes = await decryptBytes(key, payload, MANIFEST_AAD);
-  const parsed = JSON.parse(decoder.decode(plainBytes));
-  return VaultManifestSchema.parse(parsed);
+  const jsonBytes = hasMagicPrefix(plainBytes, MANIFEST_COMP_MAGIC)
+    ? await gzipDecompress(plainBytes.subarray(MANIFEST_COMP_MAGIC.byteLength))
+    : plainBytes;
+  const parsed = JSON.parse(decoder.decode(jsonBytes));
+  return validateManifestFast(parsed);
 }
