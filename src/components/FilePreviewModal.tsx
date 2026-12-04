@@ -41,6 +41,10 @@ const ArchiveViewer = dynamic(
   () => import("./ArchiveViewer").then((m) => m.ArchiveViewer),
   { ssr: false }
 );
+const AudioPlayer = dynamic(
+  () => import("./AudioPlayer").then((m) => m.AudioPlayer),
+  { ssr: false }
+);
 const DocumentViewer = dynamic(
   () => import("./DocumentViewer").then((m) => m.DocumentViewer),
   { ssr: false }
@@ -59,6 +63,10 @@ const PresentationViewer = dynamic(
 );
 const SpreadsheetViewer = dynamic(
   () => import("./SpreadsheetViewer").then((m) => m.SpreadsheetViewer),
+  { ssr: false }
+);
+const VideoPlayer = dynamic(
+  () => import("./VideoPlayer").then((m) => m.VideoPlayer),
   { ssr: false }
 );
 
@@ -592,27 +600,20 @@ function FilePreviewSession({
                 onBackdropClick={onClose}
               />
             ) : category === "video" && blobUrl ? (
-              <video
+              <VideoPlayer
+                key={blobUrl}
                 src={blobUrl}
-                controls
-                onClick={(e) => e.stopPropagation()}
-                className="max-h-[calc(100vh-8rem)] max-w-[calc(100vw-6rem)] sm:max-w-[calc(100vw-10rem)] rounded-xl shadow-2xl ring-1 ring-[#23293B]"
+                title={file.name}
               />
             ) : category === "audio" && blobUrl ? (
-              <div
-                onClick={(e) => e.stopPropagation()}
-                className="w-full max-w-md mx-14 rounded-2xl border border-[#23293B] bg-[#151926]/95 backdrop-blur-xl p-6 space-y-4 text-center shadow-2xl"
-              >
-                <FileIcon
-                  extension={file.extension}
-                  mimeType={file.mimeType}
-                  className="w-10 h-10 mx-auto"
-                />
-                <p className="text-sm font-medium text-[#F1F5F9] truncate">
-                  {file.name}
-                </p>
-                <audio src={blobUrl} controls className="w-full" />
-              </div>
+              <AudioPlayer
+                key={blobUrl}
+                src={blobUrl}
+                fileName={file.name}
+                extension={file.extension}
+                mimeType={file.mimeType}
+                fileSize={file.size}
+              />
             ) : category === "pdf" && plainBytes ? (
               <PdfViewer
                 key={file.blobId}

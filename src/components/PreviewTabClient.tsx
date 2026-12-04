@@ -26,6 +26,10 @@ const ArchiveViewer = dynamic(
   () => import("./ArchiveViewer").then((m) => m.ArchiveViewer),
   { ssr: false }
 );
+const AudioPlayer = dynamic(
+  () => import("./AudioPlayer").then((m) => m.AudioPlayer),
+  { ssr: false }
+);
 const DocumentViewer = dynamic(
   () => import("./DocumentViewer").then((m) => m.DocumentViewer),
   { ssr: false }
@@ -44,6 +48,10 @@ const PresentationViewer = dynamic(
 );
 const SpreadsheetViewer = dynamic(
   () => import("./SpreadsheetViewer").then((m) => m.SpreadsheetViewer),
+  { ssr: false }
+);
+const VideoPlayer = dynamic(
+  () => import("./VideoPlayer").then((m) => m.VideoPlayer),
   { ssr: false }
 );
 
@@ -304,23 +312,20 @@ export function PreviewTabClient() {
             ) : category === "image" && blobUrl ? (
               <FluidImageViewer key={blobUrl} src={blobUrl} alt={fileName} />
             ) : category === "video" && blobUrl ? (
-              <video
+              <VideoPlayer
+                key={blobUrl}
                 src={blobUrl}
-                controls
-                className="max-h-[calc(100vh-6rem)] max-w-[calc(100vw-3rem)] rounded-xl shadow-2xl ring-1 ring-[#23293B]"
+                title={fileName}
               />
             ) : category === "audio" && blobUrl ? (
-              <div className="w-full max-w-md mx-6 rounded-2xl border border-[#23293B] bg-[#151926] p-6 space-y-4 text-center shadow-2xl">
-                <FileIcon
-                  extension={extension}
-                  mimeType={mimeType}
-                  className="w-10 h-10 mx-auto"
-                />
-                <p className="text-sm font-medium text-[#F1F5F9] truncate">
-                  {fileName}
-                </p>
-                <audio src={blobUrl} controls className="w-full" />
-              </div>
+              <AudioPlayer
+                key={blobUrl}
+                src={blobUrl}
+                fileName={fileName}
+                extension={extension}
+                mimeType={mimeType}
+                fileSize={bytes.byteLength}
+              />
             ) : category === "pdf" ? (
               <PdfViewer data={bytes} fileName={fileName} />
             ) : previewKind === "docx" ||
