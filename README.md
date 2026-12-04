@@ -1,45 +1,102 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# CloudFace
 
-## Getting Started
+CloudFace is a personal project for storing and organizing files with client-side encryption. It uses Hugging Face Datasets as the storage backend, so each user keeps vault data in their own Hugging Face account. Files and the vault index are encrypted in the browser before upload; the master password and derived key remain on the client.
 
-First, run the development server:
+## Features
+
+- Connects to a Hugging Face account with an access token and stores vault data in the user's own Dataset repositories.
+- Creates, switches between, renames, and manages the visibility of multiple vault datasets.
+- Encrypts files in the browser, then uploads ciphertext through the CloudFace server to Hugging Face.
+- Encrypts the file and folder index, including names and organization, before syncing it.
+- Provides folders, search, sorting, grid/list/preview views, favorites, recent files, trash, drag-and-drop, multi-select, and file operations.
+- Shows upload progress and supports cancelling an active upload.
+- Previews common images, audio, video, PDF, text/code, DOCX, ODT, RTF, spreadsheets, PPTX presentations, and ZIP/JAR/EPUB archives. Text and code files can be edited and saved back to the vault.
+- Displays Hugging Face storage and API/commit usage, and includes configurable explorer, cache, notification, and session settings.
+
+## Security Model
+
+CloudFace is designed around client-side encryption. This is the intended data flow:
+
+1. The browser derives a non-exportable AES-256-GCM key from the master password using PBKDF2-SHA256. New vaults use 600,000 iterations and a random salt.
+2. The browser encrypts each file in 8 MiB chunks using the CF02 format. Authenticated additional data binds chunks to their blob ID, position, total chunk count, and final-chunk state. Legacy CF01 blobs remain readable.
+3. The browser encrypts the manifest. Current manifest writes bind the encrypted payload to the repository ID and a sequence number; older manifest data remains supported.
+4. The Next.js server proxies encrypted data to and from Hugging Face. It does not receive the master password or browser-derived key. The Hugging Face token is sealed in an HttpOnly, AES-GCM-protected session cookie.
+
+Keep these limitations in mind:
+
+- **There is no password recovery.** If the master password is lost, the encrypted vault cannot be recovered. Back up the password securely before relying on a vault.
+- Hugging Face can still observe repository identity and visibility, ciphertext sizes and transfer times, and Git commit activity. Commit-message detail is configurable; the default is minimal.
+- A public Dataset makes its ciphertext and repository history publicly accessible. Use a private Dataset unless public distribution is intentional, and use a strong, unique master password.
+- Client-side encryption does not protect against a compromised browser or device, a malicious/compromised CloudFace deployment, or someone who obtains the unlocked device.
+- The session cookie encryption key must remain stable across production restarts. Configure `CLOUDFACE_SESSION_SECRET` in production rather than relying on a generated local key.
+
+## Requirements
+
+- Node.js 22.x and npm.
+- A Hugging Face account and an access token with permission to create/manage the target Dataset and write its contents.
+- A modern browser with Web Crypto support. Web Crypto requires a secure context: use `localhost` for local development and HTTPS for deployed instances.
+
+## Local Development
 
 ```bash
+# From the repository root
+npm ci
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Open [http://localhost:3000](http://localhost:3000). Connect a Hugging Face token in the app, choose or create a Dataset, then create a vault or unlock an existing one with its master password.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+For repeatable local sessions, create `.env.local` in the project root and set a stable random secret. `.env*` files are ignored by Git.
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+```dotenv
+CLOUDFACE_SESSION_SECRET=<random-secret-at-least-32-bytes>
+```
 
-## Learn More
+For example, generate a value with `openssl rand -hex 32`. Do not commit the generated secret.
 
-To learn more about Next.js, take a look at the following resources:
+## Configuration
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+| Variable | Purpose | Default |
+| --- | --- | --- |
+| `CLOUDFACE_SESSION_SECRET` | Stable secret used to seal the Hugging Face session cookie. Set this in production; use a random value of at least 32 bytes. | A local key file is generated when possible. |
+| `CLOUDFACE_SESSION_SECRET_PREVIOUS` | Optional previous secret accepted while rotating the session secret. | Not set |
+| `CLOUDFACE_TMP_DIR` | Writable directory for temporary encrypted upload files. | `<project-root>/tmp`; `/app/tmp` in the Docker image |
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+The Hugging Face access token is entered in the application, not configured as a server environment variable. The server stores it only in the sealed HttpOnly session cookie.
 
-## Deploy on Vercel
+## Development Checks
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+```bash
+npm test       # Vitest unit tests
+npm run lint   # ESLint
+npm run build  # Production build and Next.js checks
+```
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+The GitHub Actions workflow also runs `npm audit --audit-level=high`, builds and publishes the Docker image, and triggers the configured Coolify deployment when changes are pushed to `main`.
 
-## Despliegue en Contenedor (Docker / Coolify)
+## Docker
 
-La imagen de producción (`Dockerfile`) configura Node.js con `NODE_OPTIONS="--max-old-space-size=256"` (256 MB de heap V8) y almacena archivos temporales de subida en disco en `/app/tmp` (`CLOUDFACE_TMP_DIR="/app/tmp"`).
+The multi-stage `Dockerfile` builds a standalone production image on Node.js 22. Supply the same session secret across restarts and ensure the temporary upload directory is writable.
 
-- **Límite de memoria recomendado del contenedor**: `512m` (`512 MB`), coherente con `--max-old-space-size=256` más el overhead nativo de Node.js, buffers de streaming y el servidor Next.js standalone.
-  - Docker Compose: `mem_limit: 512m` (o `deploy.resources.limits.memory: 512M`)
-  - Docker CLI: `--memory=512m`
-  - Coolify: configurar el límite de memoria del servicio en `512 MB`.
+```bash
+docker build -t cloudface .
+docker run --rm -p 3000:3000 \
+  -e CLOUDFACE_SESSION_SECRET="$CLOUDFACE_SESSION_SECRET" \
+  -v cloudface-tmp:/app/tmp \
+  cloudface
+```
+
+Set `CLOUDFACE_SESSION_SECRET` in the host or container platform's secret manager before running this command. Serve deployed instances over HTTPS. The image exposes port `3000` and includes a container health check.
+
+## Project Structure
+
+```text
+src/
+  app/                 Next.js application pages and Hugging Face API routes
+  components/          Vault setup, explorer, settings, and file preview UI
+  lib/crypto/           Browser encryption, workers, and manifest handling
+  lib/server/           Hugging Face client, sealed sessions, and upload helpers
+  lib/vault/            Vault schemas, operations, settings, and preview parsers
+public/                 Static assets and preview service worker
+docs/                   Project audit and supporting documentation
+```
