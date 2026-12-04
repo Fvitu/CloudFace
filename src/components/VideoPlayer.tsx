@@ -178,16 +178,32 @@ export function VideoPlayer({ src, title, className = "" }: VideoPlayerProps) {
     (nextVol: number) => {
       const video = videoRef.current;
       if (!video) return;
-      const nextMuted = nextVol === 0;
-      video.volume = nextVol;
+      const clamped = Math.min(1, Math.max(0, Math.round(nextVol * 100) / 100));
+      const nextMuted = clamped === 0;
+      video.volume = clamped;
       video.muted = nextMuted;
-      setVolume(nextVol);
+      setVolume(clamped);
       setIsMuted(nextMuted);
-      saveMediaVolume(nextVol, nextMuted);
+      saveMediaVolume(clamped, nextMuted);
       revealControls();
     },
     [revealControls]
   );
+
+  // Adjust volume with mouse wheel over the player (like YouTube)
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    function onWheel(e: WheelEvent) {
+      if (e.ctrlKey || Math.abs(e.deltaY) < Math.abs(e.deltaX)) return;
+      e.preventDefault();
+      const step = e.deltaY < 0 ? 0.05 : -0.05;
+      const base = isMuted ? 0 : volume;
+      handleVolumeChange(base + step);
+    }
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+  }, [volume, isMuted, handleVolumeChange]);
 
   const handleRateChange = useCallback(
     (rate: number) => {

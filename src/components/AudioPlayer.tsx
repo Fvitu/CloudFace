@@ -38,9 +38,11 @@ export function AudioPlayer({
   mimeType,
   fileSize,
 }: AudioPlayerProps) {
+  const containerRef = useRef<HTMLDivElement>(null);
   const audioRef = useRef<HTMLAudioElement>(null);
   const progressRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const smoothedLevelsRef = useRef<number[]>(Array(BAR_COUNT).fill(0.18));
   const audioGraphRef = useRef<{
     ctx: AudioContext;
     analyser: AnalyserNode;
@@ -166,17 +168,20 @@ export function AudioPlayer({
         graph.analyser.getByteFrequencyData(graph.dataArray);
       }
 
+      let needsMoreFrames = isPlaying && !reducedMotion;
+
       for (let i = 0; i < BAR_COUNT; i++) {
         // 0 at exact center, 1 at left/right edges
         const distFromCenter = Math.abs(i - centerIndex) / centerIndex;
         const centerWeight = 1 - distFromCenter; // 1 at center, 0 at edges
 
         // Symmetric idle contour peaking at center
-        let level =
+        const idleTarget =
           0.16 +
           centerWeight * 0.24 +
           Math.cos(distFromCenter * Math.PI * 1.5) * 0.05;
 
+        let targetLevel = idleTarget;
         if (graph && isPlaying && !reducedMotion) {
           // Map low/mid frequencies (most energy) to the center, higher freqs outward
           const maxBin = Math.floor(graph.dataArray.length * 0.65);
@@ -186,7 +191,16 @@ export function AudioPlayer({
           );
           const rawEnergy = graph.dataArray[binIndex] / 255;
           const boosted = Math.pow(rawEnergy, 0.85) * (0.65 + centerWeight * 0.45);
-          level = Math.max(0.1 + centerWeight * 0.12, Math.min(1, boosted));
+          targetLevel = Math.max(0.1 + centerWeight * 0.12, Math.min(1, boosted));
+        }
+
+        const prevLevel = smoothedLevelsRef.current[i] ?? idleTarget;
+        const lerpFactor = reducedMotion ? 1 : isPlaying ? 0.34 : 0.14;
+        const level = prevLevel + (targetLevel - prevLevel) * lerpFactor;
+        smoothedLevelsRef.current[i] = level;
+
+        if (!isPlaying && !reducedMotion && Math.abs(targetLevel - level) > 0.004) {
+          needsMoreFrames = true;
         }
 
         const barHeight = Math.max(4, level * (height - 6));
@@ -210,8 +224,10 @@ export function AudioPlayer({
         ctx2d.fill();
       }
 
-      if (isPlaying && !reducedMotion) {
+      if (needsMoreFrames) {
         rafRef.current = window.requestAnimationFrame(drawFrame);
+      } else {
+        rafRef.current = null;
       }
     }
 
@@ -275,13 +291,29 @@ export function AudioPlayer({
   const handleVolumeChange = useCallback((nextVol: number) => {
     const audio = audioRef.current;
     if (!audio) return;
-    const nextMuted = nextVol === 0;
-    audio.volume = nextVol;
+    const clamped = Math.min(1, Math.max(0, Math.round(nextVol * 100) / 100));
+    const nextMuted = clamped === 0;
+    audio.volume = clamped;
     audio.muted = nextMuted;
-    setVolume(nextVol);
+    setVolume(clamped);
     setIsMuted(nextMuted);
-    saveMediaVolume(nextVol, nextMuted);
+    saveMediaVolume(clamped, nextMuted);
   }, []);
+
+  // Adjust volume with mouse wheel over the player (like YouTube)
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    function onWheel(e: WheelEvent) {
+      if (e.ctrlKey || Math.abs(e.deltaY) < Math.abs(e.deltaX)) return;
+      e.preventDefault();
+      const step = e.deltaY < 0 ? 0.05 : -0.05;
+      const base = isMuted ? 0 : volume;
+      handleVolumeChange(base + step);
+    }
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+  }, [volume, isMuted, handleVolumeChange]);
 
   const handleRateChange = useCallback((rate: number) => {
     const audio = audioRef.current;
@@ -420,6 +452,7 @@ export function AudioPlayer({
 
   return (
     <div
+      ref={containerRef}
       onClick={(e) => e.stopPropagation()}
       className="w-full max-w-lg mx-6 sm:mx-14 rounded-2xl border border-[#23293B] bg-[#10131C]/95 backdrop-blur-xl p-6 sm:p-7 shadow-2xl select-none space-y-5"
     >
