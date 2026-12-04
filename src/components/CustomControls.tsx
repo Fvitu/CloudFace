@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useRef, useState } from "react";
+import { RotateCcw, RotateCw } from "lucide-react";
 
 interface CustomSwitchProps {
   id?: string;
@@ -219,5 +220,30 @@ export function CustomSlider({
         style={{ left: `${percent}%` }}
       />
     </div>
+  );
+}
+
+interface SkipSecondsIconProps {
+  direction: "backward" | "forward";
+  seconds?: number;
+  className?: string;
+}
+
+export function SkipSecondsIcon({
+  direction,
+  seconds = 10,
+  className = "w-5 h-5",
+}: SkipSecondsIconProps) {
+  const Icon = direction === "backward" ? RotateCcw : RotateCw;
+  return (
+    <span className={`relative inline-flex items-center justify-center ${className}`}>
+      <Icon className="w-full h-full" strokeWidth={1.75} />
+      <span
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 flex items-center justify-center text-[7.5px] font-bold leading-none tabular-nums tracking-tighter translate-y-[0.5px]"
+      >
+        {seconds}
+      </span>
+    </span>
   );
 }

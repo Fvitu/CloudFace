@@ -6,14 +6,19 @@ import {
   Pause,
   Play,
   Repeat,
-  RotateCcw,
-  RotateCw,
   Volume1,
   Volume2,
   VolumeX,
 } from "lucide-react";
 import { formatBytes } from "@/lib/vault/formatters";
-import { CustomSlider } from "./CustomControls";
+import {
+  formatMediaTime,
+  getSavedMediaVolume,
+  PLAYBACK_RATES,
+  resolveMediaDuration,
+  saveMediaVolume,
+} from "@/lib/vault/media-preferences";
+import { CustomSlider, SkipSecondsIcon } from "./CustomControls";
 import { FileIcon } from "./FileIcon";
 
 interface AudioPlayerProps {
@@ -24,23 +29,7 @@ interface AudioPlayerProps {
   fileSize?: number;
 }
 
-const PLAYBACK_RATES = [0.5, 0.75, 1, 1.25, 1.5, 2] as const;
-const BAR_COUNT = 36;
-
-function formatMediaTime(seconds: number): string {
-  if (!Number.isFinite(seconds) || seconds < 0) return "0:00";
-  const totalSeconds = Math.floor(seconds);
-  const hours = Math.floor(totalSeconds / 3600);
-  const minutes = Math.floor((totalSeconds % 3600) / 60);
-  const secs = totalSeconds % 60;
-
-  if (hours > 0) {
-    return `${hours}:${minutes.toString().padStart(2, "0")}:${secs
-      .toString()
-      .padStart(2, "0")}`;
-  }
-  return `${minutes}:${secs.toString().padStart(2, "0")}`;
-}
+const BAR_COUNT = 37;
 
 export function AudioPlayer({
   src,
@@ -63,8 +52,8 @@ export function AudioPlayer({
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [bufferedPercent, setBufferedPercent] = useState(0);
-  const [volume, setVolume] = useState(1);
-  const [isMuted, setIsMuted] = useState(false);
+  const [volume, setVolume] = useState(() => getSavedMediaVolume().volume);
+  const [isMuted, setIsMuted] = useState(() => getSavedMediaVolume().muted);
   const [playbackRate, setPlaybackRate] = useState<number>(1);
   const [isLooping, setIsLooping] = useState(false);
   const [speedMenuOpen, setSpeedMenuOpen] = useState(false);
@@ -74,6 +63,31 @@ export function AudioPlayer({
     time: number;
   } | null>(null);
   const [mediaError, setMediaError] = useState<string | null>(null);
+
+  const syncDuration = useCallback((el: HTMLAudioElement) => {
+    const resolved = resolveMediaDuration(el);
+    if (resolved > 0) {
+      setDuration(resolved);
+    }
+  }, []);
+
+  useEffect(() => {
+    const audio = audioRef.current;
+    if (!audio) return;
+    audio.volume = volume;
+    audio.muted = isMuted;
+  }, [volume, isMuted]);
+
+  useEffect(() => {
+    const audio = audioRef.current;
+    if (!audio) return;
+    if (audio.readyState >= 1) {
+      const resolved = resolveMediaDuration(audio);
+      if (resolved > 0) {
+        setDuration(resolved);
+      }
+    }
+  }, [src]);
 
   const ensureAnalyser = useCallback(() => {
     const audio = audioRef.current;
@@ -95,12 +109,16 @@ export function AudioPlayer({
 
       const ctx = new AudioCtx();
       const analyser = ctx.createAnalyser();
-      analyser.fftSize = 128;
-      analyser.smoothingTimeConstant = 0.78;
+      analyser.fftSize = 256;
+      analyser.smoothingTimeConstant = 0.76;
 
       const source = ctx.createMediaElementSource(audio);
       source.connect(analyser);
       analyser.connect(ctx.destination);
+
+      if (ctx.state === "suspended") {
+        ctx.resume().catch(() => {});
+      }
 
       const dataArray = new Uint8Array(
         analyser.frequencyBinCount
@@ -112,7 +130,7 @@ export function AudioPlayer({
     }
   }, []);
 
-  // Draw spectrum / idle waveform on canvas
+  // Draw center-weighted symmetric spectrum / idle waveform on canvas
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -122,6 +140,8 @@ export function AudioPlayer({
     const reducedMotion =
       typeof window !== "undefined" &&
       window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+    const centerIndex = (BAR_COUNT - 1) / 2;
 
     function drawFrame() {
       if (!canvas || !ctx2d) return;
@@ -146,30 +166,44 @@ export function AudioPlayer({
         graph.analyser.getByteFrequencyData(graph.dataArray);
       }
 
-      const progressRatio =
-        duration > 0 ? Math.min(1, Math.max(0, currentTime / duration)) : 0;
-
       for (let i = 0; i < BAR_COUNT; i++) {
-        let level = 0.14 + Math.sin(i * 0.45) * 0.06;
+        // 0 at exact center, 1 at left/right edges
+        const distFromCenter = Math.abs(i - centerIndex) / centerIndex;
+        const centerWeight = 1 - distFromCenter; // 1 at center, 0 at edges
+
+        // Symmetric idle contour peaking at center
+        let level =
+          0.16 +
+          centerWeight * 0.24 +
+          Math.cos(distFromCenter * Math.PI * 1.5) * 0.05;
+
         if (graph && isPlaying && !reducedMotion) {
+          // Map low/mid frequencies (most energy) to the center, higher freqs outward
+          const maxBin = Math.floor(graph.dataArray.length * 0.65);
           const binIndex = Math.min(
             graph.dataArray.length - 1,
-            Math.floor((i / BAR_COUNT) * (graph.dataArray.length * 0.75))
+            Math.floor(distFromCenter * maxBin)
           );
-          level = Math.max(0.12, graph.dataArray[binIndex] / 255);
+          const rawEnergy = graph.dataArray[binIndex] / 255;
+          const boosted = Math.pow(rawEnergy, 0.85) * (0.65 + centerWeight * 0.45);
+          level = Math.max(0.1 + centerWeight * 0.12, Math.min(1, boosted));
         }
 
         const barHeight = Math.max(4, level * (height - 6));
         const x = i * (barWidth + gap);
         const y = (height - barHeight) / 2;
-        const barRatio = i / BAR_COUNT;
 
-        ctx2d.fillStyle =
-          barRatio <= progressRatio
-            ? "#3B82F6"
-            : isPlaying
-              ? "rgba(96, 165, 250, 0.35)"
-              : "#23293B";
+        // Center is the brightest/bluest, tapering softly toward the edges
+        if (isPlaying) {
+          const alpha = 0.28 + centerWeight * 0.72;
+          const r = Math.round(37 + centerWeight * 59); // 37 -> 96
+          const g = Math.round(99 + centerWeight * 66); // 99 -> 165
+          const b = Math.round(235 + centerWeight * 15); // 235 -> 250
+          ctx2d.fillStyle = `rgba(${r}, ${g}, ${b}, ${alpha.toFixed(2)})`;
+        } else {
+          const alpha = 0.22 + centerWeight * 0.55;
+          ctx2d.fillStyle = `rgba(59, 130, 246, ${alpha.toFixed(2)})`;
+        }
 
         ctx2d.beginPath();
         ctx2d.roundRect(x, y, barWidth, barHeight, Math.min(3, barWidth / 2));
@@ -189,7 +223,7 @@ export function AudioPlayer({
         rafRef.current = null;
       }
     };
-  }, [isPlaying, currentTime, duration]);
+  }, [isPlaying]);
 
   // Close AudioContext on unmount
   useEffect(() => {
@@ -230,19 +264,23 @@ export function AudioPlayer({
       audio.volume = restored;
       setVolume(restored);
       setIsMuted(false);
+      saveMediaVolume(restored, false);
     } else {
       audio.muted = true;
       setIsMuted(true);
+      saveMediaVolume(volume, true);
     }
   }, [volume]);
 
   const handleVolumeChange = useCallback((nextVol: number) => {
     const audio = audioRef.current;
     if (!audio) return;
+    const nextMuted = nextVol === 0;
     audio.volume = nextVol;
-    audio.muted = nextVol === 0;
+    audio.muted = nextMuted;
     setVolume(nextVol);
-    setIsMuted(nextVol === 0);
+    setIsMuted(nextMuted);
+    saveMediaVolume(nextVol, nextMuted);
   }, []);
 
   const handleRateChange = useCallback((rate: number) => {
@@ -389,22 +427,28 @@ export function AudioPlayer({
         ref={audioRef}
         src={src}
         preload="metadata"
-        onPlay={() => setIsPlaying(true)}
+        onPlay={() => {
+          ensureAnalyser();
+          setIsPlaying(true);
+        }}
         onPause={() => setIsPlaying(false)}
         onEnded={() => setIsPlaying(false)}
         onLoadedMetadata={(e) => {
-          const a = e.currentTarget;
-          setDuration(Number.isFinite(a.duration) ? a.duration : 0);
+          syncDuration(e.currentTarget);
           setMediaError(null);
         }}
+        onLoadedData={(e) => syncDuration(e.currentTarget)}
+        onDurationChange={(e) => syncDuration(e.currentTarget)}
         onTimeUpdate={(e) => {
           const a = e.currentTarget;
+          syncDuration(a);
           if (!isScrubbing) {
             setCurrentTime(a.currentTime);
           }
-          if (a.buffered.length > 0 && a.duration > 0) {
+          const activeDuration = resolveMediaDuration(a);
+          if (a.buffered.length > 0 && activeDuration > 0) {
             const end = a.buffered.end(a.buffered.length - 1);
-            setBufferedPercent(Math.min(100, (end / a.duration) * 100));
+            setBufferedPercent(Math.min(100, (end / activeDuration) * 100));
           }
         }}
         onError={() =>
@@ -534,31 +578,31 @@ export function AudioPlayer({
             </div>
           </div>
 
-          {/* Primary Transport Controls */}
-          <div className="flex items-center justify-between gap-2 pt-1">
+          {/* Primary Transport Controls (3-col grid keeps center buttons fixed) */}
+          <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2 pt-1">
             <button
               type="button"
               onClick={toggleLoop}
               aria-label={isLooping ? "Desactivar repetición" : "Repetir audio"}
               title={isLooping ? "Repetición activada" : "Repetir audio"}
-              className={`cf-press cf-btn rounded-xl p-2 cursor-pointer ${
+              className={`cf-press cf-btn justify-self-start rounded-xl border p-2 cursor-pointer ${
                 isLooping
-                  ? "bg-blue-500/20 text-blue-300 border border-blue-500/40"
-                  : "text-[#94A3B8] hover:text-white hover:bg-[#1C2233]"
+                  ? "bg-blue-500/20 text-blue-300 border-blue-500/40"
+                  : "border-transparent text-[#94A3B8] hover:text-white hover:bg-[#1C2233]"
               }`}
             >
               <Repeat className="w-4 h-4" />
             </button>
 
-            <div className="flex items-center gap-3">
+            <div className="flex items-center justify-self-center gap-3">
               <button
                 type="button"
                 onClick={() => skipBy(-10)}
                 aria-label="Retroceder 10 segundos (J)"
                 title="Retroceder 10 s (J)"
-                className="cf-press cf-btn rounded-xl border border-[#23293B] bg-[#151926] hover:bg-[#1C2233] p-2.5 text-[#CBD5E1] hover:text-white cursor-pointer"
+                className="cf-press cf-btn rounded-xl border border-[#23293B] bg-[#151926] hover:bg-[#1C2233] p-2 text-[#CBD5E1] hover:text-white cursor-pointer"
               >
-                <RotateCcw className="w-4 h-4" />
+                <SkipSecondsIcon direction="backward" seconds={10} className="w-5 h-5" />
               </button>
 
               <button
@@ -580,23 +624,23 @@ export function AudioPlayer({
                 onClick={() => skipBy(10)}
                 aria-label="Adelantar 10 segundos (L)"
                 title="Adelantar 10 s (L)"
-                className="cf-press cf-btn rounded-xl border border-[#23293B] bg-[#151926] hover:bg-[#1C2233] p-2.5 text-[#CBD5E1] hover:text-white cursor-pointer"
+                className="cf-press cf-btn rounded-xl border border-[#23293B] bg-[#151926] hover:bg-[#1C2233] p-2 text-[#CBD5E1] hover:text-white cursor-pointer"
               >
-                <RotateCw className="w-4 h-4" />
+                <SkipSecondsIcon direction="forward" seconds={10} className="w-5 h-5" />
               </button>
             </div>
 
             {/* Playback Speed */}
-            <div className="relative">
+            <div className="relative justify-self-end">
               <button
                 type="button"
                 onClick={() => setSpeedMenuOpen((prev) => !prev)}
                 aria-label="Velocidad de reproducción"
                 title="Velocidad de reproducción"
-                className={`cf-press cf-btn rounded-xl px-2.5 py-1.5 font-mono text-xs font-medium cursor-pointer ${
+                className={`cf-press cf-btn min-w-[3.25rem] rounded-xl border px-2.5 py-1.5 text-center font-mono text-xs font-medium cursor-pointer ${
                   playbackRate !== 1
-                    ? "bg-blue-500/20 text-blue-300 border border-blue-500/40"
-                    : "border border-[#23293B] bg-[#151926] text-[#CBD5E1] hover:text-white hover:bg-[#1C2233]"
+                    ? "bg-blue-500/20 text-blue-300 border-blue-500/40"
+                    : "border-[#23293B] bg-[#151926] text-[#CBD5E1] hover:text-white hover:bg-[#1C2233]"
                 }`}
               >
                 {playbackRate}x

@@ -8,35 +8,23 @@ import {
   PictureInPicture2,
   Play,
   Repeat,
-  RotateCcw,
-  RotateCw,
   Volume1,
   Volume2,
   VolumeX,
 } from "lucide-react";
-import { CustomSlider } from "./CustomControls";
+import {
+  formatMediaTime,
+  getSavedMediaVolume,
+  PLAYBACK_RATES,
+  resolveMediaDuration,
+  saveMediaVolume,
+} from "@/lib/vault/media-preferences";
+import { CustomSlider, SkipSecondsIcon } from "./CustomControls";
 
 interface VideoPlayerProps {
   src: string;
   title?: string;
   className?: string;
-}
-
-const PLAYBACK_RATES = [0.5, 0.75, 1, 1.25, 1.5, 2] as const;
-
-function formatMediaTime(seconds: number): string {
-  if (!Number.isFinite(seconds) || seconds < 0) return "0:00";
-  const totalSeconds = Math.floor(seconds);
-  const hours = Math.floor(totalSeconds / 3600);
-  const minutes = Math.floor((totalSeconds % 3600) / 60);
-  const secs = totalSeconds % 60;
-
-  if (hours > 0) {
-    return `${hours}:${minutes.toString().padStart(2, "0")}:${secs
-      .toString()
-      .padStart(2, "0")}`;
-  }
-  return `${minutes}:${secs.toString().padStart(2, "0")}`;
 }
 
 export function VideoPlayer({ src, title, className = "" }: VideoPlayerProps) {
@@ -50,8 +38,8 @@ export function VideoPlayer({ src, title, className = "" }: VideoPlayerProps) {
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [bufferedPercent, setBufferedPercent] = useState(0);
-  const [volume, setVolume] = useState(1);
-  const [isMuted, setIsMuted] = useState(false);
+  const [volume, setVolume] = useState(() => getSavedMediaVolume().volume);
+  const [isMuted, setIsMuted] = useState(() => getSavedMediaVolume().muted);
   const [playbackRate, setPlaybackRate] = useState<number>(1);
   const [isLooping, setIsLooping] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -89,6 +77,32 @@ export function VideoPlayer({ src, title, className = "" }: VideoPlayerProps) {
     setShowControls(true);
     scheduleHideControls();
   }, [scheduleHideControls]);
+
+  const syncDuration = useCallback((el: HTMLVideoElement) => {
+    const resolved = resolveMediaDuration(el);
+    if (resolved > 0) {
+      setDuration(resolved);
+    }
+  }, []);
+
+  // Apply persisted volume/mute and read duration if metadata is already ready
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video) return;
+    video.volume = volume;
+    video.muted = isMuted;
+  }, [volume, isMuted]);
+
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video) return;
+    if (video.readyState >= 1) {
+      const resolved = resolveMediaDuration(video);
+      if (resolved > 0) {
+        setDuration(resolved);
+      }
+    }
+  }, [src]);
 
   useEffect(() => {
     if (!isPlaying || isScrubbing || speedMenuOpen) {
@@ -151,9 +165,11 @@ export function VideoPlayer({ src, title, className = "" }: VideoPlayerProps) {
       video.volume = restored;
       setVolume(restored);
       setIsMuted(false);
+      saveMediaVolume(restored, false);
     } else {
       video.muted = true;
       setIsMuted(true);
+      saveMediaVolume(volume, true);
     }
     revealControls();
   }, [volume, revealControls]);
@@ -162,10 +178,12 @@ export function VideoPlayer({ src, title, className = "" }: VideoPlayerProps) {
     (nextVol: number) => {
       const video = videoRef.current;
       if (!video) return;
+      const nextMuted = nextVol === 0;
       video.volume = nextVol;
-      video.muted = nextVol === 0;
+      video.muted = nextMuted;
       setVolume(nextVol);
-      setIsMuted(nextVol === 0);
+      setIsMuted(nextMuted);
+      saveMediaVolume(nextVol, nextMuted);
       revealControls();
     },
     [revealControls]
@@ -375,18 +393,21 @@ export function VideoPlayer({ src, title, className = "" }: VideoPlayerProps) {
         onCanPlay={() => setIsBuffering(false)}
         onPlaying={() => setIsBuffering(false)}
         onLoadedMetadata={(e) => {
-          const v = e.currentTarget;
-          setDuration(Number.isFinite(v.duration) ? v.duration : 0);
+          syncDuration(e.currentTarget);
           setMediaError(null);
         }}
+        onLoadedData={(e) => syncDuration(e.currentTarget)}
+        onDurationChange={(e) => syncDuration(e.currentTarget)}
         onTimeUpdate={(e) => {
           const v = e.currentTarget;
+          syncDuration(v);
           if (!isScrubbing) {
             setCurrentTime(v.currentTime);
           }
-          if (v.buffered.length > 0 && v.duration > 0) {
+          const activeDuration = resolveMediaDuration(v);
+          if (v.buffered.length > 0 && activeDuration > 0) {
             const end = v.buffered.end(v.buffered.length - 1);
-            setBufferedPercent(Math.min(100, (end / v.duration) * 100));
+            setBufferedPercent(Math.min(100, (end / activeDuration) * 100));
           }
         }}
         onError={() =>
@@ -530,7 +551,7 @@ export function VideoPlayer({ src, title, className = "" }: VideoPlayerProps) {
               title="Retroceder 10 s (J)"
               className="cf-press cf-btn hidden sm:inline-flex items-center justify-center rounded-lg p-1.5 text-[#CBD5E1] hover:text-white hover:bg-[#1C2233]/90 cursor-pointer"
             >
-              <RotateCcw className="w-4 h-4" />
+              <SkipSecondsIcon direction="backward" seconds={10} className="w-5 h-5" />
             </button>
 
             <button
@@ -540,7 +561,7 @@ export function VideoPlayer({ src, title, className = "" }: VideoPlayerProps) {
               title="Adelantar 10 s (L)"
               className="cf-press cf-btn hidden sm:inline-flex items-center justify-center rounded-lg p-1.5 text-[#CBD5E1] hover:text-white hover:bg-[#1C2233]/90 cursor-pointer"
             >
-              <RotateCw className="w-4 h-4" />
+              <SkipSecondsIcon direction="forward" seconds={10} className="w-5 h-5" />
             </button>
 
             {/* Volume */}
@@ -554,15 +575,20 @@ export function VideoPlayer({ src, title, className = "" }: VideoPlayerProps) {
               >
                 <VolumeIcon className="w-4 h-4" />
               </button>
-              <div className="hidden sm:block w-20">
-                <CustomSlider
-                  min={0}
-                  max={1}
-                  step={0.02}
-                  value={isMuted ? 0 : volume}
-                  onChange={handleVolumeChange}
-                  ariaLabel="Volumen del video"
-                />
+              <div className="hidden sm:flex items-center gap-2">
+                <div className="w-20">
+                  <CustomSlider
+                    min={0}
+                    max={1}
+                    step={0.02}
+                    value={isMuted ? 0 : volume}
+                    onChange={handleVolumeChange}
+                    ariaLabel="Volumen del video"
+                  />
+                </div>
+                <span className="w-8 font-mono text-[11px] tabular-nums text-[#94A3B8]">
+                  {Math.round((isMuted ? 0 : volume) * 100)}%
+                </span>
               </div>
             </div>
 
@@ -583,10 +609,10 @@ export function VideoPlayer({ src, title, className = "" }: VideoPlayerProps) {
                 onClick={() => setSpeedMenuOpen((prev) => !prev)}
                 aria-label="Velocidad de reproducción"
                 title="Velocidad de reproducción"
-                className={`cf-press cf-btn rounded-lg px-2 py-1 font-mono text-[11px] font-medium cursor-pointer ${
+                className={`cf-press cf-btn min-w-[2.75rem] rounded-lg border px-2 py-1 text-center font-mono text-[11px] font-medium cursor-pointer ${
                   playbackRate !== 1
-                    ? "bg-blue-500/20 text-blue-300 border border-blue-500/40"
-                    : "text-[#CBD5E1] hover:text-white hover:bg-[#1C2233]/90"
+                    ? "bg-blue-500/20 text-blue-300 border-blue-500/40"
+                    : "border-transparent text-[#CBD5E1] hover:text-white hover:bg-[#1C2233]/90"
                 }`}
               >
                 {playbackRate}x
@@ -617,10 +643,10 @@ export function VideoPlayer({ src, title, className = "" }: VideoPlayerProps) {
               onClick={toggleLoop}
               aria-label={isLooping ? "Desactivar repetición" : "Repetir video"}
               title={isLooping ? "Repetición activada" : "Repetir video"}
-              className={`cf-press cf-btn rounded-lg p-1.5 cursor-pointer ${
+              className={`cf-press cf-btn rounded-lg border p-1.5 cursor-pointer ${
                 isLooping
-                  ? "bg-blue-500/20 text-blue-300"
-                  : "text-[#CBD5E1] hover:text-white hover:bg-[#1C2233]/90"
+                  ? "bg-blue-500/20 text-blue-300 border-blue-500/40"
+                  : "border-transparent text-[#CBD5E1] hover:text-white hover:bg-[#1C2233]/90"
               }`}
             >
               <Repeat className="w-4 h-4" />
