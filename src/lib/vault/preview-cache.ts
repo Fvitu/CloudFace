@@ -46,13 +46,20 @@ function revokeBlobObjectUrl(url: string): void {
   }
 }
 
+interface InFlightLoad {
+  promise: Promise<CachedDecryptedFile>;
+  controller: AbortController;
+  waiters: number;
+  progressListeners: Set<(percent: number) => void>;
+}
+
 /**
  * In-memory Zero-Knowledge LRU cache for decrypted file previews and full viewer data.
  * Lives only while the vault is unlocked and revokes all Object URLs on clear/lock.
  */
 export class DecryptedPreviewCache {
   private entries = new Map<string, CachedDecryptedFile>();
-  private inFlight = new Map<string, Promise<CachedDecryptedFile>>();
+  private inFlight = new Map<string, InFlightLoad>();
   private totalBytes = 0;
   private activeCount = 0;
   private queue: Array<() => void> = [];
@@ -137,11 +144,21 @@ export class DecryptedPreviewCache {
       revokeBlobObjectUrl(entry.objectUrl);
     }
     this.entries.clear();
+    for (const flight of this.inFlight.values()) {
+      flight.controller.abort(
+        new DOMException("Caché de vistas previas limpiada", "AbortError")
+      );
+    }
     this.inFlight.clear();
     this.totalBytes = 0;
-    this.queue = [];
-    this.clearController.abort();
+    this.clearController.abort(
+      new DOMException("Caché de vistas previas limpiada", "AbortError")
+    );
     this.clearController = new AbortController();
+    const pendingQueue = this.queue.splice(0, this.queue.length);
+    for (const runNext of pendingQueue) {
+      runNext();
+    }
   }
 
   private evictIfNeeded(protectedBlobId: string): void {
@@ -199,61 +216,135 @@ export class DecryptedPreviewCache {
       return cached;
     }
 
-    const existingFlight = this.inFlight.get(file.blobId);
-    if (existingFlight) {
-      return existingFlight;
+    if (options?.signal?.aborted) {
+      throw new DOMException("Descarga cancelada", "AbortError");
     }
 
-    const clearSignal = this.clearController.signal;
-    const loadPromise = this.runWithLimit(async () => {
-      if (clearSignal.aborted || options?.signal?.aborted) {
-        throw new DOMException("Descarga cancelada", "AbortError");
-      }
-      const combinedSignal =
-        options?.signal && typeof AbortSignal.any === "function"
-          ? AbortSignal.any([clearSignal, options.signal])
-          : options?.signal ?? clearSignal;
+    let flight = this.inFlight.get(file.blobId);
+    if (!flight) {
+      const clearSignal = this.clearController.signal;
+      const internalController = new AbortController();
+      const progressListeners = new Set<(percent: number) => void>();
 
-      const res = await fetch(`/api/hf/blob/${file.blobId}`, {
-        cache: "no-store",
-        signal: combinedSignal,
+      const onClearAbort = () => {
+        internalController.abort(
+          clearSignal.reason ?? new DOMException("Descarga cancelada", "AbortError")
+        );
+      };
+      if (clearSignal.aborted) {
+        onClearAbort();
+      } else {
+        clearSignal.addEventListener("abort", onClearAbort, { once: true });
+      }
+
+      const loadPromise = this.runWithLimit(async () => {
+        if (clearSignal.aborted || internalController.signal.aborted) {
+          throw new DOMException("Descarga cancelada", "AbortError");
+        }
+
+        const res = await fetch(`/api/hf/blob/${file.blobId}`, {
+          cache: "no-store",
+          signal: internalController.signal,
+        });
+        if (!res.ok) {
+          throw new Error("No se pudo descargar el archivo cifrado.");
+        }
+
+        const encryptedBuffer = new Uint8Array(await res.arrayBuffer());
+        const plainBytes = await decryptFileOffMainThread(
+          masterKey,
+          encryptedBuffer,
+          file.blobId,
+          (pct) => {
+            for (const listener of progressListeners) {
+              listener(pct);
+            }
+          },
+          file.cipherFormat
+        );
+
+        const mimeType = resolvePreviewMimeType(file);
+        const objectUrl = createBlobObjectUrl(plainBytes, mimeType);
+        const textSnippet = isTextEditable(file.extension, file.mimeType)
+          ? new TextDecoder().decode(plainBytes.subarray(0, 2048)).slice(0, 700)
+          : undefined;
+
+        const entry: CachedDecryptedFile = {
+          blobId: file.blobId,
+          plainBytes,
+          objectUrl,
+          mimeType,
+          size: plainBytes.byteLength,
+          textSnippet,
+          cachedAt: Date.now(),
+        };
+
+        this.set(entry);
+        return entry;
+      }).finally(() => {
+        clearSignal.removeEventListener("abort", onClearAbort);
+        if (this.inFlight.get(file.blobId)?.promise === loadPromise) {
+          this.inFlight.delete(file.blobId);
+        }
       });
-      if (!res.ok) {
-        throw new Error("No se pudo descargar el archivo cifrado.");
-      }
 
-      const encryptedBuffer = new Uint8Array(await res.arrayBuffer());
-      const plainBytes = await decryptFileOffMainThread(
-        masterKey,
-        encryptedBuffer,
-        file.blobId,
-        options?.onProgress,
-        file.cipherFormat
-      );
+      flight = {
+        promise: loadPromise,
+        controller: internalController,
+        waiters: 0,
+        progressListeners,
+      };
+      this.inFlight.set(file.blobId, flight);
+    }
 
-      const mimeType = resolvePreviewMimeType(file);
-      const objectUrl = createBlobObjectUrl(plainBytes, mimeType);
-      const textSnippet = isTextEditable(file.extension, file.mimeType)
-        ? new TextDecoder().decode(plainBytes.subarray(0, 2048)).slice(0, 700)
-        : undefined;
+    const activeFlight = flight;
+    activeFlight.waiters += 1;
+    const progressCb = options?.onProgress;
+    if (progressCb) {
+      activeFlight.progressListeners.add(progressCb);
+    }
 
-      const entry: CachedDecryptedFile = {
-        blobId: file.blobId,
-        plainBytes,
-        objectUrl,
-        mimeType,
-        size: plainBytes.byteLength,
-        textSnippet,
-        cachedAt: Date.now(),
+    return new Promise<CachedDecryptedFile>((resolve, reject) => {
+      let settled = false;
+      const cleanup = () => {
+        if (progressCb) {
+          activeFlight.progressListeners.delete(progressCb);
+        }
+        options?.signal?.removeEventListener("abort", onCallerAbort);
       };
 
-      this.set(entry);
-      return entry;
-    }).finally(() => {
-      this.inFlight.delete(file.blobId);
-    });
+      const onCallerAbort = () => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        activeFlight.waiters -= 1;
+        if (activeFlight.waiters <= 0) {
+          if (this.inFlight.get(file.blobId) === activeFlight) {
+            this.inFlight.delete(file.blobId);
+          }
+          activeFlight.controller.abort(
+            new DOMException("Descarga cancelada", "AbortError")
+          );
+        }
+        reject(new DOMException("Descarga cancelada", "AbortError"));
+      };
 
-    this.inFlight.set(file.blobId, loadPromise);
-    return loadPromise;
+      options?.signal?.addEventListener("abort", onCallerAbort, { once: true });
+
+      activeFlight.promise.then(
+        (entry) => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          resolve(entry);
+        },
+        (err) => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          reject(err);
+        }
+      );
+    });
   }
 }

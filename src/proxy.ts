@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { isSameOriginMutation } from "@/lib/server/csrf";
 
 const MUTATING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
@@ -45,36 +46,6 @@ function checkRateLimit(
   return { allowed: true, retryAfterSec: 0 };
 }
 
-function isSameOriginMutation(request: NextRequest): boolean {
-  const fetchSite = request.headers.get("sec-fetch-site");
-  if (fetchSite && fetchSite.toLowerCase() === "cross-site") {
-    return false;
-  }
-
-  const origin = request.headers.get("origin");
-  if (origin) {
-    try {
-      const originHost = new URL(origin).host.toLowerCase();
-      const requestHost = (
-        request.headers.get("x-forwarded-host") ??
-        request.headers.get("host") ??
-        ""
-      )
-        .split(",")[0]
-        ?.trim()
-        .toLowerCase();
-
-      if (!requestHost || originHost !== requestHost) {
-        return false;
-      }
-    } catch {
-      return false;
-    }
-  }
-
-  return true;
-}
-
 export function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
 
@@ -117,5 +88,6 @@ export function proxy(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/api/hf/:path*"],
+  // Exclude /api/hf/blob so large streaming uploads bypass Next.js proxy body buffering (10 MB cap).
+  matcher: ["/api/hf/((?!blob$).*)"],
 };

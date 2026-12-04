@@ -5,6 +5,7 @@ import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { NextResponse } from "next/server";
 import { toFriendlyApiErrorResponse } from "@/lib/server/api-error";
+import { isSameOriginMutation } from "@/lib/server/csrf";
 import {
   uploadRepoFileFromDisk,
   uploadRepoFiles,
@@ -20,6 +21,13 @@ function sanitizeCommitTitle(raw: string | null, blobId: string): string {
 }
 
 export async function POST(request: Request) {
+  if (!isSameOriginMutation(request)) {
+    return NextResponse.json(
+      { error: "Solicitud rechazada por validación de origen (CSRF)." },
+      { status: 403 }
+    );
+  }
+
   const session = await getHfSession();
   if (!session) {
     return NextResponse.json({ error: "No autenticado" }, { status: 401 });
@@ -64,6 +72,17 @@ export async function POST(request: Request) {
           { error: "Archivo cifrado faltante o vacío" },
           { status: 400 }
         );
+      }
+
+      const rawContentLength = request.headers.get("content-length");
+      if (rawContentLength !== null && /^\d+$/.test(rawContentLength.trim())) {
+        const expectedSize = Number(rawContentLength.trim());
+        if (Number.isSafeInteger(expectedSize) && expectedSize > 0 && stat.size !== expectedSize) {
+          return NextResponse.json(
+            { error: "La carga del archivo cifrado quedó incompleta." },
+            { status: 400 }
+          );
+        }
       }
 
       await uploadRepoFileFromDisk(
