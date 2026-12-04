@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  createProgressAwareFetch,
   createUserDataset,
   deleteUserDataset,
   getHfAccountStorage,
@@ -472,5 +473,73 @@ describe("getHfApiUsage", () => {
     expect(usage.nextSlotReleaseAt).toBe("2026-12-03T15:15:00.000Z");
     expect(usage.recentCommits).toHaveLength(3);
     expect(usage.apiRateLimit?.remaining).toBe(495);
+  });
+});
+
+describe("createProgressAwareFetch", () => {
+  it("streams Blob bodies in chunks, sets content-length, and reports incremental progress", async () => {
+    const payload = new Uint8Array(150 * 1024); // > 2 x 64 KiB chunks
+    const progressEvents: number[] = [];
+    let receivedLength = 0;
+    let contentLengthHeader: string | null = null;
+
+    const mockBaseFetch = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      contentLengthHeader = new Headers(init?.headers).get("content-length");
+      const reader = (init?.body as ReadableStream<Uint8Array>).getReader();
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value) receivedLength += value.byteLength;
+      }
+      return new Response("ok", { status: 200 });
+    });
+
+    const wrappedFetch = createProgressAwareFetch(mockBaseFetch as unknown as typeof fetch);
+    await wrappedFetch("https://huggingface.co/upload", {
+      method: "PUT",
+      body: new Blob([payload]),
+      progressHint: {
+        progressCallback: (p: number) => progressEvents.push(p),
+      },
+    } as RequestInit);
+
+    expect(contentLengthHeader).toBe(String(payload.byteLength));
+    expect(receivedLength).toBe(payload.byteLength);
+    expect(progressEvents.length).toBeGreaterThanOrEqual(3);
+    expect(progressEvents[0]).toBeGreaterThan(0);
+    expect(progressEvents[0]).toBeLessThan(1);
+    expect(progressEvents[progressEvents.length - 1]).toBe(0.999);
+  });
+
+  it("aggregates multipart upload progress across parts", async () => {
+    const partBytes = new Uint8Array(32 * 1024);
+    const progressEvents: number[] = [];
+    const sharedCallback = (p: number) => progressEvents.push(p);
+
+    const mockBaseFetch = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const reader = (init?.body as ReadableStream<Uint8Array>).getReader();
+      while (!(await reader.read()).done) {
+        // drain
+      }
+      return new Response("ok", { status: 200 });
+    });
+
+    const wrappedFetch = createProgressAwareFetch(mockBaseFetch as unknown as typeof fetch);
+
+    await wrappedFetch("https://huggingface.co/part1", {
+      method: "PUT",
+      body: new Blob([partBytes]),
+      progressHint: { progressCallback: sharedCallback, part: 1, numParts: 2 },
+    } as RequestInit);
+
+    expect(progressEvents[progressEvents.length - 1]).toBeCloseTo(0.4995, 3);
+
+    await wrappedFetch("https://huggingface.co/part2", {
+      method: "PUT",
+      body: new Blob([partBytes]),
+      progressHint: { progressCallback: sharedCallback, part: 2, numParts: 2 },
+    } as RequestInit);
+
+    expect(progressEvents[progressEvents.length - 1]).toBe(0.999);
   });
 });

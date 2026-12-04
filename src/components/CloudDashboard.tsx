@@ -1660,7 +1660,7 @@ export function CloudDashboard({
                     ? {
                         ...t,
                         stage: "encrypting",
-                        progress: Math.min(25, Math.round(pct * 0.25)),
+                        progress: Math.min(20, Math.round(pct * 0.2)),
                       }
                     : t
                 )
@@ -1674,7 +1674,7 @@ export function CloudDashboard({
 
           setUploadTasks((prev) =>
             prev.map((t) =>
-              t.id === taskId ? { ...t, stage: "uploading", progress: 25 } : t
+              t.id === taskId ? { ...t, stage: "uploading", progress: 20 } : t
             )
           );
 
@@ -1690,23 +1690,88 @@ export function CloudDashboard({
             xhr.setRequestHeader("Content-Type", "application/octet-stream");
             xhr.setRequestHeader("X-Blob-Id", blobId);
             xhr.setRequestHeader("X-Commit-Title", commitTitle);
-            xhr.upload.onprogress = (ev) => {
-              if (!ev.lengthComputable || ev.total <= 0) return;
-              const uploadPct = Math.min(
-                99,
-                Math.max(25, 25 + Math.round((ev.loaded / ev.total) * 74))
-              );
+            xhr.setRequestHeader("X-Stream-Progress", "1");
+
+            let processedOffset = 0;
+            let sawDone = false;
+            let streamError: string | null = null;
+
+            const updateUploadProgress = (nextPct: number) => {
               setUploadTasks((prev) =>
                 prev.map((t) =>
                   t.id === taskId
-                    ? { ...t, stage: "uploading", progress: uploadPct }
+                    ? {
+                        ...t,
+                        stage: "uploading",
+                        progress: Math.max(t.progress, nextPct),
+                      }
                     : t
                 )
               );
             };
+
+            const consumeStreamLines = (flushRemainder = false) => {
+              const chunk = xhr.responseText.slice(processedOffset);
+              if (!chunk) return;
+              const lastNewline = chunk.lastIndexOf("\n");
+              const completePart = flushRemainder
+                ? chunk
+                : lastNewline >= 0
+                  ? chunk.slice(0, lastNewline + 1)
+                  : "";
+              if (!completePart) return;
+              processedOffset += completePart.length;
+
+              for (const rawLine of completePart.split("\n")) {
+                const line = rawLine.trim();
+                if (!line) continue;
+                try {
+                  const event = JSON.parse(line) as
+                    | { type: "progress"; progress: number }
+                    | { type: "done"; ok: boolean; blobId?: string }
+                    | { type: "error"; error?: string };
+                  if (event.type === "progress" && typeof event.progress === "number") {
+                    const hfPct = Math.min(
+                      99,
+                      Math.max(30, 30 + Math.round(event.progress * 69))
+                    );
+                    updateUploadProgress(hfPct);
+                  } else if (event.type === "done" && event.ok) {
+                    sawDone = true;
+                  } else if (event.type === "error") {
+                    streamError = event.error ?? "Fallo al subir blob cifrado.";
+                  }
+                } catch {
+                  // Ignore malformed partial line
+                }
+              }
+            };
+
+            xhr.upload.onprogress = (ev) => {
+              if (!ev.lengthComputable || ev.total <= 0) return;
+              const localPct = Math.min(
+                30,
+                Math.max(20, 20 + Math.round((ev.loaded / ev.total) * 10))
+              );
+              updateUploadProgress(localPct);
+            };
+            xhr.onprogress = () => {
+              if (xhr.status >= 200 && xhr.status < 300) {
+                consumeStreamLines(false);
+              }
+            };
             xhr.onload = () => {
               if (xhr.status >= 200 && xhr.status < 300) {
-                resolve();
+                consumeStreamLines(true);
+                if (streamError) {
+                  reject(new Error(streamError));
+                  return;
+                }
+                if (sawDone) {
+                  resolve();
+                  return;
+                }
+                reject(new Error("La subida se interrumpió antes de completarse."));
                 return;
               }
               try {
@@ -4404,11 +4469,11 @@ export function CloudDashboard({
                       className="space-y-1.5"
                     >
                       <div className="flex items-center justify-between gap-2 text-xs">
-                        <span className="text-[#CBD5E1] truncate max-w-[155px]">
+                        <span className="text-[#CBD5E1] truncate min-w-0 flex-1">
                           {task.fileName}
                         </span>
                         <span
-                          className={`inline-flex items-center gap-1.5 text-[11px] font-medium tabular-nums ${
+                          className={`inline-flex items-center gap-1.5 shrink-0 whitespace-nowrap text-[11px] font-medium tabular-nums ${
                             task.stage === "error"
                               ? "text-red-400"
                               : task.stage === "done"
@@ -4419,10 +4484,10 @@ export function CloudDashboard({
                           {(task.stage === "encrypting" ||
                             task.stage === "uploading" ||
                             task.stage === "syncing") && (
-                            <Loader2 className="w-3 h-3 animate-spin" />
+                            <Loader2 className="w-3 h-3 shrink-0 animate-spin" />
                           )}
                           {task.stage === "done" && (
-                            <CheckCircle2 className="w-3 h-3" />
+                            <CheckCircle2 className="w-3 h-3 shrink-0" />
                           )}
                           {task.stage === "encrypting" &&
                             `Cifrando... ${task.progress}%`}

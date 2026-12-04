@@ -4,6 +4,7 @@ import path from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { NextResponse } from "next/server";
+import { classifyError } from "@/lib/errors";
 import { toFriendlyApiErrorResponse } from "@/lib/server/api-error";
 import { isSameOriginMutation } from "@/lib/server/csrf";
 import {
@@ -83,6 +84,80 @@ export async function POST(request: Request) {
             { status: 400 }
           );
         }
+      }
+
+      const streamProgress =
+        request.headers.get("x-stream-progress") === "1";
+
+      if (streamProgress) {
+        const diskPath = tmpFilePath;
+        tmpFilePath = null;
+        const encoder = new TextEncoder();
+
+        const stream = new ReadableStream<Uint8Array>({
+          async start(controller) {
+            let lastSentPct = -1;
+            const sendLine = (payload: unknown) => {
+              try {
+                controller.enqueue(
+                  encoder.encode(`${JSON.stringify(payload)}\n`)
+                );
+              } catch {
+                // Stream already closed/cancelled
+              }
+            };
+
+            try {
+              sendLine({ type: "progress", progress: 0 });
+              await uploadRepoFileFromDisk(
+                session.token,
+                session.repoId,
+                `blobs/${blobId}.enc`,
+                diskPath,
+                commitTitle,
+                {
+                  abortSignal: request.signal,
+                  onProgress: (progress) => {
+                    const roundedPct = Math.round(progress * 100);
+                    if (roundedPct !== lastSentPct) {
+                      lastSentPct = roundedPct;
+                      sendLine({ type: "progress", progress });
+                    }
+                  },
+                }
+              );
+              sendLine({ type: "done", ok: true, blobId });
+            } catch (err: unknown) {
+              const classified = classifyError(
+                err,
+                "Error al subir el archivo cifrado."
+              );
+              sendLine({
+                type: "error",
+                error: classified.message,
+                code: classified.code,
+              });
+            } finally {
+              await fs.promises.unlink(diskPath).catch(() => {});
+              try {
+                controller.close();
+              } catch {
+                // Already closed
+              }
+            }
+          },
+          async cancel() {
+            await fs.promises.unlink(diskPath).catch(() => {});
+          },
+        });
+
+        return new Response(stream, {
+          status: 200,
+          headers: {
+            "Content-Type": "application/x-ndjson; charset=utf-8",
+            "Cache-Control": "no-cache, no-transform",
+          },
+        });
       }
 
       await uploadRepoFileFromDisk(

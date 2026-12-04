@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import {
+  commitIter,
   createRepo,
   deleteFiles,
   deleteRepo,
@@ -190,24 +191,243 @@ export async function uploadRepoFiles(
   });
 }
 
+interface HfProgressHint {
+  progressCallback: (progress: number) => void;
+  part?: number;
+  numParts?: number;
+}
+
+const STREAM_CHUNK_BYTES = 64 * 1024;
+
+function bodyToStreamWithLength(
+  body: BodyInit
+): { stream: ReadableStream<Uint8Array>; totalBytes: number } | null {
+  if (typeof body === "string") {
+    const encoded = new TextEncoder().encode(body);
+    return {
+      totalBytes: encoded.byteLength,
+      stream: chunkUint8ArrayToStream(encoded),
+    };
+  }
+  if (body instanceof ArrayBuffer) {
+    return {
+      totalBytes: body.byteLength,
+      stream: chunkUint8ArrayToStream(new Uint8Array(body)),
+    };
+  }
+  if (ArrayBuffer.isView(body)) {
+    const view = new Uint8Array(body.buffer, body.byteOffset, body.byteLength);
+    return {
+      totalBytes: view.byteLength,
+      stream: chunkUint8ArrayToStream(view),
+    };
+  }
+  if (body instanceof Blob) {
+    const reader = body.stream().getReader();
+    let buffer: Uint8Array | null = null;
+    let offset = 0;
+
+    return {
+      totalBytes: body.size,
+      stream: new ReadableStream<Uint8Array>({
+        async pull(controller) {
+          while (true) {
+            if (buffer && offset < buffer.byteLength) {
+              const end = Math.min(offset + STREAM_CHUNK_BYTES, buffer.byteLength);
+              controller.enqueue(buffer.subarray(offset, end));
+              offset = end;
+              if (offset >= buffer.byteLength) {
+                buffer = null;
+                offset = 0;
+              }
+              return;
+            }
+            const { done, value } = await reader.read();
+            if (done) {
+              controller.close();
+              return;
+            }
+            if (value && value.byteLength > 0) {
+              buffer = value;
+              offset = 0;
+            }
+          }
+        },
+        async cancel(reason) {
+          await reader.cancel(reason).catch(() => {});
+        },
+      }),
+    };
+  }
+  return null;
+}
+
+function chunkUint8ArrayToStream(bytes: Uint8Array): ReadableStream<Uint8Array> {
+  let offset = 0;
+  return new ReadableStream<Uint8Array>({
+    pull(controller) {
+      if (offset >= bytes.byteLength) {
+        controller.close();
+        return;
+      }
+      const end = Math.min(offset + STREAM_CHUNK_BYTES, bytes.byteLength);
+      controller.enqueue(bytes.subarray(offset, end));
+      offset = end;
+    },
+  });
+}
+
+/**
+ * Custom fetch wrapper for @huggingface/hub's commitIter in Node.js so
+ * upload progress callbacks fire incrementally as request body chunks are sent.
+ */
+export function createProgressAwareFetch(
+  baseFetch: typeof fetch = fetch
+): typeof fetch {
+  const multipartTracking = new WeakMap<
+    (progress: number) => void,
+    { numParts: number; partsProgress: Record<number, number> }
+  >();
+
+  return async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    const initWithHint = init as
+      | (RequestInit & { progressHint?: HfProgressHint })
+      | undefined;
+    const progressHint = initWithHint?.progressHint;
+    const method = (initWithHint?.method ?? "GET").toUpperCase();
+
+    if (
+      !progressHint ||
+      (method !== "PUT" && method !== "POST") ||
+      !initWithHint?.body
+    ) {
+      return baseFetch(input, init);
+    }
+
+    const prepared = bodyToStreamWithLength(initWithHint.body);
+    if (!prepared || prepared.totalBytes === 0) {
+      return baseFetch(input, init);
+    }
+
+    const { progressCallback, part, numParts } = progressHint;
+    const { stream: rawStream, totalBytes } = prepared;
+    let bytesSent = 0;
+
+    const report = (ratio: number) => {
+      if (part !== undefined && numParts !== undefined && numParts > 0) {
+        let tracking = multipartTracking.get(progressCallback);
+        if (!tracking) {
+          tracking = { numParts, partsProgress: {} };
+          multipartTracking.set(progressCallback, tracking);
+        }
+        tracking.partsProgress[part] = ratio;
+        let sum = 0;
+        for (const p of Object.values(tracking.partsProgress)) {
+          sum += p;
+        }
+        const totalRatio = sum / tracking.numParts;
+        progressCallback(totalRatio >= 1 ? 0.999 : totalRatio);
+      } else {
+        progressCallback(ratio >= 1 ? 0.999 : ratio);
+      }
+    };
+
+    const reader = rawStream.getReader();
+    const trackedStream = new ReadableStream<Uint8Array>({
+      async pull(controller) {
+        const { done, value } = await reader.read();
+        if (done) {
+          controller.close();
+          return;
+        }
+        if (value) {
+          bytesSent += value.byteLength;
+          report(Math.min(0.999, bytesSent / totalBytes));
+          controller.enqueue(value);
+        }
+      },
+      async cancel(reason) {
+        await reader.cancel(reason).catch(() => {});
+      },
+    });
+
+    const headers = new Headers(initWithHint.headers);
+    if (!headers.has("content-length")) {
+      headers.set("content-length", String(totalBytes));
+    }
+
+    const { progressHint: _ignored, ...cleanInit } = initWithHint;
+    void _ignored;
+
+    return baseFetch(input, {
+      ...cleanInit,
+      headers,
+      body: trackedStream,
+      duplex: "half",
+    } as RequestInit);
+  };
+}
+
 export async function uploadRepoFileFromDisk(
   accessToken: string,
   repoId: string,
   targetPath: string,
   diskPath: string,
-  commitTitle: string
+  commitTitle: string,
+  options?: {
+    onProgress?: (progress: number) => void;
+    abortSignal?: AbortSignal;
+  }
 ): Promise<void> {
   await uploadSemaphore.run(async () => {
     const fileBlob = await fs.openAsBlob(diskPath, {
       type: "application/octet-stream",
     });
-    await uploadFiles({
+
+    if (!options?.onProgress) {
+      await uploadFiles({
+        repo: { type: "dataset", name: repoId },
+        accessToken,
+        files: [{ path: targetPath, content: fileBlob }],
+        commitTitle,
+        useXet: false,
+        abortSignal: options?.abortSignal,
+      });
+      return;
+    }
+
+    let lastProgress = 0;
+    const emit = (next: number) => {
+      const clamped = Math.max(lastProgress, Math.min(1, next));
+      if (clamped > lastProgress) {
+        lastProgress = clamped;
+        options.onProgress?.(clamped);
+      }
+    };
+
+    for await (const event of commitIter({
       repo: { type: "dataset", name: repoId },
       accessToken,
-      files: [{ path: targetPath, content: fileBlob }],
-      commitTitle,
+      operations: [
+        { operation: "addOrUpdate", path: targetPath, content: fileBlob },
+      ],
+      title: commitTitle,
       useXet: false,
-    });
+      abortSignal: options.abortSignal,
+      fetch: createProgressAwareFetch(),
+    })) {
+      if (event.event === "fileProgress") {
+        if (event.state === "hashing") {
+          emit(0.08 * event.progress);
+        } else if (event.state === "uploading") {
+          emit(0.08 + 0.87 * event.progress);
+        }
+      } else if (event.event === "phase" && event.phase === "committing") {
+        emit(0.95);
+      }
+    }
+
+    emit(1);
   });
 }
 
