@@ -570,9 +570,15 @@ function FilePreviewSession({
                 className="flex flex-col items-center gap-3 text-center rounded-2xl border border-[#23293B] bg-[#10131C]/90 backdrop-blur-xl px-7 py-6 shadow-2xl"
               >
                 <div className="w-7 h-7 rounded-full border-2 border-blue-500 border-t-transparent animate-spin" />
-                <p className="text-sm text-[#CBD5E1]">
+                <p className="text-sm text-[#CBD5E1] tabular-nums">
                   Descargando y descifrando AES-256-GCM... {progress}%
                 </p>
+                <div className="w-64 h-1.5 rounded-full bg-[#090B10] overflow-hidden">
+                  <div
+                    className="h-full rounded-full bg-blue-500 cf-shimmer-bar transition-all duration-200"
+                    style={{ width: `${progress}%` }}
+                  />
+                </div>
               </div>
             ) : error ? (
               <div

@@ -250,15 +250,64 @@ export class DecryptedPreviewCache {
           throw new Error("No se pudo descargar el archivo cifrado.");
         }
 
-        const encryptedBuffer = new Uint8Array(await res.arrayBuffer());
+        const notifyProgress = (pct: number) => {
+          for (const listener of progressListeners) {
+            listener(pct);
+          }
+        };
+
+        const totalBytesHeader = Number(res.headers.get("content-length"));
+        const expectedTotal =
+          Number.isFinite(totalBytesHeader) && totalBytesHeader > 0
+            ? totalBytesHeader
+            : file.encryptedSize > 0
+              ? file.encryptedSize
+              : 0;
+
+        let encryptedBuffer: Uint8Array;
+        if (res.body) {
+          const reader = res.body.getReader();
+          const chunks: Uint8Array[] = [];
+          let receivedBytes = 0;
+          let lastDownloadPct = 0;
+
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            if (value && value.byteLength > 0) {
+              chunks.push(value);
+              receivedBytes += value.byteLength;
+              if (expectedTotal > 0) {
+                const dlPct = Math.min(
+                  80,
+                  Math.round((receivedBytes / expectedTotal) * 80)
+                );
+                if (dlPct > lastDownloadPct) {
+                  lastDownloadPct = dlPct;
+                  notifyProgress(dlPct);
+                }
+              }
+            }
+          }
+
+          encryptedBuffer = new Uint8Array(receivedBytes);
+          let offset = 0;
+          for (const chunk of chunks) {
+            encryptedBuffer.set(chunk, offset);
+            offset += chunk.byteLength;
+          }
+          notifyProgress(80);
+        } else {
+          encryptedBuffer = new Uint8Array(await res.arrayBuffer());
+          notifyProgress(80);
+        }
+
         const plainBytes = await decryptFileOffMainThread(
           masterKey,
           encryptedBuffer,
           file.blobId,
           (pct) => {
-            for (const listener of progressListeners) {
-              listener(pct);
-            }
+            notifyProgress(Math.min(100, 80 + Math.round(pct * 0.2)));
           },
           file.cipherFormat
         );
