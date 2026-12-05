@@ -31,7 +31,7 @@ export type BlobCipherFormat = z.infer<typeof BlobCipherFormatSchema>;
 export const VaultFolderSchema = z.object({
   id: z.string().uuid(),
   name: z.string().min(1).max(255),
-  parentId: z.string().uuid().nullable(),
+  parentId: z.string().uuid().nullable().default(null),
   color: z.string().regex(/^#[0-9a-fA-F]{6}$/).default("#3B82F6"),
   starred: z.boolean().default(false),
   trashed: z.boolean().default(false),
@@ -50,7 +50,7 @@ export const VaultFileSchema = z.object({
   mimeType: z.string().max(128),
   size: z.number().int().nonnegative(),
   encryptedSize: z.number().int().nonnegative(),
-  folderId: z.string().uuid().nullable(),
+  folderId: z.string().uuid().nullable().default(null),
   starred: z.boolean().default(false),
   trashed: z.boolean().default(false),
   createdAt: z.string(),
