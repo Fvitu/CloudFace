@@ -263,4 +263,49 @@ describe("CloudFace E2EE Web Crypto Engine", () => {
       NewVaultMetaSchema.parse({ ...baseMeta, iterations: 600_000 })
     ).not.toThrow();
   });
+
+  it("preserves desktopSynced and cipherFormat in large manifests (>2000 items)", async () => {
+    const salt = generateSalt(16);
+    const key = await deriveMasterKey("LargeVault#2026", salt, 100_000);
+    const manifest = createEmptyManifest();
+    const now = new Date().toISOString();
+
+    manifest.folders.push({
+      id: crypto.randomUUID(),
+      name: "SyncedRoot",
+      parentId: null,
+      color: "#3B82F6",
+      starred: false,
+      trashed: false,
+      desktopSynced: true,
+      createdAt: now,
+      updatedAt: now,
+    });
+
+    for (let i = 0; i < 2005; i++) {
+      manifest.files.push({
+        id: crypto.randomUUID(),
+        blobId: crypto.randomUUID(),
+        cipherFormat: "CF02",
+        name: `item-${i}.txt`,
+        extension: ".txt",
+        mimeType: "text/plain",
+        size: 10,
+        encryptedSize: 42,
+        folderId: manifest.folders[0].id,
+        starred: false,
+        trashed: false,
+        desktopSynced: i === 0 ? true : undefined,
+        createdAt: now,
+        updatedAt: now,
+      });
+    }
+
+    const enc = await encryptManifest(key, manifest, { repoId: "user/large" });
+    const dec = await decryptManifest(key, enc, { repoId: "user/large" });
+
+    expect(dec.folders[0].desktopSynced).toBe(true);
+    expect(dec.files[0].cipherFormat).toBe("CF02");
+    expect(dec.files[0].desktopSynced).toBe(true);
+  });
 });

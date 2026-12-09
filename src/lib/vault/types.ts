@@ -35,6 +35,7 @@ export const VaultFolderSchema = z.object({
   color: z.string().regex(/^#[0-9a-fA-F]{6}$/).default("#3B82F6"),
   starred: z.boolean().default(false),
   trashed: z.boolean().default(false),
+  desktopSynced: z.boolean().optional(),
   createdAt: z.string(),
   updatedAt: z.string(),
 });
@@ -53,6 +54,7 @@ export const VaultFileSchema = z.object({
   folderId: z.string().uuid().nullable().default(null),
   starred: z.boolean().default(false),
   trashed: z.boolean().default(false),
+  desktopSynced: z.boolean().optional(),
   createdAt: z.string(),
   updatedAt: z.string(),
 });

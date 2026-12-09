@@ -462,6 +462,9 @@ function validateManifestFast(parsed: unknown): VaultManifest {
       color: typeof item.color === "string" ? item.color : "#3B82F6",
       starred: typeof item.starred === "boolean" ? item.starred : false,
       trashed: typeof item.trashed === "boolean" ? item.trashed : false,
+      ...(typeof item.desktopSynced === "boolean"
+        ? { desktopSynced: item.desktopSynced }
+        : {}),
       createdAt: item.createdAt,
       updatedAt: item.updatedAt,
     };
@@ -494,6 +497,9 @@ function validateManifestFast(parsed: unknown): VaultManifest {
     files[i] = {
       id: item.id,
       blobId: item.blobId,
+      ...(item.cipherFormat === "CF01" || item.cipherFormat === "CF02"
+        ? { cipherFormat: item.cipherFormat }
+        : {}),
       name: item.name,
       extension: item.extension,
       mimeType: item.mimeType,
@@ -502,6 +508,9 @@ function validateManifestFast(parsed: unknown): VaultManifest {
       folderId: item.folderId as string | null,
       starred: typeof item.starred === "boolean" ? item.starred : false,
       trashed: typeof item.trashed === "boolean" ? item.trashed : false,
+      ...(typeof item.desktopSynced === "boolean"
+        ? { desktopSynced: item.desktopSynced }
+        : {}),
       createdAt: item.createdAt,
       updatedAt: item.updatedAt,
     };

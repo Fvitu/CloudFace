@@ -34,6 +34,7 @@ import {
   Loader2,
   Lock,
   Menu,
+  Monitor,
   Palette,
   Pencil,
   Plus,
@@ -56,6 +57,7 @@ import {
   createEmptyManifest,
   DEFAULT_KDF_ITERATIONS,
   deriveMasterKey,
+  extractManifestSeq,
   fromBase64,
   generateSalt,
   toBase64,
@@ -590,24 +592,26 @@ export function CloudDashboard({
     async (
       updater: (current: VaultManifest) => VaultManifest,
       commitTitle: string,
-      historyLabel?: string
+      historyLabel?: string,
+      options?: { skipRemoteMerge?: boolean }
     ) => {
       const previous = manifestRef.current;
-      const updated: VaultManifest = {
+      const baseSeq = previous.seq ?? 0;
+      let latestOptimistic: VaultManifest = {
         ...updater(previous),
-        seq: (previous.seq ?? 0) + 1,
+        seq: baseSeq + 1,
         updatedAt: new Date().toISOString(),
       };
-      manifestRef.current = updated;
-      setManifest(updated);
-      onManifestChange(updated);
+      manifestRef.current = latestOptimistic;
+      setManifest(latestOptimistic);
+      onManifestChange(latestOptimistic);
 
       const previousHistory = historyRef.current;
       if (historyLabel) {
         const nextHistory = pushHistoryEntry(previousHistory, {
           label: historyLabel,
           before: previous,
-          after: updated,
+          after: latestOptimistic,
         });
         historyRef.current = nextHistory;
         setHistory(nextHistory);
@@ -616,9 +620,42 @@ export function CloudDashboard({
       const task = persistQueueRef.current.then(async () => {
         setSyncing(true);
         try {
+          let manifestToSave = latestOptimistic;
+
+          // Check if another client (e.g., CloudFace Desktop) updated vault.enc concurrently
+          if (!options?.skipRemoteMerge) {
+            const checkRes = await fetch("/api/hf/vault?part=enc", {
+              cache: "no-store",
+            });
+            if (checkRes.ok) {
+              const remoteEncBytes = new Uint8Array(
+                await checkRes.arrayBuffer()
+              );
+              const remoteSeq = extractManifestSeq(remoteEncBytes);
+              if (remoteSeq !== null && remoteSeq > baseSeq) {
+                const storedMinSeq = getStoredMinSeq(session.repoId);
+                const remoteLatest = await decryptManifestOffMainThread(
+                  masterKey,
+                  remoteEncBytes,
+                  { repoId: session.repoId, minSeq: storedMinSeq }
+                );
+                recordVerifiedManifestSeq(session.repoId, remoteLatest.seq);
+                manifestToSave = {
+                  ...updater(remoteLatest),
+                  seq: (remoteLatest.seq ?? remoteSeq) + 1,
+                  updatedAt: new Date().toISOString(),
+                };
+                latestOptimistic = manifestToSave;
+                manifestRef.current = manifestToSave;
+                setManifest(manifestToSave);
+                onManifestChange(manifestToSave);
+              }
+            }
+          }
+
           const encrypted = await encryptManifestOffMainThread(
             masterKey,
-            updated,
+            manifestToSave,
             { repoId: session.repoId }
           );
           const formData = new FormData();
@@ -638,10 +675,12 @@ export function CloudDashboard({
             const data = await res.json().catch(() => ({}));
             throw new Error(data.error ?? "No se pudo sincronizar la bóveda.");
           }
-          recordVerifiedManifestSeq(session.repoId, updated.seq);
+          recordVerifiedManifestSeq(session.repoId, manifestToSave.seq);
+          return manifestToSave;
         } catch (err) {
           manifestRef.current = previous;
           setManifest(previous);
+          onManifestChange(previous);
           if (historyLabel) {
             historyRef.current = previousHistory;
             setHistory(previousHistory);
@@ -652,9 +691,11 @@ export function CloudDashboard({
         }
       });
 
-      persistQueueRef.current = task.catch(() => {});
-      await task;
-      return updated;
+      persistQueueRef.current = task.then(
+        () => {},
+        () => {}
+      );
+      return await task;
     },
     [masterKey, onManifestChange, session.repoId]
   );
@@ -672,7 +713,9 @@ export function CloudDashboard({
     try {
       await persistManifest(
         () => entry.before,
-        formatCommitTitle(settings, "undo", entry.label)
+        formatCommitTitle(settings, "undo", entry.label),
+        undefined,
+        { skipRemoteMerge: true }
       );
       if (
         currentFolderId &&
@@ -705,7 +748,9 @@ export function CloudDashboard({
     try {
       await persistManifest(
         () => entry.after,
-        formatCommitTitle(settings, "redo", entry.label)
+        formatCommitTitle(settings, "redo", entry.label),
+        undefined,
+        { skipRemoteMerge: true }
       );
       if (
         currentFolderId &&
@@ -2105,14 +2150,15 @@ export function CloudDashboard({
       playRestoreSound();
     }
     try {
+      const now = new Date().toISOString();
       await persistManifest(
         (curr) => ({
           ...curr,
           folders: curr.folders.map((f) =>
-            folderIds.has(f.id) ? { ...f, trashed } : f
+            folderIds.has(f.id) ? { ...f, trashed, updatedAt: now } : f
           ),
           files: curr.files.map((f) =>
-            fileIds.has(f.id) ? { ...f, trashed } : f
+            fileIds.has(f.id) ? { ...f, trashed, updatedAt: now } : f
           ),
         }),
         formatCommitTitle(
@@ -2272,14 +2318,15 @@ export function CloudDashboard({
     setSelectedIds(new Set());
 
     try {
+      const now = new Date().toISOString();
       await persistManifest(
         (curr) => ({
           ...curr,
           folders: curr.folders.map((f) =>
-            folderIds.has(f.id) ? { ...f, parentId: targetId } : f
+            folderIds.has(f.id) ? { ...f, parentId: targetId, updatedAt: now } : f
           ),
           files: curr.files.map((f) =>
-            fileIds.has(f.id) ? { ...f, folderId: targetId } : f
+            fileIds.has(f.id) ? { ...f, folderId: targetId, updatedAt: now } : f
           ),
         }),
         formatCommitTitle(settings, "move_items"),
@@ -3834,9 +3881,20 @@ export function CloudDashboard({
                                     }}
                                   />
                                   <div className="min-w-0">
-                                    <p className="text-sm font-medium text-[#F1F5F9] truncate">
-                                      {folder.name}
-                                    </p>
+                                    <div className="flex items-center gap-1.5 min-w-0">
+                                      <p className="text-sm font-medium text-[#F1F5F9] truncate">
+                                        {folder.name}
+                                      </p>
+                                      {folder.desktopSynced && (
+                                        <span
+                                          title="Sincronizada con CloudFace Desktop"
+                                          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-medium bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 shrink-0"
+                                        >
+                                          <Monitor className="w-2.5 h-2.5" />
+                                          <span>Desktop</span>
+                                        </span>
+                                      )}
+                                    </div>
                                     <p className="text-xs text-[#94A3B8]">
                                       {formatRelativeDate(folder.updatedAt)}
                                     </p>
@@ -4202,6 +4260,15 @@ export function CloudDashboard({
                                   <span className="truncate">
                                     {folder.name}
                                   </span>
+                                  {folder.desktopSynced && (
+                                    <span
+                                      title="Sincronizada con CloudFace Desktop"
+                                      className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-medium bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 shrink-0"
+                                    >
+                                      <Monitor className="w-2.5 h-2.5" />
+                                      <span>Desktop</span>
+                                    </span>
+                                  )}
                                 </div>
                               </td>
                               <td className="py-2.5 px-4 text-xs text-[#94A3B8] hidden sm:table-cell">
