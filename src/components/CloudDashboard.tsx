@@ -293,6 +293,7 @@ export function CloudDashboard({
   const [clipboard, setClipboard] = useState<ClipboardState | null>(null);
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   const [uploadTasks, setUploadTasks] = useState<UploadTask[]>([]);
+  const [uploadQueueMinimized, setUploadQueueMinimized] = useState(false);
   const [isDraggingOver, setIsDraggingOver] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
@@ -1613,6 +1614,26 @@ export function CloudDashboard({
     );
   }, []);
 
+  const dismissUploadTask = useCallback((taskId: string) => {
+    setUploadTasks((prev) => prev.filter((t) => t.id !== taskId));
+  }, []);
+
+  const dismissUploadQueue = useCallback(() => {
+    setUploadTasks((prev) => {
+      const active = prev.filter(
+        (t) =>
+          t.stage === "encrypting" ||
+          t.stage === "uploading" ||
+          t.stage === "syncing"
+      );
+      if (active.length === 0) {
+        return [];
+      }
+      setUploadQueueMinimized(true);
+      return active;
+    });
+  }, []);
+
   async function handleUploadFiles(fileList: FileList | File[]) {
     const filesArray = Array.from(fileList);
     if (filesArray.length === 0) return;
@@ -1657,6 +1678,7 @@ export function CloudDashboard({
       return { file, uniqueName, taskId };
     });
 
+    setUploadQueueMinimized(false);
     setUploadTasks((prev) => [
       ...prev,
       ...queuedEntries.map(({ file, uniqueName, taskId }) => ({
@@ -1691,10 +1713,13 @@ export function CloudDashboard({
 
         try {
           const blobId = crypto.randomUUID();
-          const { encryptFileOffMainThread } = await import(
+          const encryptAbort = new AbortController();
+          uploadCancelMapRef.current.set(taskId, () => encryptAbort.abort());
+
+          const { encryptFileToBlobOffMainThread } = await import(
             "@/lib/crypto/file-worker-client"
           );
-          const encrypted = await encryptFileOffMainThread(
+          const encryptedBlob = await encryptFileToBlobOffMainThread(
             masterKey,
             file,
             blobId,
@@ -1710,7 +1735,8 @@ export function CloudDashboard({
                     : t
                 )
               );
-            }
+            },
+            encryptAbort.signal
           );
 
           if (cancelledUploadIdsRef.current.has(taskId)) {
@@ -1723,9 +1749,6 @@ export function CloudDashboard({
             )
           );
 
-          const encryptedBlob = new Blob([encrypted as Uint8Array<ArrayBuffer>], {
-            type: "application/octet-stream",
-          });
           const commitTitle = formatCommitTitle(settings, "upload_blob", blobId);
 
           await new Promise<void>((resolve, reject) => {
@@ -1846,7 +1869,7 @@ export function CloudDashboard({
             extension: extMatch ? extMatch[1].toLowerCase() : "",
             mimeType: file.type || "application/octet-stream",
             size: file.size,
-            encryptedSize: encrypted.byteLength,
+            encryptedSize: encryptedBlob.size,
             folderId: targetFolderId,
             starred: false,
             trashed: false,
@@ -4515,84 +4538,153 @@ export function CloudDashboard({
               transition={{ duration: 0.22, ease: [0.23, 1, 0.32, 1] }}
               className="fixed bottom-4 left-4 lg:left-72 z-40 w-80 rounded-2xl border border-[#23293B] bg-[#151926]/95 backdrop-blur-md p-4 shadow-2xl space-y-3"
             >
-              <div className="flex items-center justify-between text-xs font-medium text-[#F1F5F9]">
-                <span className="flex items-center gap-2">
-                  <ShieldCheck className="w-4 h-4 text-blue-400" />
-                  <span>Cola de cifrado y subida</span>
+              <div className="flex items-center justify-between gap-2 text-xs font-medium text-[#F1F5F9]">
+                <span className="flex items-center gap-2 min-w-0">
+                  <ShieldCheck className="w-4 h-4 shrink-0 text-blue-400" />
+                  <span className="truncate">Cola de cifrado y subida</span>
                 </span>
-                <span className="rounded-full bg-[#090B10] px-2 py-0.5 text-[11px] font-mono text-[#94A3B8]">
-                  {uploadTasks.length}
-                </span>
+                <div className="flex items-center gap-1 shrink-0">
+                  <span className="rounded-full bg-[#090B10] px-2 py-0.5 text-[11px] font-mono text-[#94A3B8] tabular-nums">
+                    {uploadQueueMinimized &&
+                    uploadTasks.some(
+                      (t) =>
+                        t.stage === "encrypting" ||
+                        t.stage === "uploading" ||
+                        t.stage === "syncing"
+                    )
+                      ? `${
+                          uploadTasks.filter(
+                            (t) =>
+                              t.stage === "encrypting" ||
+                              t.stage === "uploading" ||
+                              t.stage === "syncing"
+                          ).length
+                        } · ${Math.round(
+                          uploadTasks.reduce((sum, t) => sum + t.progress, 0) /
+                            uploadTasks.length
+                        )}%`
+                      : uploadTasks.length}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setUploadQueueMinimized((prev) => !prev)}
+                    title={uploadQueueMinimized ? "Expandir cola" : "Minimizar cola"}
+                    aria-label={
+                      uploadQueueMinimized
+                        ? "Expandir cola de subida"
+                        : "Minimizar cola de subida"
+                    }
+                    className="rounded-md p-1 text-[#94A3B8] hover:text-[#F1F5F9] hover:bg-[#1C2233] transition-colors cursor-pointer"
+                  >
+                    <ChevronDown
+                      className={`w-3.5 h-3.5 transition-transform duration-200 ${
+                        uploadQueueMinimized ? "rotate-180" : ""
+                      }`}
+                    />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={dismissUploadQueue}
+                    title={
+                      uploadTasks.some(
+                        (t) =>
+                          t.stage === "encrypting" ||
+                          t.stage === "uploading" ||
+                          t.stage === "syncing"
+                      )
+                        ? "Minimizar y limpiar finalizadas"
+                        : "Descartar cola"
+                    }
+                    aria-label="Descartar cola de subida"
+                    className="rounded-md p-1 text-[#94A3B8] hover:text-red-400 hover:bg-red-500/10 transition-colors cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
               </div>
-              <div className="space-y-3 max-h-52 overflow-y-auto pr-0.5">
-                <AnimatePresence initial={false}>
-                  {uploadTasks.map((task) => (
-                    <motion.div
-                      key={task.id}
-                      initial={{ opacity: 0, transform: "translateY(6px)" }}
-                      animate={{ opacity: 1, transform: "translateY(0px)" }}
-                      exit={{ opacity: 0, transform: "translateY(-4px)" }}
-                      transition={{ duration: 0.18, ease: [0.23, 1, 0.32, 1] }}
-                      className="space-y-1.5"
-                    >
-                      <div className="flex items-center justify-between gap-2 text-xs">
-                        <span className="text-[#CBD5E1] truncate min-w-0 flex-1">
-                          {task.fileName}
-                        </span>
-                        <span
-                          className={`inline-flex items-center gap-1.5 shrink-0 whitespace-nowrap text-[11px] font-medium tabular-nums ${
-                            task.stage === "error"
-                              ? "text-red-400"
-                              : task.stage === "done"
-                                ? "text-emerald-400"
-                                : "text-blue-300"
-                          }`}
-                        >
-                          {(task.stage === "encrypting" ||
-                            task.stage === "uploading" ||
-                            task.stage === "syncing") && (
-                            <Loader2 className="w-3 h-3 shrink-0 animate-spin" />
-                          )}
-                          {task.stage === "done" && (
-                            <CheckCircle2 className="w-3 h-3 shrink-0" />
-                          )}
-                          {task.stage === "encrypting" &&
-                            `Cifrando... ${task.progress}%`}
-                          {task.stage === "uploading" &&
-                            `Subiendo... ${task.progress}%`}
-                          {task.stage === "syncing" && "Sincronizando..."}
-                          {task.stage === "done" && "Listo"}
-                          {task.stage === "error" && "Error"}
-                          {(task.stage === "encrypting" ||
-                            task.stage === "uploading") && (
-                            <button
-                              type="button"
-                              onClick={() => cancelUploadTask(task.id)}
-                              title="Cancelar subida"
-                              aria-label={`Cancelar subida de ${task.fileName}`}
-                              className="ml-1 rounded p-0.5 text-[#94A3B8] hover:text-red-400 hover:bg-red-500/10 transition-colors cursor-pointer"
-                            >
-                              <X className="w-3 h-3" />
-                            </button>
-                          )}
-                        </span>
-                      </div>
-                      <div className="h-1.5 rounded-full bg-[#090B10] overflow-hidden">
-                        <div
-                          className={`h-full rounded-full transition-all duration-200 ${
-                            task.stage === "error"
-                              ? "bg-red-500"
-                              : task.stage === "done"
-                                ? "bg-emerald-500"
-                                : "bg-blue-500 cf-shimmer-bar"
-                          }`}
-                          style={{ width: `${task.progress}%` }}
-                        />
-                      </div>
-                    </motion.div>
-                  ))}
-                </AnimatePresence>
-              </div>
+              {!uploadQueueMinimized && (
+                <div className="space-y-3 max-h-52 overflow-y-auto pr-0.5">
+                  <AnimatePresence initial={false}>
+                    {uploadTasks.map((task) => (
+                      <motion.div
+                        key={task.id}
+                        initial={{ opacity: 0, transform: "translateY(6px)" }}
+                        animate={{ opacity: 1, transform: "translateY(0px)" }}
+                        exit={{ opacity: 0, transform: "translateY(-4px)" }}
+                        transition={{ duration: 0.18, ease: [0.23, 1, 0.32, 1] }}
+                        className="space-y-1.5"
+                      >
+                        <div className="flex items-center justify-between gap-2 text-xs">
+                          <span className="text-[#CBD5E1] truncate min-w-0 flex-1">
+                            {task.fileName}
+                          </span>
+                          <span
+                            className={`inline-flex items-center gap-1.5 shrink-0 whitespace-nowrap text-[11px] font-medium tabular-nums ${
+                              task.stage === "error"
+                                ? "text-red-400"
+                                : task.stage === "done"
+                                  ? "text-emerald-400"
+                                  : "text-blue-300"
+                            }`}
+                          >
+                            {(task.stage === "encrypting" ||
+                              task.stage === "uploading" ||
+                              task.stage === "syncing") && (
+                              <Loader2 className="w-3 h-3 shrink-0 animate-spin" />
+                            )}
+                            {task.stage === "done" && (
+                              <CheckCircle2 className="w-3 h-3 shrink-0" />
+                            )}
+                            {task.stage === "encrypting" &&
+                              `Cifrando... ${task.progress}%`}
+                            {task.stage === "uploading" &&
+                              `Subiendo... ${task.progress}%`}
+                            {task.stage === "syncing" && "Sincronizando..."}
+                            {task.stage === "done" && "Listo"}
+                            {task.stage === "error" && "Error"}
+                            {(task.stage === "encrypting" ||
+                              task.stage === "uploading") && (
+                              <button
+                                type="button"
+                                onClick={() => cancelUploadTask(task.id)}
+                                title="Cancelar subida"
+                                aria-label={`Cancelar subida de ${task.fileName}`}
+                                className="ml-1 rounded p-0.5 text-[#94A3B8] hover:text-red-400 hover:bg-red-500/10 transition-colors cursor-pointer"
+                              >
+                                <X className="w-3 h-3" />
+                              </button>
+                            )}
+                            {(task.stage === "done" ||
+                              task.stage === "error") && (
+                              <button
+                                type="button"
+                                onClick={() => dismissUploadTask(task.id)}
+                                title="Descartar"
+                                aria-label={`Descartar ${task.fileName}`}
+                                className="ml-1 rounded p-0.5 text-[#94A3B8] hover:text-[#F1F5F9] hover:bg-[#1C2233] transition-colors cursor-pointer"
+                              >
+                                <X className="w-3 h-3" />
+                              </button>
+                            )}
+                          </span>
+                        </div>
+                        <div className="h-1.5 rounded-full bg-[#090B10] overflow-hidden">
+                          <div
+                            className={`h-full rounded-full transition-all duration-200 ${
+                              task.stage === "error"
+                                ? "bg-red-500"
+                                : task.stage === "done"
+                                  ? "bg-emerald-500"
+                                  : "bg-blue-500 cf-shimmer-bar"
+                            }`}
+                            style={{ width: `${task.progress}%` }}
+                          />
+                        </div>
+                      </motion.div>
+                    ))}
+                  </AnimatePresence>
+                </div>
+              )}
             </motion.div>
           )}
         </AnimatePresence>

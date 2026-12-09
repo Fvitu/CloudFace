@@ -186,24 +186,19 @@ export async function decryptBytes(
   return new Uint8Array(decrypted);
 }
 
-/**
- * Encrypts a file (as Blob/File or Uint8Array) using framed 8 MiB AES-256-GCM chunks.
- * Format CF02: ["CF02" (4B)] [chunkCount uint32 BE (4B)] [for each chunk: 12B IV | 4B len uint32 BE | ciphertext]
- * Each chunk binds its AAD to `${blobId}:${chunkIndex}:${chunkCount}:${isLast}` to prevent
- * chunk reordering, substitution, or trailing-chunk truncation.
- */
-export async function encryptFileChunked(
+async function encryptFileChunks(
   key: CryptoKey,
   input: Blob | Uint8Array,
   blobId: string,
-  onProgress?: (percent: number) => void
-): Promise<Uint8Array> {
+  onChunk: (framed: Uint8Array) => void,
+  onProgress?: (percent: number) => void,
+  signal?: AbortSignal
+): Promise<number> {
   const totalSize = input instanceof Uint8Array ? input.byteLength : input.size;
   const chunkCount = Math.max(1, Math.ceil(totalSize / CHUNK_SIZE_BYTES));
-  const encryptedChunks: Uint8Array[] = [];
-  let totalEncryptedSize = 8; // 4B magic + 4B chunkCount
 
   for (let i = 0; i < chunkCount; i++) {
+    signal?.throwIfAborted();
     const start = i * CHUNK_SIZE_BYTES;
     const end = Math.min(start + CHUNK_SIZE_BYTES, totalSize);
     let plainChunk: Uint8Array;
@@ -214,6 +209,7 @@ export async function encryptFileChunked(
       plainChunk = new Uint8Array(await slice.arrayBuffer());
     }
 
+    signal?.throwIfAborted();
     const isLast = i === chunkCount - 1 ? 1 : 0;
     const encryptedPayload = await encryptBytes(
       key,
@@ -229,14 +225,77 @@ export async function encryptFileChunked(
     new DataView(framed.buffer).setUint32(IV_LENGTH, cipher.byteLength, false);
     framed.set(cipher, IV_LENGTH + 4);
 
-    encryptedChunks.push(framed);
-    totalEncryptedSize += framed.byteLength;
+    onChunk(framed);
     onProgress?.(Math.round(((i + 1) / chunkCount) * 100));
   }
 
+  return chunkCount;
+}
+
+function buildCf02Header(chunkCount: number): Uint8Array<ArrayBuffer> {
+  const header = new Uint8Array(8);
+  header.set(MAGIC_BYTES_V2, 0);
+  new DataView(header.buffer).setUint32(4, chunkCount, false);
+  return header;
+}
+
+/**
+ * Encrypts a file (as Blob/File or Uint8Array) using framed 8 MiB AES-256-GCM chunks
+ * into a composite Blob without allocating a single contiguous multi-GB buffer.
+ */
+export async function encryptFileToBlob(
+  key: CryptoKey,
+  input: Blob | Uint8Array,
+  blobId: string,
+  onProgress?: (percent: number) => void,
+  signal?: AbortSignal
+): Promise<Blob> {
+  const totalSize = input instanceof Uint8Array ? input.byteLength : input.size;
+  const chunkCount = Math.max(1, Math.ceil(totalSize / CHUNK_SIZE_BYTES));
+  const parts: BlobPart[] = [buildCf02Header(chunkCount)];
+
+  await encryptFileChunks(
+    key,
+    input,
+    blobId,
+    (framed) => {
+      parts.push(new Blob([toBufferSource(framed)]));
+    },
+    onProgress,
+    signal
+  );
+
+  return new Blob(parts, { type: "application/octet-stream" });
+}
+
+/**
+ * Encrypts a file (as Blob/File or Uint8Array) using framed 8 MiB AES-256-GCM chunks.
+ * Format CF02: ["CF02" (4B)] [chunkCount uint32 BE (4B)] [for each chunk: 12B IV | 4B len uint32 BE | ciphertext]
+ * Each chunk binds its AAD to `${blobId}:${chunkIndex}:${chunkCount}:${isLast}` to prevent
+ * chunk reordering, substitution, or trailing-chunk truncation.
+ */
+export async function encryptFileChunked(
+  key: CryptoKey,
+  input: Blob | Uint8Array,
+  blobId: string,
+  onProgress?: (percent: number) => void
+): Promise<Uint8Array> {
+  const encryptedChunks: Uint8Array[] = [];
+  let totalEncryptedSize = 8; // 4B magic + 4B chunkCount
+
+  const chunkCount = await encryptFileChunks(
+    key,
+    input,
+    blobId,
+    (framed) => {
+      encryptedChunks.push(framed);
+      totalEncryptedSize += framed.byteLength;
+    },
+    onProgress
+  );
+
   const output = new Uint8Array(totalEncryptedSize);
-  output.set(MAGIC_BYTES_V2, 0);
-  new DataView(output.buffer).setUint32(4, chunkCount, false);
+  output.set(buildCf02Header(chunkCount), 0);
 
   let offset = 8;
   for (const chunk of encryptedChunks) {

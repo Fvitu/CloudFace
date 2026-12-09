@@ -1,4 +1,8 @@
-import { decryptFileChunked, encryptFileChunked } from "./e2ee";
+import {
+  decryptFileChunked,
+  encryptFileChunked,
+  encryptFileToBlob,
+} from "./e2ee";
 import type { BlobCipherFormat } from "@/lib/vault/types";
 import type { FileWorkerRequest, FileWorkerResponse } from "./file-worker";
 
@@ -6,14 +10,21 @@ let workerInstance: Worker | null = null;
 let workerDisabled = false;
 let nextRequestId = 1;
 
-const pending = new Map<
-  number,
-  {
-    resolve: (buffer: ArrayBuffer) => void;
-    reject: (err: Error) => void;
-    onProgress?: (percent: number) => void;
-  }
->();
+type PendingEntry =
+  | {
+      kind: "buffer";
+      resolve: (buffer: ArrayBuffer) => void;
+      reject: (err: Error) => void;
+      onProgress?: (percent: number) => void;
+    }
+  | {
+      kind: "blob";
+      resolve: (blob: Blob) => void;
+      reject: (err: Error) => void;
+      onProgress?: (percent: number) => void;
+    };
+
+const pending = new Map<number, PendingEntry>();
 
 function getFileWorker(): Worker | null {
   if (workerDisabled || typeof window === "undefined" || typeof Worker === "undefined") {
@@ -35,7 +46,13 @@ function getFileWorker(): Worker | null {
 
       pending.delete(msg.id);
       if (msg.ok) {
-        entry.resolve(msg.buffer);
+        if (msg.type === "done-blob" && entry.kind === "blob") {
+          entry.resolve(msg.blob);
+        } else if (msg.type === "done" && entry.kind === "buffer") {
+          entry.resolve(msg.buffer);
+        } else {
+          entry.reject(new Error("Respuesta inesperada del worker de archivos."));
+        }
       } else {
         const err = new DOMException(msg.errorMessage, msg.errorName);
         entry.reject(err);
@@ -59,12 +76,12 @@ function getFileWorker(): Worker | null {
 
 function runFileWorker(
   worker: Worker,
-  message: FileWorkerRequest,
+  message: Extract<FileWorkerRequest, { type: "encrypt" | "decrypt" }>,
   transfer: Transferable[],
   onProgress?: (percent: number) => void
 ): Promise<ArrayBuffer> {
   return new Promise((resolve, reject) => {
-    pending.set(message.id, { resolve, reject, onProgress });
+    pending.set(message.id, { kind: "buffer", resolve, reject, onProgress });
     try {
       worker.postMessage(message, transfer);
     } catch (err) {
@@ -72,6 +89,100 @@ function runFileWorker(
       reject(err);
     }
   });
+}
+
+function runFileWorkerBlob(
+  worker: Worker,
+  message: Extract<FileWorkerRequest, { type: "encrypt-blob" }>,
+  onProgress?: (percent: number) => void,
+  signal?: AbortSignal
+): Promise<Blob> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(signal.reason ?? new DOMException("Subida cancelada.", "AbortError"));
+      return;
+    }
+
+    const onAbort = () => {
+      pending.delete(message.id);
+      try {
+        worker.postMessage({ id: message.id, type: "cancel" } satisfies FileWorkerRequest);
+      } catch {
+        // Ignore worker post errors on abort
+      }
+      reject(signal?.reason ?? new DOMException("Subida cancelada.", "AbortError"));
+    };
+
+    signal?.addEventListener("abort", onAbort, { once: true });
+
+    pending.set(message.id, {
+      kind: "blob",
+      resolve: (blob) => {
+        signal?.removeEventListener("abort", onAbort);
+        resolve(blob);
+      },
+      reject: (err) => {
+        signal?.removeEventListener("abort", onAbort);
+        reject(err);
+      },
+      onProgress,
+    });
+
+    try {
+      worker.postMessage(message);
+    } catch (err) {
+      signal?.removeEventListener("abort", onAbort);
+      pending.delete(message.id);
+      reject(err);
+    }
+  });
+}
+
+export async function encryptFileToBlobOffMainThread(
+  key: CryptoKey,
+  input: Blob | Uint8Array,
+  blobId: string,
+  onProgress?: (percent: number) => void,
+  signal?: AbortSignal
+): Promise<Blob> {
+  signal?.throwIfAborted();
+  const worker = getFileWorker();
+  if (!worker) {
+    return encryptFileToBlob(key, input, blobId, onProgress, signal);
+  }
+
+  const blobInput =
+    input instanceof Blob
+      ? input
+      : new Blob([
+          input.buffer instanceof ArrayBuffer &&
+          input.byteOffset === 0 &&
+          input.byteLength === input.buffer.byteLength
+            ? input.buffer
+            : new Uint8Array(input),
+        ]);
+  const id = nextRequestId++;
+
+  try {
+    return await runFileWorkerBlob(
+      worker,
+      { id, type: "encrypt-blob", key, blob: blobInput, blobId },
+      onProgress,
+      signal
+    );
+  } catch (err) {
+    if (err instanceof DOMException && err.name === "AbortError") {
+      throw err;
+    }
+    if (
+      workerDisabled ||
+      (err instanceof DOMException && err.name === "DataCloneError")
+    ) {
+      workerDisabled = true;
+      return encryptFileToBlob(key, input, blobId, onProgress, signal);
+    }
+    throw err;
+  }
 }
 
 export async function encryptFileOffMainThread(

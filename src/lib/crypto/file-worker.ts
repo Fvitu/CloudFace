@@ -1,4 +1,8 @@
-import { decryptFileChunked, encryptFileChunked } from "./e2ee";
+import {
+  decryptFileChunked,
+  encryptFileChunked,
+  encryptFileToBlob,
+} from "./e2ee";
 import type { BlobCipherFormat } from "@/lib/vault/types";
 
 export type FileWorkerRequest =
@@ -11,11 +15,22 @@ export type FileWorkerRequest =
     }
   | {
       id: number;
+      type: "encrypt-blob";
+      key: CryptoKey;
+      blob: Blob;
+      blobId: string;
+    }
+  | {
+      id: number;
       type: "decrypt";
       key: CryptoKey;
       buffer: ArrayBuffer;
       blobId: string;
       expectedFormat?: BlobCipherFormat;
+    }
+  | {
+      id: number;
+      type: "cancel";
     };
 
 export type FileWorkerResponse =
@@ -29,6 +44,12 @@ export type FileWorkerResponse =
       type: "done";
       ok: true;
       buffer: ArrayBuffer;
+    }
+  | {
+      id: number;
+      type: "done-blob";
+      ok: true;
+      blob: Blob;
     }
   | {
       id: number;
@@ -46,9 +67,34 @@ const ctx = self as unknown as {
   ) => void;
 };
 
+const activeControllers = new Map<number, AbortController>();
+
 ctx.onmessage = async (event: MessageEvent<FileWorkerRequest>) => {
   const req = event.data;
+  if (req.type === "cancel") {
+    activeControllers.get(req.id)?.abort();
+    activeControllers.delete(req.id);
+    return;
+  }
+
+  const controller = new AbortController();
+  activeControllers.set(req.id, controller);
+
   try {
+    if (req.type === "encrypt-blob") {
+      const outBlob = await encryptFileToBlob(
+        req.key,
+        req.blob,
+        req.blobId,
+        (percent) => {
+          ctx.postMessage({ id: req.id, type: "progress", percent });
+        },
+        controller.signal
+      );
+      ctx.postMessage({ id: req.id, type: "done-blob", ok: true, blob: outBlob });
+      return;
+    }
+
     const input = new Uint8Array(req.buffer);
     const out =
       req.type === "encrypt"
@@ -95,5 +141,7 @@ ctx.onmessage = async (event: MessageEvent<FileWorkerRequest>) => {
       errorName,
       errorMessage,
     });
+  } finally {
+    activeControllers.delete(req.id);
   }
 };

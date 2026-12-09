@@ -7,6 +7,7 @@ import {
   deriveMasterKey,
   encryptBytes,
   encryptFileChunked,
+  encryptFileToBlob,
   encryptManifest,
   generateSalt,
 } from "./e2ee";
@@ -88,6 +89,56 @@ describe("CloudFace E2EE Web Crypto Engine", () => {
     // Wrong blobId must fail AAD verification
     await expect(
       decryptFileChunked(key, encLarge, crypto.randomUUID())
+    ).rejects.toThrow();
+  });
+
+  it("encrypts a Blob into a CF02 Blob without contiguous full-file allocation", async () => {
+    const salt = generateSalt(16);
+    const key = await deriveMasterKey("blob-test-password", salt, 100_000);
+    const blobId = crypto.randomUUID();
+
+    // 0-byte Blob
+    const emptyBlob = new Blob([]);
+    const encEmptyBlob = await encryptFileToBlob(key, emptyBlob, blobId);
+    const decEmpty = await decryptFileChunked(
+      key,
+      new Uint8Array(await encEmptyBlob.arrayBuffer()),
+      blobId,
+      undefined,
+      "CF02"
+    );
+    expect(decEmpty.byteLength).toBe(0);
+
+    // 9 MiB Blob (2 chunks)
+    const largeBytes = new Uint8Array(9 * 1024 * 1024);
+    for (let i = 0; i < largeBytes.length; i += 4096) {
+      largeBytes[i] = (i * 7) & 0xff;
+    }
+    const progressValues: number[] = [];
+    const encLargeBlob = await encryptFileToBlob(
+      key,
+      new Blob([largeBytes]),
+      blobId,
+      (pct) => progressValues.push(pct)
+    );
+    expect(progressValues).toEqual([50, 100]);
+
+    const decLarge = await decryptFileChunked(
+      key,
+      new Uint8Array(await encLargeBlob.arrayBuffer()),
+      blobId,
+      undefined,
+      "CF02"
+    );
+    expect(decLarge.byteLength).toBe(largeBytes.byteLength);
+    expect(decLarge[0]).toBe(largeBytes[0]);
+    expect(decLarge[8 * 1024 * 1024]).toBe(largeBytes[8 * 1024 * 1024]);
+
+    // AbortSignal cancels encryption
+    const controller = new AbortController();
+    controller.abort(new DOMException("Cancelled", "AbortError"));
+    await expect(
+      encryptFileToBlob(key, new Blob([largeBytes]), blobId, undefined, controller.signal)
     ).rejects.toThrow();
   });
 
