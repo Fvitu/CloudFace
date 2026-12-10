@@ -159,12 +159,15 @@ docker run --rm -p 3000:3000 \
 | `HF_OAUTH_REDIRECT_URI` | Optional explicit OAuth callback URL override (useful behind reverse proxies). | `<origin>/api/hf/oauth/callback` |
 
 ### Setting up Hugging Face OAuth 2.0 (Optional)
-1. Create an OAuth App in your Hugging Face account settings (`https://huggingface.co/settings/applications` → **New OAuth App**).
-2. Add the callback URL:
-   - Local development: `http://localhost:3000/api/hf/oauth/callback`
-   - Production: `https://<your-domain>/api/hf/oauth/callback`
-3. Enable scopes: `openid`, `profile`, `read-repos`, `write-repos`, `manage-repos`.
-4. Set `HF_OAUTH_CLIENT_ID` and `HF_OAUTH_CLIENT_SECRET` in `.env.local` (or your hosting environment). Users can always fall back to a manual/fine-grained `hf_...` token if OAuth is not configured.
+1. Create an OAuth App at [`https://huggingface.co/settings/applications/new`](https://huggingface.co/settings/applications/new):
+   - **Application Name**: e.g. `CloudFace`
+   - **Public app**: Leave **unchecked** (CloudFace exchanges the authorization code server-side using `HF_OAUTH_CLIENT_SECRET`).
+   - **Homepage URL**: `http://localhost:3000` (local) or `https://<your-domain>` (production)
+   - **Redirect URLs**:
+     - Local development: `http://localhost:3000/api/hf/oauth/callback`
+     - Production: `https://<your-domain>/api/hf/oauth/callback`
+   - **Default Scopes**: `openid`, `profile`, `read-repos`, `write-repos`, `manage-repos`
+2. Set `HF_OAUTH_CLIENT_ID` and `HF_OAUTH_CLIENT_SECRET` in `.env.local` (or your hosting environment). Users can always fall back to a manual/fine-grained `hf_...` token if OAuth is not configured.
 
 > Your Hugging Face token is **not** set via environment variables — each user signs in directly from the browser UI, and the server keeps it sealed only in their encrypted session cookie.
 
