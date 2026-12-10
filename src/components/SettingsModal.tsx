@@ -59,8 +59,9 @@ import {
   ViewMode,
 } from "@/lib/vault/types";
 import { CustomSlider, CustomSwitch } from "./CustomControls";
-import { useSettings } from "./SettingsContext";
+import { useI18n, useSettings } from "./SettingsContext";
 import { getFriendlyErrorMessage } from "@/lib/errors";
+import { detectDeviceLocale, type LanguagePreference } from "@/lib/i18n";
 import { toast } from "@/lib/toast";
 
 export type SettingsTabId =
@@ -97,42 +98,15 @@ interface SettingsModalProps {
   onDisconnect: () => void;
 }
 
-const TABS: Array<{
+const TAB_DEFS: Array<{
   id: SettingsTabId;
-  label: string;
-  description: string;
   icon: React.ComponentType<{ className?: string }>;
 }> = [
-  {
-    id: "repos",
-    label: "Repositorios",
-    description: "Nombres y visibilidad HF",
-    icon: Database,
-  },
-  {
-    id: "api",
-    label: "API y Cuotas",
-    description: "Commits/h (128) y espacio",
-    icon: Activity,
-  },
-  {
-    id: "messages",
-    label: "Mensajes y Avisos",
-    description: "Commits, toasts y sonidos",
-    icon: MessageSquareText,
-  },
-  {
-    id: "explorer",
-    label: "Explorador y Caché",
-    description: "Vista, orden y RAM",
-    icon: SlidersHorizontal,
-  },
-  {
-    id: "session",
-    label: "Seguridad y Salir",
-    description: "Cifrado E2EE y sesión",
-    icon: ShieldCheck,
-  },
+  { id: "repos", icon: Database },
+  { id: "api", icon: Activity },
+  { id: "messages", icon: MessageSquareText },
+  { id: "explorer", icon: SlidersHorizontal },
+  { id: "session", icon: ShieldCheck },
 ];
 
 function formatCountdown(targetIso: string, nowMs: number): string {
@@ -166,6 +140,8 @@ export function SettingsModal({
   onDisconnect,
 }: SettingsModalProps) {
   const { settings, updateSettings, resetSettings } = useSettings();
+  const { locale, languagePreference, setLanguagePreference, m, t } = useI18n();
+  const detectedLocale = useMemo(() => detectDeviceLocale(), []);
 
   const [activeTab, setActiveTab] = useState<SettingsTabId>("repos");
 
@@ -208,7 +184,7 @@ export function SettingsModal({
       });
       const data = await res.json();
       if (!res.ok) {
-        throw new Error(data.error ?? "No se pudo consultar el uso de API.");
+        throw new Error(data.error ?? m.settings.errUsageFetch);
       }
       setUsage(data as HfApiUsageInfo);
       setNowMs(Date.now());
@@ -216,13 +192,14 @@ export function SettingsModal({
       setUsageError(
         getFriendlyErrorMessage(
           err,
-          "No se pudo obtener el estado de API de Hugging Face."
+          m.settings.errUsageStatus,
+          locale
         )
       );
     } finally {
       setUsageLoading(false);
     }
-  }, [session.repoId]);
+  }, [session.repoId, m.settings.errUsageFetch, m.settings.errUsageStatus, locale]);
 
   useEffect(() => {
     let active = true;
@@ -236,7 +213,7 @@ export function SettingsModal({
         });
         const data = await res.json();
         if (!res.ok) {
-          throw new Error(data.error ?? "No se pudo consultar el uso de API.");
+          throw new Error(data.error ?? m.settings.errUsageFetch);
         }
         if (active) {
           setUsage(data as HfApiUsageInfo);
@@ -247,7 +224,8 @@ export function SettingsModal({
           setUsageError(
             getFriendlyErrorMessage(
               err,
-              "No se pudo obtener el estado de API de Hugging Face."
+              m.settings.errUsageStatus,
+              locale
             )
           );
         }
@@ -261,7 +239,7 @@ export function SettingsModal({
     return () => {
       active = false;
     };
-  }, [session.repoId]);
+  }, [session.repoId, m.settings.errUsageFetch, m.settings.errUsageStatus, locale]);
 
   useEffect(() => {
     if (!usage?.nextSlotReleaseAt) return;
@@ -284,17 +262,13 @@ export function SettingsModal({
     e.preventDefault();
     setRepoError(null);
     if (hasBusyTransfer) {
-      setRepoError(
-        "Esperá a que terminen las subidas o sincronización antes de renombrar."
-      );
+      setRepoError(m.settings.errWaitTransfers);
       return;
     }
 
     const trimmed = renameInput.trim();
     if (!REPO_NAME_REGEX.test(trimmed)) {
-      setRepoError(
-        "Nombre inválido. Usa solo letras, números, puntos, guiones o guiones bajos."
-      );
+      setRepoError(m.settings.errInvalidRepoName);
       return;
     }
 
@@ -302,7 +276,7 @@ export function SettingsModal({
       ? selectedRepoId.split("/").slice(1).join("/")
       : selectedRepoId;
     if (trimmed === currentSlug) {
-      setRepoError("El nuevo nombre debe ser diferente al actual.");
+      setRepoError(m.settings.errSameRepoName);
       return;
     }
 
@@ -319,7 +293,7 @@ export function SettingsModal({
       });
       const data = await res.json();
       if (!res.ok) {
-        throw new Error(data.error ?? "No se pudo renombrar el repositorio.");
+        throw new Error(data.error ?? m.settings.errRenameRepo);
       }
 
       const oldId: string = data.fromRepoId;
@@ -332,12 +306,12 @@ export function SettingsModal({
         void loadUsage(newId);
       }
 
-      toast.success("Repositorio renombrado", {
+      toast.success(m.settings.toastRepoRenamed, {
         description: `${oldId} → ${newId}`,
       });
     } catch (err: unknown) {
       setRepoError(
-        getFriendlyErrorMessage(err, "Error al renombrar repositorio.")
+        getFriendlyErrorMessage(err, m.settings.errRenameGeneric, locale)
       );
     } finally {
       setRenamingBusy(false);
@@ -361,15 +335,15 @@ export function SettingsModal({
       const data = await res.json();
       if (!res.ok) {
         throw new Error(
-          data.error ?? "No se pudo cambiar la visibilidad del repositorio."
+          data.error ?? m.settings.errVisibility
         );
       }
       onRepoVisibilityChanged(selectedRepoId, targetPrivate);
       await Promise.all([onRefreshDatasets(), onRefreshStorage()]);
       toast.success(
         targetPrivate
-          ? "Repositorio marcado como privado"
-          : "Repositorio marcado como público",
+          ? m.settings.toastRepoPrivate
+          : m.settings.toastRepoPublic,
         {
           description: selectedRepoId,
         }
@@ -378,7 +352,8 @@ export function SettingsModal({
       setRepoError(
         getFriendlyErrorMessage(
           err,
-          "Error al cambiar visibilidad del repositorio."
+          m.settings.errVisibilityGeneric,
+          locale
         )
       );
     } finally {
@@ -390,7 +365,7 @@ export function SettingsModal({
     const payload = {
       exportedAt: new Date().toISOString(),
       repoId: session.repoId,
-      note: "Respaldo del índice descifrado de CloudFace. No contiene claves ni contraseña maestra.",
+      note: m.settings.backupNote,
       manifest,
     };
     const blob = new Blob([JSON.stringify(payload, null, 2)], {
@@ -405,8 +380,8 @@ export function SettingsModal({
     a.click();
     a.remove();
     URL.revokeObjectURL(url);
-    toast.success("Índice exportado", {
-      description: "Se descargó una copia JSON local del catálogo descifrado.",
+    toast.success(m.settings.toastIndexExported, {
+      description: m.settings.toastIndexExportedDesc,
     });
   }
 
@@ -457,7 +432,7 @@ export function SettingsModal({
   const commitPreviewSamples = useMemo(
     () => [
       {
-        label: "Subir archivo cifrado",
+        label: m.settings.sampleUpload,
         value: formatCommitTitle(
           settings,
           "upload_blob",
@@ -465,19 +440,23 @@ export function SettingsModal({
         ),
       },
       {
-        label: "Crear carpeta",
+        label: m.settings.sampleCreateFolder,
         value: formatCommitTitle(settings, "create_folder"),
       },
       {
-        label: "Sincronizar índice",
+        label: m.settings.sampleSyncVault,
         value: formatCommitTitle(settings, "sync_vault"),
       },
       {
-        label: "Vaciar papelera",
-        value: formatCommitTitle(settings, "delete_blobs", "4 archivo(s)"),
+        label: m.settings.sampleEmptyTrash,
+        value: formatCommitTitle(
+          settings,
+          "delete_blobs",
+          m.settings.sampleEmptyTrashDetail
+        ),
       },
     ],
-    [settings]
+    [settings, m.settings]
   );
 
   const activeStats = useMemo(() => {
@@ -528,10 +507,10 @@ export function SettingsModal({
                 id="settings-modal-title"
                 className="text-base font-semibold text-[#F1F5F9] truncate"
               >
-                Ajustes de CloudFace
+                {m.settings.modalTitle}
               </h2>
               <p className="text-xs text-[#94A3B8] font-mono truncate">
-                @{session.username ?? "usuario"} · {session.repoId ?? "sin dataset"}
+                @{session.username ?? m.settings.userFallback} · {session.repoId ?? m.settings.noDataset}
               </p>
             </div>
           </div>
@@ -546,19 +525,19 @@ export function SettingsModal({
                   DEFAULT_APP_SETTINGS.explorer.defaultSortField,
                   DEFAULT_APP_SETTINGS.explorer.defaultSortDir
                 );
-                toast.info("Preferencias restablecidas", {
-                  description: "Se restauraron los valores predeterminados.",
+                toast.info(m.settings.resetToastTitle, {
+                  description: m.settings.resetToastDesc,
                 });
               }}
               className="cf-press hidden sm:inline-flex items-center gap-1.5 rounded-xl border border-[#23293B] bg-[#151926] hover:bg-[#1C2233] px-3 py-1.5 text-xs font-medium text-[#CBD5E1] cursor-pointer"
             >
               <RotateCcw className="w-3.5 h-3.5 text-[#94A3B8]" />
-              <span>Restablecer</span>
+              <span>{m.settings.resetBtn}</span>
             </button>
             <button
               type="button"
               onClick={onClose}
-              aria-label="Cerrar ajustes"
+              aria-label={m.settings.closeAria}
               className="cf-press cf-btn p-2 rounded-xl text-[#94A3B8] hover:text-[#F1F5F9] hover:bg-[#151926] cursor-pointer"
             >
               <X className="w-4 h-4" />
@@ -568,9 +547,10 @@ export function SettingsModal({
 
         {/* Mobile Tabs Bar */}
         <div className="md:hidden flex items-center gap-1.5 px-3 py-2.5 border-b border-[#23293B] bg-[#0D1017]/60 overflow-x-auto shrink-0">
-          {TABS.map((tab) => {
+          {TAB_DEFS.map((tab) => {
             const Icon = tab.icon;
             const active = activeTab === tab.id;
+            const tabCopy = m.settings.tabs[tab.id];
             return (
               <button
                 key={tab.id}
@@ -583,7 +563,7 @@ export function SettingsModal({
                 }`}
               >
                 <Icon className="w-3.5 h-3.5" />
-                <span>{tab.label}</span>
+                <span>{tabCopy.label}</span>
               </button>
             );
           })}
@@ -594,9 +574,10 @@ export function SettingsModal({
           {/* Desktop Left Rail */}
           <aside className="hidden md:flex flex-col w-60 shrink-0 border-r border-[#23293B] bg-[#0D1017]/70 p-3 justify-between">
             <div className="space-y-1">
-              {TABS.map((tab) => {
+              {TAB_DEFS.map((tab) => {
                 const Icon = tab.icon;
                 const active = activeTab === tab.id;
+                const tabCopy = m.settings.tabs[tab.id];
                 return (
                   <button
                     key={tab.id}
@@ -615,10 +596,10 @@ export function SettingsModal({
                     />
                     <span className="min-w-0">
                       <span className="block text-xs font-medium leading-tight">
-                        {tab.label}
+                        {tabCopy.label}
                       </span>
                       <span className="block text-[11px] text-[#94A3B8] truncate mt-0.5">
-                        {tab.description}
+                        {tabCopy.description}
                       </span>
                     </span>
                   </button>
@@ -630,7 +611,7 @@ export function SettingsModal({
             <div className="pt-3 border-t border-[#23293B] space-y-2">
               <div className="rounded-xl border border-[#23293B] bg-[#151926]/70 px-3 py-2 space-y-1">
                 <div className="flex items-center justify-between text-[11px]">
-                  <span className="text-[#94A3B8]">Commits/h</span>
+                  <span className="text-[#94A3B8]">{m.settings.commitsPerHourShort}</span>
                   <span
                     className={`font-mono font-medium tabular-nums ${
                       isCommitLow ? "text-amber-400" : "text-emerald-400"
@@ -657,7 +638,7 @@ export function SettingsModal({
                 className="cf-press w-full flex items-center justify-center gap-1.5 rounded-xl border border-[#23293B] bg-[#151926] hover:bg-[#1C2233] px-3 py-2 text-xs font-medium text-[#CBD5E1] cursor-pointer"
               >
                 <KeyRound className="w-3.5 h-3.5 text-amber-400" />
-                <span>Bloquear bóveda</span>
+                <span>{m.settings.lockVaultBtn}</span>
               </button>
 
               <button
@@ -666,7 +647,7 @@ export function SettingsModal({
                 className="cf-press cf-btn w-full flex items-center justify-center gap-1.5 rounded-xl border border-red-500/30 bg-red-500/10 hover:bg-red-500/20 px-3 py-2 text-xs font-medium text-red-300 cursor-pointer"
               >
                 <LogOut className="w-3.5 h-3.5 cf-icon-motion cf-icon-right" />
-                <span>Salir</span>
+                <span>{m.settings.signOutBtn}</span>
               </button>
             </div>
           </aside>
@@ -678,10 +659,10 @@ export function SettingsModal({
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
                     <h3 className="text-sm font-semibold text-[#F1F5F9]">
-                      Gestión de repositorios (Datasets)
+                      {m.settings.reposTitle}
                     </h3>
                     <p className="text-xs text-[#94A3B8] mt-0.5">
-                      Renombra tus repositorios en Hugging Face o ajusta su visibilidad sin perder tus datos cifrados.
+                      {m.settings.reposDesc}
                     </p>
                   </div>
                   <button
@@ -693,7 +674,7 @@ export function SettingsModal({
                     className="cf-press inline-flex items-center gap-1.5 rounded-xl bg-blue-600 hover:bg-blue-500 px-3 py-2 text-xs font-medium text-white cursor-pointer"
                   >
                     <Plus className="w-3.5 h-3.5" />
-                    <span>Nuevo Dataset</span>
+                    <span>{m.settings.newDatasetBtn}</span>
                   </button>
                 </div>
 
@@ -701,7 +682,7 @@ export function SettingsModal({
                 <div className="rounded-2xl border border-[#23293B] bg-[#151926]/70 p-4 space-y-3">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-xs font-medium text-[#CBD5E1]">
-                      Seleccionar repositorio a configurar
+                      {m.settings.selectRepoLabel}
                     </span>
                     <button
                       type="button"
@@ -709,7 +690,7 @@ export function SettingsModal({
                       className="cf-press inline-flex items-center gap-1 text-[11px] text-[#94A3B8] hover:text-[#F1F5F9] cursor-pointer"
                     >
                       <RefreshCw className="w-3 h-3" />
-                      <span>Actualizar lista</span>
+                      <span>{m.settings.refreshListBtn}</span>
                     </button>
                   </div>
 
@@ -740,7 +721,7 @@ export function SettingsModal({
                               </p>
                               <p className="text-[10px] font-mono text-[#94A3B8] truncate">
                                 {formatBytes(ds.usedBytes)}
-                                {isCurrentActive ? " · Activo" : ""}
+                                {isCurrentActive ? ` · ${m.common.active}` : ""}
                               </p>
                             </div>
                           </div>
@@ -764,10 +745,10 @@ export function SettingsModal({
                     </div>
                     <div>
                       <h4 className="text-xs font-semibold text-[#F1F5F9]">
-                        Cambiar nombre del repositorio
+                        {m.settings.renameTitle}
                       </h4>
                       <p className="text-[11px] text-[#94A3B8] mt-0.5">
-                        Mueve el Dataset en Hugging Face conservando todos los bloques cifrados y tu sesión activa.
+                        {m.settings.renameDesc}
                       </p>
                     </div>
                   </div>
@@ -777,7 +758,7 @@ export function SettingsModal({
                       htmlFor="settings-rename-repo"
                       className="block text-xs font-medium text-[#CBD5E1]"
                     >
-                      Nuevo nombre del Dataset
+                      {m.settings.newDatasetNameLabel}
                     </label>
                     <div className="flex flex-col sm:flex-row gap-2">
                       <div className="flex-1 flex items-center rounded-xl border border-[#23293B] bg-[#090B10] px-3 focus-within:border-blue-500">
@@ -792,7 +773,7 @@ export function SettingsModal({
                             setRenameInput(e.target.value);
                             if (repoError) setRepoError(null);
                           }}
-                          placeholder="mi-nuevo-vault"
+                          placeholder={m.settings.renamePlaceholder}
                           className="w-full bg-transparent py-2.5 pl-0.5 text-xs font-mono text-[#F1F5F9] placeholder:text-[#475569] focus:outline-none"
                         />
                       </div>
@@ -806,11 +787,11 @@ export function SettingsModal({
                         ) : (
                           <FolderCog className="w-3.5 h-3.5" />
                         )}
-                        <span>Renombrar en HF</span>
+                        <span>{m.settings.renameBtn}</span>
                       </button>
                     </div>
                     <p className="text-[11px] text-[#94A3B8]">
-                      Solo letras, números, puntos, guiones y guiones bajos. Requiere permisos de escritura en tu token HF.
+                      {m.settings.renameHint}
                     </p>
                   </div>
 
@@ -819,10 +800,12 @@ export function SettingsModal({
                     <div className="flex items-center justify-between gap-2">
                       <div>
                         <p className="text-xs font-semibold text-[#F1F5F9]">
-                          Visibilidad del repositorio
+                          {m.settings.visibilityTitle}
                         </p>
                         <p className="text-[11px] text-[#94A3B8]">
-                          Cambia entre repositorio privado ({hfStorage?.isPro ? "1 TB" : "100 GB"} cuota total privada) o público (6.9 TB).
+                          {t(m.settings.visibilityDesc, {
+                            privateQuota: hfStorage?.isPro ? "1 TB" : "100 GB",
+                          })}
                         </p>
                       </div>
                       {visibilityBusy && (
@@ -844,10 +827,11 @@ export function SettingsModal({
                         <Lock className="w-4 h-4 text-emerald-400 mt-0.5 shrink-0" />
                         <div>
                           <p className="text-xs font-medium text-[#F1F5F9]">
-                            Privado {activeRepoIsPrivate ? "(Actual)" : ""}
+                            {m.common.privateLabel}{" "}
+                            {activeRepoIsPrivate ? m.settings.currentTag : ""}
                           </p>
                           <p className="text-[11px] text-[#94A3B8] mt-0.5">
-                            Oculto en Hugging Face. Solo accesible con tu token.
+                            {m.settings.privateDesc}
                           </p>
                         </div>
                       </button>
@@ -864,10 +848,11 @@ export function SettingsModal({
                         <Globe className="w-4 h-4 text-amber-400 mt-0.5 shrink-0" />
                         <div>
                           <p className="text-xs font-medium text-[#F1F5F9]">
-                            Público {!activeRepoIsPrivate ? "(Actual)" : ""}
+                            {m.common.publicLabel}{" "}
+                            {!activeRepoIsPrivate ? m.settings.currentTag : ""}
                           </p>
                           <p className="text-[11px] text-[#94A3B8] mt-0.5">
-                            Hasta 6.9 TB. Los archivos siguen cifrados con E2EE, pero los blobs son visibles.
+                            {m.settings.publicDesc}
                           </p>
                         </div>
                       </button>
@@ -889,10 +874,10 @@ export function SettingsModal({
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
                     <h3 className="text-sm font-semibold text-[#F1F5F9]">
-                      Uso de API y Cuotas de Hugging Face
+                      {m.settings.apiTitle}
                     </h3>
                     <p className="text-xs text-[#94A3B8] mt-0.5">
-                      Monitoriza tus commits por hora (límite de 128/h), headers de rate-limit y cuotas de almacenamiento.
+                      {m.settings.apiDesc}
                     </p>
                   </div>
                   <button
@@ -909,7 +894,7 @@ export function SettingsModal({
                         usageLoading ? "animate-spin text-blue-400" : ""
                       }`}
                     />
-                    <span>Actualizar métricas</span>
+                    <span>{m.settings.refreshMetricsBtn}</span>
                   </button>
                 </div>
 
@@ -928,10 +913,14 @@ export function SettingsModal({
                       </div>
                       <div>
                         <h4 className="text-xs font-semibold text-[#F1F5F9]">
-                          Commits por hora en {session.repoId}
+                          {t(m.settings.commitsHourlyTitle, {
+                            repoId: session.repoId ?? "",
+                          })}
                         </h4>
                         <p className="text-[11px] text-[#94A3B8] mt-0.5">
-                          Hugging Face limita las escrituras en repositorios a {commitLimit} commits por ventana deslizante de 60 minutos.
+                          {t(m.settings.commitsHourlyDesc, {
+                            limit: commitLimit,
+                          })}
                         </p>
                       </div>
                     </div>
@@ -940,13 +929,16 @@ export function SettingsModal({
                       <p className="text-lg font-semibold font-mono text-[#F1F5F9] tabular-nums">
                         {usageLoading ? "--" : commitsRemaining}{" "}
                         <span className="text-xs font-normal text-[#94A3B8]">
-                          / {commitLimit} restantes
+                          {t(m.settings.remainingSuffix, { limit: commitLimit })}
                         </span>
                       </p>
                       <p className="text-[11px] text-[#94A3B8] tabular-nums">
                         {usageLoading
-                          ? "Consultando historial..."
-                          : `${commitsUsed} usados en los últimos 60 min (${commitsUsedPct}%)`}
+                          ? m.settings.queryingHistory
+                          : t(m.settings.usedLast60m, {
+                              used: commitsUsed,
+                              pct: commitsUsedPct,
+                            })}
                       </p>
                     </div>
                   </div>
@@ -973,8 +965,10 @@ export function SettingsModal({
                     <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#94A3B8]">
                       <span>
                         {usage?.nextSlotReleaseAt
-                          ? `Próximo slot liberado en ${formatCountdown(usage.nextSlotReleaseAt, nowMs)}`
-                          : "Sin commits en la última hora (capacidad completa)"}
+                          ? t(m.settings.nextSlotIn, {
+                              time: formatCountdown(usage.nextSlotReleaseAt, nowMs),
+                            })
+                          : m.settings.noRecentCommits}
                       </span>
                       {usage?.apiRateLimit ? (
                         <span className="font-mono text-[#94A3B8]">
@@ -988,9 +982,7 @@ export function SettingsModal({
                             : ""}
                         </span>
                       ) : (
-                        <span>
-                          API Hub (ventana 5 min): operativa sin límite activo
-                        </span>
+                        <span>{m.settings.hubApiOperational}</span>
                       )}
                     </div>
                   </div>
@@ -1005,7 +997,7 @@ export function SettingsModal({
                   {usage && usage.recentCommits.length > 0 && (
                     <div className="pt-2 border-t border-[#23293B]/70 space-y-2">
                       <p className="text-[11px] font-medium uppercase tracking-wider text-[#94A3B8]">
-                        Últimos commits registrados
+                        {m.settings.recentCommitsTitle}
                       </p>
                       <div className="max-h-40 overflow-y-auto space-y-1.5 pr-1">
                         {usage.recentCommits.map((c) => (
@@ -1022,7 +1014,7 @@ export function SettingsModal({
                               </span>
                             </div>
                             <span className="text-[11px] text-[#94A3B8] shrink-0 tabular-nums">
-                              {formatRelativeDate(c.date)}
+                              {formatRelativeDate(c.date, locale)}
                             </span>
                           </div>
                         ))}
@@ -1037,7 +1029,7 @@ export function SettingsModal({
                     <div className="flex items-center gap-2.5">
                       <HardDrive className="w-4 h-4 text-blue-400" />
                       <h4 className="text-xs font-semibold text-[#F1F5F9]">
-                        Cuotas de almacenamiento en Hugging Face
+                        {m.settings.storageQuotasTitle}
                       </h4>
                     </div>
                     {hfStorage && (
@@ -1048,55 +1040,61 @@ export function SettingsModal({
                             : "border-[#334155] bg-[#090B10] text-[#94A3B8]"
                         }`}
                       >
-                        Plan {hfStorage.isPro ? "HF Pro" : "HF Gratuito"}
+                        {hfStorage.isPro ? m.settings.planPro : m.settings.planFree}
                       </span>
                     )}
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     <div className="rounded-xl border border-[#23293B] bg-[#090B10]/70 p-3 space-y-1">
-                      <p className="text-[11px] text-[#94A3B8]">Dataset activo</p>
+                      <p className="text-[11px] text-[#94A3B8]">{m.settings.activeDatasetLabel}</p>
                       <p className="text-sm font-semibold text-[#F1F5F9] tabular-nums">
                         {hfStorage
                           ? formatBytes(activeVaultBytes)
                           : hfStorageLoading
-                            ? "Calculando..."
-                            : "N/D"}
+                            ? m.settings.calculating
+                            : m.settings.na}
                       </p>
                       <p className="text-[11px] text-[#94A3B8] tabular-nums">
-                        {activeStats.filesCount} archivos ·{" "}
-                        {activeStats.foldersCount} carpetas
+                        {t(m.settings.activeStats, {
+                          files: activeStats.filesCount,
+                          folders: activeStats.foldersCount,
+                        })}
                       </p>
                     </div>
 
                     <div className="rounded-xl border border-[#23293B] bg-[#090B10]/70 p-3 space-y-1">
                       <p className="text-[11px] text-[#94A3B8]">
-                        Almacenamiento Privado HF
+                        {m.settings.privateStorageLabel}
                       </p>
                       <p className="text-sm font-semibold text-[#F1F5F9] tabular-nums">
                         {hfStorage
                           ? `${formatBytes(hfStorage.privateUsedBytes)} / ${formatBytes(hfStorage.privateQuotaBytes)}`
-                          : "N/D"}
+                          : m.settings.na}
                       </p>
                       <p className="text-[11px] text-[#94A3B8] tabular-nums">
                         {hfStorage
-                          ? `${hfStorage.privateRepoCount} repos privados`
+                          ? t(m.settings.privateReposCount, {
+                              count: hfStorage.privateRepoCount,
+                            })
                           : ""}
                       </p>
                     </div>
 
                     <div className="rounded-xl border border-[#23293B] bg-[#090B10]/70 p-3 space-y-1">
                       <p className="text-[11px] text-[#94A3B8]">
-                        Datasets Públicos HF
+                        {m.settings.publicDatasetsLabel}
                       </p>
                       <p className="text-sm font-semibold text-[#F1F5F9] tabular-nums">
                         {hfStorage
                           ? `${formatBytes(hfStorage.publicUsedBytes)} / ${formatBytes(hfStorage.publicQuotaBytes)}`
-                          : "N/D"}
+                          : m.settings.na}
                       </p>
                       <p className="text-[11px] text-[#94A3B8] tabular-nums">
                         {hfStorage
-                          ? `${hfStorage.publicDatasetCount} datasets públicos`
+                          ? t(m.settings.publicDatasetsCount, {
+                              count: hfStorage.publicDatasetCount,
+                            })
                           : ""}
                       </p>
                     </div>
@@ -1106,10 +1104,12 @@ export function SettingsModal({
                     <div className="space-y-1.5">
                       <div className="flex items-center justify-between text-xs">
                         <span className="text-[#94A3B8]">
-                          Uso total de cuota activa ({accountPct}%)
+                          {t(m.settings.totalQuotaUsed, { pct: accountPct })}
                         </span>
                         <span className="font-mono text-[#CBD5E1] tabular-nums">
-                          {formatBytes(hfStorage.remainingBytes)} disponibles
+                          {t(m.settings.availableSuffix, {
+                            size: formatBytes(hfStorage.remainingBytes),
+                          })}
                         </span>
                       </div>
                       <div className="h-2 rounded-full bg-[#090B10] border border-[#23293B] overflow-hidden">
@@ -1131,7 +1131,7 @@ export function SettingsModal({
                     <div className="space-y-1.5 pt-2 border-t border-[#23293B]/60">
                       <div className="flex items-center justify-between text-xs">
                         <span className="text-blue-300">
-                          Cuota personal de este dataset ({customPct}%)
+                          {t(m.settings.customDatasetQuota, { pct: customPct })}
                         </span>
                         <span className="font-mono text-[#CBD5E1] tabular-nums">
                           {formatBytes(activeVaultBytes)} /{" "}
@@ -1155,7 +1155,7 @@ export function SettingsModal({
                 {/* Modifiable Quota & Alert Thresholds */}
                 <div className="rounded-2xl border border-[#23293B] bg-[#151926]/70 p-4 space-y-4">
                   <h4 className="text-xs font-semibold text-[#F1F5F9]">
-                    Parámetros de cuotas y alertas
+                    {m.settings.quotaThresholdsTitle}
                   </h4>
 
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
@@ -1164,7 +1164,7 @@ export function SettingsModal({
                         htmlFor="quota-storage-threshold"
                         className="flex items-center justify-between text-xs text-[#CBD5E1]"
                       >
-                        <span>Alerta de espacio</span>
+                        <span>{m.settings.spaceAlertLabel}</span>
                         <span className="font-mono text-blue-400">
                           {settings.quotas.storageWarningThresholdPct}%
                         </span>
@@ -1174,7 +1174,7 @@ export function SettingsModal({
                         min={50}
                         max={99}
                         value={settings.quotas.storageWarningThresholdPct}
-                        ariaLabel="Alerta de espacio"
+                        ariaLabel={m.settings.spaceAlertLabel}
                         accent="blue"
                         onChange={(val) => {
                           updateSettings((prev) => ({
@@ -1187,7 +1187,7 @@ export function SettingsModal({
                         }}
                       />
                       <p className="text-[11px] text-[#94A3B8]">
-                        Marca en rojo la barra lateral al superar este porcentaje.
+                        {m.settings.spaceAlertHint}
                       </p>
                     </div>
 
@@ -1196,7 +1196,7 @@ export function SettingsModal({
                         htmlFor="quota-commit-warning"
                         className="flex items-center justify-between text-xs text-[#CBD5E1]"
                       >
-                        <span>Aviso commits/h</span>
+                        <span>{m.settings.commitAlertLabel}</span>
                         <span className="font-mono text-amber-400">
                           ≤ {settings.quotas.commitWarningRemaining}
                         </span>
@@ -1206,7 +1206,7 @@ export function SettingsModal({
                         min={5}
                         max={64}
                         value={settings.quotas.commitWarningRemaining}
-                        ariaLabel="Aviso commits por hora"
+                        ariaLabel={m.settings.commitAlertLabel}
                         accent="amber"
                         onChange={(val) => {
                           updateSettings((prev) => ({
@@ -1219,7 +1219,7 @@ export function SettingsModal({
                         }}
                       />
                       <p className="text-[11px] text-[#94A3B8]">
-                        Resalta en ámbar cuando queden pocos commits de 128/h.
+                        {m.settings.commitAlertHint}
                       </p>
                     </div>
 
@@ -1228,14 +1228,14 @@ export function SettingsModal({
                         htmlFor="quota-custom-gb"
                         className="block text-xs text-[#CBD5E1]"
                       >
-                        Cuota local por dataset (GB)
+                        {m.settings.localQuotaLabel}
                       </label>
                       <input
                         id="quota-custom-gb"
                         type="number"
                         min={1}
                         max={10000}
-                        placeholder="Sin límite (HF)"
+                        placeholder={m.settings.localQuotaPlaceholder}
                         value={settings.quotas.customVaultQuotaGb ?? ""}
                         onChange={(e) => {
                           const raw = e.target.value.trim();
@@ -1254,7 +1254,7 @@ export function SettingsModal({
                         className="w-full rounded-xl border border-[#23293B] bg-[#090B10] px-3 py-2 text-xs font-mono text-[#F1F5F9] placeholder:text-[#475569] focus:border-blue-500 focus:outline-none"
                       />
                       <p className="text-[11px] text-[#94A3B8]">
-                        Límite suave opcional para controlar el tamaño de la bóveda.
+                        {m.settings.localQuotaHint}
                       </p>
                     </div>
                   </div>
@@ -1266,10 +1266,10 @@ export function SettingsModal({
               <div className="space-y-6">
                 <div>
                   <h3 className="text-sm font-semibold text-[#F1F5F9]">
-                    Mensajes de Commit y Notificaciones
+                    {m.settings.messagesTitle}
                   </h3>
                   <p className="text-xs text-[#94A3B8] mt-0.5">
-                    Configura cómo se escriben los commits en Hugging Face y el comportamiento de avisos y sonidos.
+                    {m.settings.messagesDesc}
                   </p>
                 </div>
 
@@ -1277,10 +1277,10 @@ export function SettingsModal({
                 <div className="rounded-2xl border border-[#23293B] bg-[#151926]/70 p-4 space-y-4">
                   <div className="flex items-center justify-between gap-2">
                     <h4 className="text-xs font-semibold text-[#F1F5F9]">
-                      Mensajes de commit en el repositorio
+                      {m.settings.commitMessagesHeading}
                     </h4>
                     <span className="text-[10px] font-mono text-[#94A3B8]">
-                      Historial Git de Hugging Face
+                      {m.settings.hfGitHistory}
                     </span>
                   </div>
 
@@ -1289,18 +1289,18 @@ export function SettingsModal({
                       [
                         {
                           id: "descriptive" as CommitMessageMode,
-                          title: "Descriptivo",
-                          desc: "Indica la operación (crear carpeta, mover, subir).",
+                          title: m.settings.commitModeDescriptive,
+                          desc: m.settings.commitModeDescriptiveDesc,
                         },
                         {
                           id: "minimal" as CommitMessageMode,
-                          title: "Privado minimalista",
-                          desc: "Mensajes genéricos (sync vault) para no revelar acciones.",
+                          title: m.settings.commitModeMinimal,
+                          desc: m.settings.commitModeMinimalDesc,
                         },
                         {
                           id: "custom" as CommitMessageMode,
-                          title: "Personalizado",
-                          desc: "Define tu propio texto de sincronización y prefijo.",
+                          title: m.settings.commitModeCustom,
+                          desc: m.settings.commitModeCustomDesc,
                         },
                       ] as const
                     ).map((opt) => {
@@ -1341,7 +1341,7 @@ export function SettingsModal({
                         htmlFor="commit-prefix"
                         className="block text-xs font-medium text-[#CBD5E1]"
                       >
-                        Prefijo de commit
+                        {m.settings.commitPrefixLabel}
                       </label>
                       <input
                         id="commit-prefix"
@@ -1368,7 +1368,7 @@ export function SettingsModal({
                         htmlFor="commit-custom-sync"
                         className="block text-xs font-medium text-[#CBD5E1]"
                       >
-                        Mensaje de sincronización personalizado
+                        {m.settings.commitCustomSyncLabel}
                       </label>
                       <input
                         id="commit-custom-sync"
@@ -1395,7 +1395,7 @@ export function SettingsModal({
                   {/* Live Preview */}
                   <div className="rounded-xl border border-[#23293B] bg-[#090B10]/80 p-3 space-y-2">
                     <p className="text-[11px] font-medium text-[#94A3B8]">
-                      Vista previa de mensajes generados
+                      {m.settings.commitPreviewLabel}
                     </p>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
                       {commitPreviewSamples.map((sample) => (
@@ -1421,38 +1421,37 @@ export function SettingsModal({
                     <div className="flex items-center gap-2">
                       <Bell className="w-4 h-4 text-blue-400" />
                       <h4 className="text-xs font-semibold text-[#F1F5F9]">
-                        Notificaciones, mensajes de confirmación y audio
+                        {m.settings.notificationsHeading}
                       </h4>
                     </div>
                     <button
                       type="button"
                       onClick={() =>
-                        toast.success("Notificación de prueba", {
-                          description:
-                            "Así se muestran los avisos con tu configuración actual.",
+                        toast.success(m.settings.testToastTitle, {
+                          description: m.settings.testToastDesc,
                         })
                       }
                       className="cf-press inline-flex items-center gap-1 rounded-lg border border-blue-500/30 bg-blue-500/10 hover:bg-blue-500/20 px-2.5 py-1 text-[11px] font-medium text-blue-300 cursor-pointer"
                     >
                       <Sparkles className="w-3 h-3" />
-                      <span>Probar aviso</span>
+                      <span>{m.settings.testToastBtn}</span>
                     </button>
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div className="space-y-1.5">
                       <span className="block text-xs font-medium text-[#CBD5E1]">
-                        Nivel de avisos (Toasts)
+                        {m.settings.toastLevelLabel}
                       </span>
                       <div className="grid grid-cols-3 gap-1.5">
                         {(
                           [
-                            { id: "all" as ToastFilterMode, label: "Todos" },
+                            { id: "all" as ToastFilterMode, label: m.settings.toastAll },
                             {
                               id: "important" as ToastFilterMode,
-                              label: "Importantes",
+                              label: m.settings.toastImportant,
                             },
-                            { id: "errors" as ToastFilterMode, label: "Errores" },
+                            { id: "errors" as ToastFilterMode, label: m.settings.toastErrors },
                           ] as const
                         ).map((opt) => (
                           <button
@@ -1481,7 +1480,7 @@ export function SettingsModal({
 
                     <div className="space-y-1.5">
                       <span className="block text-xs font-medium text-[#CBD5E1]">
-                        Duración de mensajes emergentes
+                        {m.settings.toastDurationLabel}
                       </span>
                       <div className="grid grid-cols-3 gap-1.5">
                         {[
@@ -1525,17 +1524,17 @@ export function SettingsModal({
                         )}
                         <span>
                           <span className="block text-xs font-medium text-[#F1F5F9]">
-                            Efectos de sonido de interfaz
+                            {m.settings.soundEffectsLabel}
                           </span>
                           <span className="block text-[11px] text-[#94A3B8]">
-                            Tonos sutiles al destacar, mover a papelera, deshacer o restaurar.
+                            {m.settings.soundEffectsDesc}
                           </span>
                         </span>
                       </span>
                       <CustomSwitch
                         checked={settings.notifications.soundEnabled}
                         accent="emerald"
-                        ariaLabel="Efectos de sonido de interfaz"
+                        ariaLabel={m.settings.soundEffectsLabel}
                         onChange={(checked) =>
                           updateSettings((prev) => ({
                             ...prev,
@@ -1553,17 +1552,17 @@ export function SettingsModal({
                         <Trash2 className="w-4 h-4 text-amber-400" />
                         <span>
                           <span className="block text-xs font-medium text-[#F1F5F9]">
-                            Confirmar antes de mover a la papelera
+                            {m.settings.confirmTrashLabel}
                           </span>
                           <span className="block text-[11px] text-[#94A3B8]">
-                            Muestra un aviso de confirmación antes de enviar archivos o carpetas a la papelera.
+                            {m.settings.confirmTrashDesc}
                           </span>
                         </span>
                       </span>
                       <CustomSwitch
                         checked={settings.notifications.confirmBeforeTrash}
                         accent="amber"
-                        ariaLabel="Confirmar antes de mover a la papelera"
+                        ariaLabel={m.settings.confirmTrashLabel}
                         onChange={(checked) =>
                           updateSettings((prev) => ({
                             ...prev,
@@ -1581,17 +1580,17 @@ export function SettingsModal({
                         <LogOut className="w-4 h-4 text-red-400" />
                         <span>
                           <span className="block text-xs font-medium text-[#F1F5F9]">
-                            Confirmar al salir de la cuenta
+                            {m.settings.confirmDisconnectLabel}
                           </span>
                           <span className="block text-[11px] text-[#94A3B8]">
-                            Pide confirmación antes de cerrar la sesión de Hugging Face.
+                            {m.settings.confirmDisconnectDesc}
                           </span>
                         </span>
                       </span>
                       <CustomSwitch
                         checked={settings.notifications.confirmBeforeDisconnect}
                         accent="red"
-                        ariaLabel="Confirmar al salir de la cuenta"
+                        ariaLabel={m.settings.confirmDisconnectLabel}
                         onChange={(checked) =>
                           updateSettings((prev) => ({
                             ...prev,
@@ -1612,11 +1611,59 @@ export function SettingsModal({
               <div className="space-y-6">
                 <div>
                   <h3 className="text-sm font-semibold text-[#F1F5F9]">
-                    Explorador y Caché en Memoria
+                    {m.settings.explorerTitle}
                   </h3>
                   <p className="text-xs text-[#94A3B8] mt-0.5">
-                    Personaliza la vista inicial, ordenamiento y la memoria asignada al descifrado temporal.
+                    {m.settings.explorerDesc}
                   </p>
+                </div>
+
+                {/* Interface Language */}
+                <div className="rounded-2xl border border-[#23293B] bg-[#151926]/70 p-4 space-y-3">
+                  <div className="flex items-center gap-2">
+                    <Globe className="w-4 h-4 text-blue-400" />
+                    <div>
+                      <h4 className="text-xs font-semibold text-[#F1F5F9]">
+                        {m.settings.languageTitle}
+                      </h4>
+                      <p className="text-[11px] text-[#94A3B8]">
+                        {m.settings.languageDesc}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-3 gap-2">
+                    {(
+                      [
+                        {
+                          id: "auto" as LanguagePreference,
+                          label: t(m.settings.languageAuto, {
+                            detected: detectedLocale.toUpperCase(),
+                          }),
+                        },
+                        {
+                          id: "en" as LanguagePreference,
+                          label: m.settings.languageEnglish,
+                        },
+                        {
+                          id: "es" as LanguagePreference,
+                          label: m.settings.languageSpanish,
+                        },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setLanguagePreference(opt.id)}
+                        className={`cf-press rounded-xl border py-2 px-3 text-xs font-medium cursor-pointer ${
+                          languagePreference === opt.id
+                            ? "border-blue-500/50 bg-blue-600/15 text-blue-300"
+                            : "border-[#23293B] bg-[#090B10] text-[#94A3B8] hover:text-[#F1F5F9]"
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
                 </div>
 
                 {/* Default View & Sort */}
@@ -1625,7 +1672,7 @@ export function SettingsModal({
                     <div className="flex items-center gap-2">
                       <LayoutGrid className="w-4 h-4 text-blue-400" />
                       <h4 className="text-xs font-semibold text-[#F1F5F9]">
-                        Visualización y orden predeterminado
+                        {m.settings.viewAndSortTitle}
                       </h4>
                     </div>
                     <button
@@ -1636,27 +1683,27 @@ export function SettingsModal({
                           settings.explorer.defaultSortField,
                           settings.explorer.defaultSortDir
                         );
-                        toast.success("Vista aplicada", {
-                          description: "Se actualizó el explorador actual.",
+                        toast.success(m.settings.viewAppliedTitle, {
+                          description: m.settings.viewAppliedDesc,
                         });
                       }}
                       className="cf-press rounded-lg border border-blue-500/30 bg-blue-500/10 hover:bg-blue-500/20 px-2.5 py-1 text-[11px] font-medium text-blue-300 cursor-pointer"
                     >
-                      Aplicar ahora
+                      {m.settings.applyNowBtn}
                     </button>
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     <div className="space-y-1.5">
                       <span className="block text-xs text-[#CBD5E1]">
-                        Modo de vista
+                        {m.settings.viewModeLabel}
                       </span>
                       <div className="grid grid-cols-3 gap-1">
                         {(
                           [
-                            { id: "grid" as ViewMode, label: "Grilla" },
-                            { id: "preview" as ViewMode, label: "Previa" },
-                            { id: "list" as ViewMode, label: "Lista" },
+                            { id: "grid" as ViewMode, label: m.settings.viewGrid },
+                            { id: "preview" as ViewMode, label: m.settings.viewPreview },
+                            { id: "list" as ViewMode, label: m.settings.viewList },
                           ] as const
                         ).map((opt) => (
                           <button
@@ -1685,14 +1732,14 @@ export function SettingsModal({
 
                     <div className="space-y-1.5">
                       <span className="block text-xs text-[#CBD5E1]">
-                        Ordenar por
+                        {m.settings.sortByLabel}
                       </span>
                       <div className="grid grid-cols-3 gap-1">
                         {(
                           [
-                            { id: "updatedAt" as SortField, label: "Fecha" },
-                            { id: "name" as SortField, label: "Nombre" },
-                            { id: "size" as SortField, label: "Tamaño" },
+                            { id: "updatedAt" as SortField, label: m.settings.sortDate },
+                            { id: "name" as SortField, label: m.settings.sortName },
+                            { id: "size" as SortField, label: m.settings.sortSize },
                           ] as const
                         ).map((opt) => (
                           <button
@@ -1721,13 +1768,13 @@ export function SettingsModal({
 
                     <div className="space-y-1.5">
                       <span className="block text-xs text-[#CBD5E1]">
-                        Dirección
+                        {m.settings.directionLabel}
                       </span>
                       <div className="grid grid-cols-2 gap-1">
                         {(
                           [
-                            { id: "desc" as SortDirection, label: "Descendente" },
-                            { id: "asc" as SortDirection, label: "Ascendente" },
+                            { id: "desc" as SortDirection, label: m.settings.dirDesc },
+                            { id: "asc" as SortDirection, label: m.settings.dirAsc },
                           ] as const
                         ).map((opt) => (
                           <button
@@ -1763,10 +1810,10 @@ export function SettingsModal({
                       <Eye className="w-4 h-4 text-emerald-400" />
                       <div>
                         <h4 className="text-xs font-semibold text-[#F1F5F9]">
-                          Caché descifrada en memoria RAM
+                          {m.settings.ramCacheTitle}
                         </h4>
                         <p className="text-[11px] text-[#94A3B8]">
-                          Vive únicamente en memoria volátil del navegador mientras la bóveda está desbloqueada.
+                          {m.settings.ramCacheDesc}
                         </p>
                       </div>
                     </div>
@@ -1775,23 +1822,28 @@ export function SettingsModal({
                       disabled={previewCacheCount === 0}
                       onClick={() => {
                         onClearPreviewCache();
-                        toast.info("Caché limpiada", {
-                          description: "Se liberaron las vistas previas descifradas de RAM.",
+                        toast.info(m.settings.cacheClearedTitle, {
+                          description: m.settings.cacheClearedDesc,
                         });
                       }}
                       className="cf-press rounded-lg border border-[#23293B] bg-[#090B10] hover:bg-[#1C2233] disabled:opacity-45 px-2.5 py-1.5 text-xs font-medium text-[#CBD5E1] cursor-pointer"
                     >
-                      Limpiar RAM
+                      {m.settings.clearRamBtn}
                     </button>
                   </div>
 
                   <div className="space-y-1.5">
                     <div className="flex items-center justify-between text-xs">
                       <span className="text-[#94A3B8]">
-                        Uso actual: {formatBytes(previewCacheBytes)} ({previewCacheCount} archivos)
+                        {t(m.settings.currentUsage, {
+                          size: formatBytes(previewCacheBytes),
+                          count: previewCacheCount,
+                        })}
                       </span>
                       <span className="font-mono text-[#CBD5E1]">
-                        Tope: {settings.explorer.previewCacheMaxMb} MB
+                        {t(m.settings.capLabel, {
+                          mb: settings.explorer.previewCacheMaxMb,
+                        })}
                       </span>
                     </div>
                     <div className="h-2 rounded-full bg-[#090B10] border border-[#23293B] overflow-hidden">
@@ -1813,7 +1865,7 @@ export function SettingsModal({
 
                   <div className="space-y-1.5">
                     <span className="block text-xs font-medium text-[#CBD5E1]">
-                      Límite máximo de caché en RAM
+                      {m.settings.maxRamLimitLabel}
                     </span>
                     <div className="grid grid-cols-4 gap-2">
                       {[50, 150, 300, 500].map((mb) => (
@@ -1846,15 +1898,15 @@ export function SettingsModal({
                     <div className="flex items-center justify-between gap-2">
                       <div>
                         <p className="text-xs font-medium text-[#F1F5F9]">
-                          Bloqueo automático por inactividad
+                          {m.settings.autoLockTitle}
                         </p>
                         <p className="text-[11px] text-[#94A3B8]">
-                          Limpia la clave maestra y las previews en memoria tras inactividad.
+                          {m.settings.autoLockDesc}
                         </p>
                       </div>
                       <span className="text-[11px] font-mono text-blue-300 shrink-0">
                         {settings.explorer.inactivityLockMinutes === 0
-                          ? "Desactivado"
+                          ? m.settings.disabled
                           : `${settings.explorer.inactivityLockMinutes} min`}
                       </span>
                     </div>
@@ -1878,7 +1930,7 @@ export function SettingsModal({
                               : "border-[#23293B] bg-[#090B10] text-[#94A3B8] hover:text-[#F1F5F9]"
                           }`}
                         >
-                          {mins === 0 ? "Nunca" : `${mins}m`}
+                          {mins === 0 ? m.settings.never : `${mins}m`}
                         </button>
                       ))}
                     </div>
@@ -1891,10 +1943,10 @@ export function SettingsModal({
                     <Keyboard className="w-4 h-4 text-blue-400 shrink-0" />
                     <div>
                       <p className="text-xs font-semibold text-[#F1F5F9]">
-                        Atajos de teclado del explorador
+                        {m.settings.shortcutsTitle}
                       </p>
                       <p className="text-[11px] text-[#94A3B8]">
-                        Consulta la lista completa de combinaciones rápidas.
+                        {m.settings.shortcutsDesc}
                       </p>
                     </div>
                   </div>
@@ -1906,7 +1958,7 @@ export function SettingsModal({
                     }}
                     className="cf-press rounded-xl border border-[#23293B] bg-[#090B10] hover:bg-[#1C2233] px-3 py-1.5 text-xs font-medium text-[#CBD5E1] cursor-pointer"
                   >
-                    Ver atajos
+                    {m.settings.viewShortcutsBtn}
                   </button>
                 </div>
               </div>
@@ -1916,10 +1968,10 @@ export function SettingsModal({
               <div className="space-y-6">
                 <div>
                   <h3 className="text-sm font-semibold text-[#F1F5F9]">
-                    Seguridad Zero-Knowledge y Sesión
+                    {m.settings.sessionTitle}
                   </h3>
                   <p className="text-xs text-[#94A3B8] mt-0.5">
-                    Información criptográfica de la bóveda activa, respaldo local y opciones para bloquear o salir.
+                    {m.settings.sessionDesc}
                   </p>
                 </div>
 
@@ -1929,19 +1981,19 @@ export function SettingsModal({
                     <div className="flex items-center gap-2">
                       <ShieldCheck className="w-4 h-4 text-emerald-400" />
                       <h4 className="text-xs font-semibold text-[#F1F5F9]">
-                        Arquitectura Zero-Knowledge activa
+                        {m.settings.zkArchTitle}
                       </h4>
                     </div>
                     <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-medium text-emerald-300">
                       <CheckCircle2 className="w-3 h-3" />
-                      Clave en RAM no extraíble
+                      {m.settings.nonExtractableKey}
                     </span>
                   </div>
 
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
                     <div className="rounded-xl border border-[#23293B] bg-[#090B10]/70 p-3">
                       <p className="text-[10px] uppercase tracking-wider text-[#94A3B8]">
-                        KDF
+                        {m.settings.kdfLabel}
                       </p>
                       <p className="text-xs font-mono text-[#F1F5F9] mt-1">
                         {vaultMeta?.kdf ?? "PBKDF2-SHA256"}
@@ -1949,15 +2001,17 @@ export function SettingsModal({
                     </div>
                     <div className="rounded-xl border border-[#23293B] bg-[#090B10]/70 p-3">
                       <p className="text-[10px] uppercase tracking-wider text-[#94A3B8]">
-                        Iteraciones
+                        {m.settings.iterationsLabel}
                       </p>
                       <p className="text-xs font-mono text-[#F1F5F9] mt-1 tabular-nums">
-                        {(vaultMeta?.iterations ?? 600_000).toLocaleString("es-ES")}
+                        {(vaultMeta?.iterations ?? 600_000).toLocaleString(
+                          locale === "es" ? "es-ES" : "en-US"
+                        )}
                       </p>
                     </div>
                     <div className="rounded-xl border border-[#23293B] bg-[#090B10]/70 p-3">
                       <p className="text-[10px] uppercase tracking-wider text-[#94A3B8]">
-                        Cifrado
+                        {m.settings.cipherLabel}
                       </p>
                       <p className="text-xs font-mono text-[#F1F5F9] mt-1">
                         AES-256-GCM
@@ -1965,7 +2019,7 @@ export function SettingsModal({
                     </div>
                     <div className="rounded-xl border border-[#23293B] bg-[#090B10]/70 p-3">
                       <p className="text-[10px] uppercase tracking-wider text-[#94A3B8]">
-                        Bloques
+                        {m.settings.chunksLabel}
                       </p>
                       <p className="text-xs font-mono text-[#F1F5F9] mt-1">
                         CF01 · 8 MiB
@@ -1977,8 +2031,12 @@ export function SettingsModal({
                     <span className="flex items-center gap-1.5">
                       <Clock className="w-3.5 h-3.5 text-[#94A3B8]" />
                       {vaultMeta?.createdAt
-                        ? `Bóveda creada ${formatRelativeDate(vaultMeta.createdAt)}`
-                        : `Última actualización ${formatRelativeDate(manifest.updatedAt)}`}
+                        ? t(m.settings.vaultCreatedAt, {
+                            date: formatRelativeDate(vaultMeta.createdAt, locale),
+                          })
+                        : t(m.settings.lastUpdatedAt, {
+                            date: formatRelativeDate(manifest.updatedAt, locale),
+                          })}
                     </span>
                     <button
                       type="button"
@@ -1986,21 +2044,21 @@ export function SettingsModal({
                       className="cf-press inline-flex items-center gap-1.5 rounded-lg border border-[#23293B] bg-[#090B10] hover:bg-[#1C2233] px-2.5 py-1 text-xs font-medium text-[#CBD5E1] cursor-pointer"
                     >
                       <Download className="w-3.5 h-3.5 text-blue-400" />
-                      <span>Exportar índice (.json)</span>
+                      <span>{m.settings.exportIndexBtn}</span>
                     </button>
                   </div>
                 </div>
 
-                {/* Lock & Disconnect (Salir) */}
+                {/* Lock & Disconnect */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div className="rounded-2xl border border-[#23293B] bg-[#151926]/70 p-4 flex flex-col justify-between gap-4">
                     <div className="space-y-1">
                       <div className="flex items-center gap-2 text-xs font-semibold text-[#F1F5F9]">
                         <KeyRound className="w-4 h-4 text-amber-400" />
-                        <span>Bloquear bóveda</span>
+                        <span>{m.settings.lockVaultBtn}</span>
                       </div>
                       <p className="text-[11px] text-[#94A3B8] leading-relaxed">
-                        Borra la clave maestra y la caché descifrada de la memoria del navegador, manteniendo conectada tu cuenta de Hugging Face.
+                        {m.settings.lockCardDesc}
                       </p>
                     </div>
                     <button
@@ -2009,7 +2067,7 @@ export function SettingsModal({
                       className="cf-press w-full flex items-center justify-center gap-1.5 rounded-xl border border-amber-500/35 bg-amber-500/10 hover:bg-amber-500/20 px-3 py-2 text-xs font-medium text-amber-300 cursor-pointer"
                     >
                       <Lock className="w-3.5 h-3.5" />
-                      <span>Bloquear ahora</span>
+                      <span>{m.settings.lockNowBtn}</span>
                     </button>
                   </div>
 
@@ -2017,17 +2075,17 @@ export function SettingsModal({
                     <div className="space-y-1">
                       <div className="flex items-center gap-2 text-xs font-semibold text-red-300">
                         <LogOut className="w-4 h-4 text-red-400" />
-                        <span>Salir y desconectar</span>
+                        <span>{m.settings.disconnectCardTitle}</span>
                       </div>
                       <p className="text-[11px] text-[#94A3B8] leading-relaxed">
-                        Cierra todas las bóvedas desbloqueadas, limpia la memoria RAM y elimina la cookie de sesión de Hugging Face.
+                        {m.settings.disconnectCardDesc}
                       </p>
                     </div>
 
                     {confirmDisconnectOpen ? (
                       <div className="space-y-2">
                         <p className="text-[11px] font-medium text-red-200">
-                          ¿Confirmás que querés salir de CloudFace?
+                          {m.settings.confirmDisconnectPrompt}
                         </p>
                         <div className="flex gap-2">
                           <button
@@ -2035,14 +2093,14 @@ export function SettingsModal({
                             onClick={() => setConfirmDisconnectOpen(false)}
                             className="cf-press flex-1 rounded-xl border border-[#23293B] bg-[#151926] px-3 py-2 text-xs font-medium text-[#CBD5E1] hover:bg-[#1C2233] cursor-pointer"
                           >
-                            Cancelar
+                            {m.common.cancel}
                           </button>
                           <button
                             type="button"
                             onClick={onDisconnect}
                             className="cf-press flex-1 rounded-xl bg-red-600 hover:bg-red-500 px-3 py-2 text-xs font-medium text-white cursor-pointer"
                           >
-                            Sí, salir
+                            {m.settings.yesSignOutBtn}
                           </button>
                         </div>
                       </div>
@@ -2053,7 +2111,7 @@ export function SettingsModal({
                         className="cf-press w-full flex items-center justify-center gap-1.5 rounded-xl bg-red-600 hover:bg-red-500 px-3 py-2 text-xs font-medium text-white cursor-pointer"
                       >
                         <LogOut className="w-3.5 h-3.5" />
-                        <span>Salir</span>
+                        <span>{m.settings.signOutBtn}</span>
                       </button>
                     )}
                   </div>
@@ -2063,7 +2121,7 @@ export function SettingsModal({
           </div>
         </div>
 
-        {/* Mobile Bottom Bar (Lock + Salir always accessible) */}
+        {/* Mobile Bottom Bar (Lock + Sign out always accessible) */}
         <div className="md:hidden flex items-center justify-between gap-2 px-4 py-3 border-t border-[#23293B] bg-[#0D1017] shrink-0">
           <button
             type="button"
@@ -2071,7 +2129,7 @@ export function SettingsModal({
             className="cf-press flex-1 flex items-center justify-center gap-1.5 rounded-xl border border-[#23293B] bg-[#151926] px-3 py-2 text-xs font-medium text-[#CBD5E1] cursor-pointer"
           >
             <KeyRound className="w-3.5 h-3.5 text-amber-400" />
-            <span>Bloquear</span>
+            <span>{m.settings.lockShortBtn}</span>
           </button>
           <button
             type="button"
@@ -2079,7 +2137,7 @@ export function SettingsModal({
             className="cf-press flex-1 flex items-center justify-center gap-1.5 rounded-xl border border-red-500/35 bg-red-500/15 px-3 py-2 text-xs font-medium text-red-300 cursor-pointer"
           >
             <LogOut className="w-3.5 h-3.5" />
-            <span>Salir</span>
+            <span>{m.settings.signOutBtn}</span>
           </button>
         </div>
       </motion.div>

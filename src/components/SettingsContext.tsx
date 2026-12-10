@@ -10,6 +10,15 @@ import React, {
 } from "react";
 import { setUiSoundEnabled } from "@/lib/audio/ui-sounds";
 import {
+  getMessages,
+  resolveLocale,
+  setActiveLocale,
+  tFormat,
+  type LanguagePreference,
+  type SupportedLocale,
+  type TranslationMessages,
+} from "@/lib/i18n";
+import {
   AppSettings,
   AppSettingsSchema,
   DEFAULT_APP_SETTINGS,
@@ -93,6 +102,24 @@ export function SettingsProvider({
     setUiSoundEnabled(settings.notifications.soundEnabled);
   }, [settings.notifications.soundEnabled]);
 
+  const resolvedLocale = useMemo(
+    () => resolveLocale(settings.language),
+    [settings.language]
+  );
+
+  useEffect(() => {
+    setActiveLocale(resolvedLocale);
+    if (typeof document !== "undefined") {
+      document.documentElement.lang = resolvedLocale;
+      const m = getMessages(resolvedLocale);
+      if (window.location.pathname === "/preview") {
+        document.title = m.app.previewTitle;
+      } else {
+        document.title = m.app.title;
+      }
+    }
+  }, [resolvedLocale]);
+
   const updateSettings = useCallback(
     (updater: (prev: AppSettings) => AppSettings) => {
       const current = getClientSnapshot();
@@ -124,4 +151,47 @@ export function SettingsProvider({
       {children}
     </SettingsContext.Provider>
   );
+}
+
+export function useI18n(): {
+  locale: SupportedLocale;
+  languagePreference: LanguagePreference;
+  setLanguagePreference: (lang: LanguagePreference) => void;
+  m: TranslationMessages;
+  t: typeof tFormat;
+} {
+  const ctx = useOptionalSettings();
+  const languagePreference: LanguagePreference = ctx?.settings.language ?? "auto";
+  const locale = useSyncExternalStore(
+    subscribe,
+    () => resolveLocale(getClientSnapshot().language),
+    (): SupportedLocale => "en"
+  );
+
+  const setLanguagePreference = useCallback(
+    (lang: LanguagePreference) => {
+      if (ctx) {
+        ctx.updateSettings((prev) => ({ ...prev, language: lang }));
+      } else {
+        const current = getClientSnapshot();
+        const parsed = AppSettingsSchema.safeParse({ ...current, language: lang });
+        if (!parsed.success) return;
+        cachedSnapshot = parsed.data;
+        saveAppSettings(parsed.data);
+        setActiveLocale(resolveLocale(parsed.data.language));
+        emitChange();
+      }
+    },
+    [ctx]
+  );
+
+  const m = useMemo(() => getMessages(locale), [locale]);
+
+  return {
+    locale,
+    languagePreference,
+    setLanguagePreference,
+    m,
+    t: tFormat,
+  };
 }

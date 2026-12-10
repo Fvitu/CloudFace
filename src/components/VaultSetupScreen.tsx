@@ -48,12 +48,14 @@ import {
   VaultMetaSchema,
 } from "@/lib/vault/types";
 import { getFriendlyErrorMessage } from "@/lib/errors";
+import { getMessages } from "@/lib/i18n";
 import { toast } from "@/lib/toast";
 import {
   getStoredMinSeq,
   recordVerifiedManifestSeq,
 } from "@/lib/vault/seq-store";
 import { CustomSelect } from "./CustomSelect";
+import { useI18n } from "./SettingsContext";
 
 interface VaultSetupScreenProps {
   session: HfSessionInfo;
@@ -76,7 +78,7 @@ async function downloadEncryptedVaultBinary(
   if (!res.ok) {
     const errData = await res.json().catch(() => ({}));
     throw new Error(
-      errData.error ?? "No se pudo descargar el índice cifrado."
+      errData.error ?? getMessages().setup.errDownloadIndex
     );
   }
 
@@ -157,6 +159,7 @@ export function VaultSetupScreen({
   onSessionChange,
   onUnlocked,
 }: VaultSetupScreenProps) {
+  const { locale, setLanguagePreference, m, t } = useI18n();
   // Step 1: HF Connection
   const [token, setToken] = useState("");
   const [showToken, setShowToken] = useState(false);
@@ -193,7 +196,7 @@ export function VaultSetupScreen({
     () => true
   );
 
-  const strength = getPasswordStrength(password);
+  const strength = getPasswordStrength(password, locale);
 
   const startBackgroundEncPrefetch = useCallback(
     (controller: AbortController) => {
@@ -243,7 +246,7 @@ export function VaultSetupScreen({
         });
         const data = await res.json();
         if (!res.ok) {
-          throw new Error(data.error ?? "No se pudo consultar la bóveda.");
+          throw new Error(data.error ?? m.setup.errCheckVault);
         }
         if (cancelled) return;
         if (data.exists) {
@@ -256,7 +259,7 @@ export function VaultSetupScreen({
       } catch (err: unknown) {
         if (!cancelled && !(err instanceof DOMException && err.name === "AbortError")) {
           setErrorMsg(
-            err instanceof Error ? err.message : "Error al verificar bóveda."
+            err instanceof Error ? err.message : m.setup.errVerifyVault
           );
         }
       } finally {
@@ -304,7 +307,7 @@ export function VaultSetupScreen({
       });
       const data = await res.json();
       if (!res.ok) {
-        throw new Error(data.error ?? "No se pudo cambiar de dataset.");
+        throw new Error(data.error ?? m.setup.errSwitchDataset);
       }
       setPassword("");
       setConfirmPassword("");
@@ -316,7 +319,7 @@ export function VaultSetupScreen({
       });
     } catch (err: unknown) {
       setErrorMsg(
-        err instanceof Error ? err.message : "No se pudo cambiar de dataset."
+        err instanceof Error ? err.message : m.setup.errSwitchDataset
       );
     } finally {
       setSwitchingRepo(false);
@@ -340,17 +343,17 @@ export function VaultSetupScreen({
       });
       const data = await res.json();
       if (!res.ok) {
-        throw new Error(data.error ?? "Error al conectar con Hugging Face.");
+        throw new Error(data.error ?? m.setup.errConnectHf);
       }
       setToken("");
       toast.success(
         data.isNewRepo
           ? data.repoPrivate === false
-            ? "Repositorio público creado"
-            : "Repositorio privado creado"
-          : "Conectado a Hugging Face",
+            ? m.setup.toastPublicRepoCreated
+            : m.setup.toastPrivateRepoCreated
+          : m.setup.toastConnectedHf,
         {
-          description: `Repositorio activo: ${data.repoId}`,
+          description: t(m.setup.toastActiveRepo, { repoId: data.repoId }),
         }
       );
       onSessionChange({
@@ -361,7 +364,7 @@ export function VaultSetupScreen({
       });
     } catch (err: unknown) {
       setErrorMsg(
-        getFriendlyErrorMessage(err, "Error al conectar con Hugging Face.")
+        getFriendlyErrorMessage(err, m.setup.errConnectHf, locale)
       );
     } finally {
       setConnecting(false);
@@ -406,23 +409,21 @@ export function VaultSetupScreen({
     setErrorMsg(null);
 
     if (!password) {
-      setErrorMsg("Ingresa tu contraseña maestra.");
+      setErrorMsg(m.setup.errEnterPassword);
       return;
     }
 
     if (vaultExists === false) {
       if (password.length < 8) {
-        setErrorMsg("La contraseña maestra debe tener al menos 8 caracteres.");
+        setErrorMsg(m.setup.errPasswordMinLength);
         return;
       }
       if (password !== confirmPassword) {
-        setErrorMsg("Las contraseñas no coinciden.");
+        setErrorMsg(m.setup.errPasswordsMismatch);
         return;
       }
       if (!ackNoRecovery) {
-        setErrorMsg(
-          "Confirmá que entendés que CloudFace no puede recuperar una contraseña maestra olvidada."
-        );
+        setErrorMsg(m.setup.errAckNoRecovery);
         return;
       }
     }
@@ -461,8 +462,11 @@ export function VaultSetupScreen({
         remoteVaultEncRef.current = null;
         encPrefetchRef.current = null;
         setPassword("");
-        toast.success("Bóveda desbloqueada", {
-          description: `${manifest.files.length} archivos y ${manifest.folders.length} carpetas descifradas localmente.`,
+        toast.success(m.setup.toastVaultUnlocked, {
+          description: t(m.setup.toastVaultUnlockedDesc, {
+            files: manifest.files.length,
+            folders: manifest.folders.length,
+          }),
         });
         onUnlocked({ key, meta: remoteMeta, manifest });
       } else {
@@ -501,26 +505,24 @@ export function VaultSetupScreen({
         });
         const data = await res.json();
         if (!res.ok) {
-          throw new Error(data.error ?? "No se pudo inicializar la bóveda.");
+          throw new Error(data.error ?? m.setup.errInitVault);
         }
 
         recordVerifiedManifestSeq(session.repoId, manifest.seq);
 
         setPassword("");
         setConfirmPassword("");
-        toast.success("Bóveda E2EE creada", {
-          description: "Tu clave AES-256-GCM se derivó solo en tu navegador.",
+        toast.success(m.setup.toastVaultCreated, {
+          description: m.setup.toastVaultCreatedDesc,
         });
         onUnlocked({ key, meta, manifest });
       }
     } catch (err: unknown) {
       if (err instanceof DOMException && err.name === "OperationError") {
-        setErrorMsg(
-          "Contraseña maestra incorrecta. No se pudo verificar la firma AES-GCM."
-        );
+        setErrorMsg(m.setup.errWrongPassword);
       } else {
         setErrorMsg(
-          getFriendlyErrorMessage(err, "Error al desbloquear la bóveda.")
+          getFriendlyErrorMessage(err, m.setup.errUnlockVault, locale)
         );
       }
     } finally {
@@ -531,6 +533,27 @@ export function VaultSetupScreen({
 
   return (
     <div className="relative min-h-dvh flex items-center justify-center p-4 sm:p-6 bg-[#090B10] overflow-hidden">
+      {/* Subtle language toggle on lock/setup screen */}
+      <div className="absolute top-4 right-4 z-20 flex items-center gap-1 rounded-xl border border-[#23293B] bg-[#10131C]/90 p-1 backdrop-blur-xs">
+        {(["en", "es"] as const).map((lang) => {
+          const active = locale === lang;
+          return (
+            <button
+              key={lang}
+              type="button"
+              onClick={() => setLanguagePreference(lang)}
+              className={`px-2 py-1 rounded-lg text-[11px] font-medium uppercase transition-colors cursor-pointer ${
+                active
+                  ? "bg-blue-600/20 text-blue-300 border border-blue-500/30"
+                  : "text-[#94A3B8] hover:text-[#F1F5F9]"
+              }`}
+            >
+              {lang}
+            </button>
+          );
+        })}
+      </div>
+
       {/* Subtle architectural radial glow */}
       <div
         aria-hidden="true"
@@ -560,8 +583,7 @@ export function VaultSetupScreen({
             CloudFace
           </h1>
           <p className="text-sm text-[#94A3B8] mt-1.5 max-w-sm">
-            Tu nube personal con cifrado de extremo a extremo sobre tu propio
-            repositorio privado de Hugging Face.
+            {m.setup.subtitle}
           </p>
         </div>
 
@@ -573,18 +595,17 @@ export function VaultSetupScreen({
               className="mb-5 rounded-xl border border-amber-500/30 bg-amber-500/10 p-3.5 text-xs text-amber-200 space-y-2"
             >
               <p className="font-medium text-amber-100">
-                Contexto seguro requerido para cifrado E2EE
+                {m.setup.secureContextTitle}
               </p>
               <p>
-                Los navegadores bloquean Web Crypto API (AES-256-GCM) en IPs de
-                red local sin HTTPS. Abre la aplicación en{" "}
+                {m.setup.secureContextBodyPrefix}{" "}
                 <a
                   href="http://localhost:3000"
                   className="underline font-mono text-amber-100 hover:text-white"
                 >
                   http://localhost:3000
                 </a>{" "}
-                o mediante HTTPS.
+                {m.setup.secureContextBodySuffix}
               </p>
             </div>
           )}
@@ -602,7 +623,7 @@ export function VaultSetupScreen({
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2 text-sm font-medium text-[#F1F5F9]">
                   <KeyRound className="w-4 h-4 text-amber-400" />
-                  <span>Paso 1 · Conectar Hugging Face</span>
+                  <span>{m.setup.step1Title}</span>
                 </div>
                 <a
                   href="https://huggingface.co/settings/tokens"
@@ -610,7 +631,7 @@ export function VaultSetupScreen({
                   rel="noopener noreferrer"
                   className="inline-flex items-center gap-1 text-xs text-blue-400 hover:text-blue-300 transition-colors"
                 >
-                  Crear token
+                  {m.setup.createToken}
                   <ExternalLink className="w-3 h-3" />
                 </a>
               </div>
@@ -620,7 +641,7 @@ export function VaultSetupScreen({
                   htmlFor="hf-token"
                   className="block text-xs font-medium text-[#CBD5E1]"
                 >
-                  Token de acceso (permiso Write)
+                  {m.setup.accessTokenLabel}
                 </label>
                 <div className="relative">
                   <input
@@ -636,7 +657,7 @@ export function VaultSetupScreen({
                   <button
                     type="button"
                     onClick={() => setShowToken((v) => !v)}
-                    aria-label={showToken ? "Ocultar token" : "Mostrar token"}
+                    aria-label={showToken ? m.setup.hideToken : m.setup.showToken}
                     className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-[#94A3B8] hover:text-[#F1F5F9] cursor-pointer"
                   >
                     {showToken ? (
@@ -653,7 +674,7 @@ export function VaultSetupScreen({
                   htmlFor="hf-repo"
                   className="block text-xs font-medium text-[#CBD5E1]"
                 >
-                  Nombre del repositorio (Dataset)
+                  {m.setup.repoNameLabel}
                 </label>
                 <input
                   id="hf-repo"
@@ -675,7 +696,7 @@ export function VaultSetupScreen({
                     }`}
                   >
                     <Lock className="w-3.5 h-3.5" />
-                    <span>Privado · 100 GB</span>
+                    <span>{m.setup.privateQuota}</span>
                   </button>
                   <button
                     type="button"
@@ -687,12 +708,16 @@ export function VaultSetupScreen({
                     }`}
                   >
                     <Globe className="w-3.5 h-3.5" />
-                    <span>Público · 6.9 TB</span>
+                    <span>{m.setup.publicQuota}</span>
                   </button>
                 </div>
                 <p className="text-xs text-[#94A3B8]">
-                  Si no existe en tu cuenta, CloudFace lo creará automáticamente
-                  como {repoVisibility === "private" ? "privado" : "público"}.
+                  {t(m.setup.repoAutoCreateHint, {
+                    visibility:
+                      repoVisibility === "private"
+                        ? m.setup.visibilityPrivate
+                        : m.setup.visibilityPublic,
+                  })}
                 </p>
               </div>
 
@@ -711,10 +736,10 @@ export function VaultSetupScreen({
                 className="cf-press cf-btn w-full flex items-center justify-center gap-2 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-50 px-4 py-2.5 text-sm font-medium text-white cursor-pointer"
               >
                 {connecting ? (
-                  <span>Verificando cuenta y repositorio...</span>
+                  <span>{m.setup.verifyingAccount}</span>
                 ) : (
                   <>
-                    <span>Continuar</span>
+                    <span>{m.setup.continueBtn}</span>
                     <ArrowRight className="w-4 h-4 cf-icon-motion cf-icon-right" />
                   </>
                 )}
@@ -734,7 +759,7 @@ export function VaultSetupScreen({
                 <div className="flex items-center justify-between gap-2">
                   <div className="min-w-0">
                     <p className="text-xs text-[#94A3B8]">
-                      Repositorio conectado
+                      {m.setup.connectedRepoLabel}
                     </p>
                     <p className="text-sm font-mono text-[#F1F5F9] truncate">
                       {session.repoId}
@@ -743,18 +768,18 @@ export function VaultSetupScreen({
                   <button
                     type="button"
                     onClick={handleDisconnect}
-                    title="Cambiar cuenta o repositorio"
+                    title={m.setup.switchAccountOrRepo}
                     className="cf-press cf-btn inline-flex items-center gap-1.5 rounded-lg border border-[#23293B] bg-[#10131C] hover:bg-[#1C2233] px-2.5 py-1.5 text-xs text-[#CBD5E1] cursor-pointer shrink-0"
                   >
                     <LogOut className="w-3.5 h-3.5 cf-icon-motion cf-icon-right" />
-                    <span>Salir</span>
+                    <span>{m.setup.signOut}</span>
                   </button>
                 </div>
                 {accountDatasets.length > 1 && (
                   <div className="pt-2 border-t border-[#23293B]/70 flex items-center gap-2">
                     <Database className="w-3.5 h-3.5 text-blue-400 shrink-0" />
                     <CustomSelect
-                      ariaLabel="Cambiar unidad CloudFace"
+                      ariaLabel={m.setup.switchDriveAria}
                       value={session.repoId ?? ""}
                       disabled={switchingRepo || unlocking}
                       align="left"
@@ -763,7 +788,7 @@ export function VaultSetupScreen({
                       menuClassName="w-full max-h-60 overflow-y-auto"
                       options={accountDatasets.map((ds) => ({
                         value: ds.id,
-                        label: `${ds.name} (${ds.private ? "Privado" : "Público"})`,
+                        label: `${ds.name} (${ds.private ? m.common.privateLabel : m.common.publicLabel})`,
                         icon: ds.private ? (
                           <Lock className="w-3.5 h-3.5 text-emerald-400" />
                         ) : (
@@ -780,7 +805,7 @@ export function VaultSetupScreen({
                 <div className="py-8 flex flex-col items-center gap-3 text-center">
                   <div className="w-6 h-6 rounded-full border-2 border-blue-500 border-t-transparent animate-spin" />
                   <p className="text-sm text-[#94A3B8]">
-                    Comprobando bóveda cifrada en Hugging Face...
+                    {m.setup.checkingVault}
                   </p>
                 </div>
               ) : (
@@ -789,8 +814,8 @@ export function VaultSetupScreen({
                     <ShieldCheck className="w-4 h-4 text-emerald-400" />
                     <span>
                       {vaultExists
-                        ? "Desbloquear bóveda cifrada"
-                        : "Crear contraseña maestra E2EE"}
+                        ? m.setup.unlockTitle
+                        : m.setup.createPasswordTitle}
                     </span>
                   </div>
 
@@ -800,7 +825,7 @@ export function VaultSetupScreen({
                         htmlFor="master-password"
                         className="block text-xs font-medium text-[#CBD5E1]"
                       >
-                        Contraseña maestra (solo en tu navegador)
+                        {m.setup.masterPasswordLabel}
                       </label>
                       {vaultExists === false && (
                         <button
@@ -815,7 +840,7 @@ export function VaultSetupScreen({
                           className="inline-flex items-center gap-1 rounded-lg border border-blue-500/30 bg-blue-500/10 px-2 py-0.5 text-[11px] font-medium text-blue-300 hover:bg-blue-500/20 hover:text-blue-200 transition-colors cursor-pointer"
                         >
                           <Sparkles className="w-3 h-3" />
-                          <span>Generar (64)</span>
+                          <span>{m.setup.generate64}</span>
                         </button>
                       )}
                     </div>
@@ -838,8 +863,8 @@ export function VaultSetupScreen({
                         onClick={() => setShowPassword((v) => !v)}
                         aria-label={
                           showPassword
-                            ? "Ocultar contraseña"
-                            : "Mostrar contraseña"
+                            ? m.setup.hidePassword
+                            : m.setup.showPassword
                         }
                         className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-[#94A3B8] hover:text-[#F1F5F9] cursor-pointer"
                       >
@@ -871,7 +896,7 @@ export function VaultSetupScreen({
                           ))}
                         </div>
                         <p className="text-xs text-[#94A3B8] flex justify-between">
-                          <span>Fortaleza de clave</span>
+                          <span>{m.setup.passwordStrength}</span>
                           <span style={{ color: strength.color }}>
                             {strength.label}
                           </span>
@@ -883,7 +908,7 @@ export function VaultSetupScreen({
                           htmlFor="confirm-password"
                           className="block text-xs font-medium text-[#CBD5E1]"
                         >
-                          Confirmar contraseña maestra
+                          {m.setup.confirmMasterPassword}
                         </label>
                         <input
                           id="confirm-password"
@@ -900,7 +925,7 @@ export function VaultSetupScreen({
                       <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 space-y-2">
                         <p className="text-[11px] text-amber-200 leading-relaxed">
                           <strong className="font-semibold">Zero-Knowledge:</strong>{" "}
-                          Tu contraseña maestra nunca se envía ni se guarda en el servidor. Si la olvidás, no existe recuperación posible.
+                          {m.setup.zeroKnowledgeWarning}
                         </p>
                         <label className="flex items-start gap-2 text-xs text-[#E2E8F0] cursor-pointer select-none">
                           <input
@@ -909,9 +934,7 @@ export function VaultSetupScreen({
                             onChange={(e) => setAckNoRecovery(e.target.checked)}
                             className="mt-0.5 rounded border-[#334155] bg-[#090B10] accent-amber-500 cursor-pointer"
                           />
-                          <span>
-                            Entiendo que no hay recuperación de contraseña y guardé una copia segura.
-                          </span>
+                          <span>{m.setup.ackNoRecoveryLabel}</span>
                         </label>
                       </div>
                     </>
@@ -935,21 +958,23 @@ export function VaultSetupScreen({
                       <span>
                         {unlockStage === "downloading"
                           ? downloadProgress !== null
-                            ? `Descargando índice cifrado (${downloadProgress}%)...`
-                            : "Descargando índice cifrado..."
+                            ? t(m.setup.downloadingIndexPct, {
+                                pct: downloadProgress,
+                              })
+                            : m.setup.downloadingIndex
                           : unlockStage === "decrypting"
-                            ? "Descifrando índice..."
-                            : "Derivando clave AES-256-GCM..."}
+                            ? m.setup.decryptingIndex
+                            : m.setup.derivingKey}
                       </span>
                     ) : vaultExists ? (
                       <>
                         <Lock className="w-4 h-4 cf-icon-motion cf-icon-tilt" />
-                        <span>Desbloquear bóveda</span>
+                        <span>{m.setup.unlockVaultBtn}</span>
                       </>
                     ) : (
                       <>
                         <Sparkles className="w-4 h-4 cf-icon-motion cf-icon-pop" />
-                        <span>Inicializar bóveda cifrada</span>
+                        <span>{m.setup.initVaultBtn}</span>
                       </>
                     )}
                   </button>
@@ -962,11 +987,11 @@ export function VaultSetupScreen({
 
         {/* Zero-Knowledge Guarantee Footer */}
         <p className="mt-5 text-center text-xs text-[#94A3B8] leading-relaxed">
-          Cifrado extremo a extremo con{" "}
-          <span className="text-[#94A3B8] font-mono">AES-256-GCM</span> y{" "}
-          <span className="text-[#94A3B8] font-mono">PBKDF2</span> (600,000
-          iteraciones). Ni el servidor ni Hugging Face conocen tu contraseña o
-          nombres de archivos.
+          {m.setup.footerE2eeStart}{" "}
+          <span className="text-[#94A3B8] font-mono">AES-256-GCM</span>{" "}
+          {m.setup.footerE2eeAnd}{" "}
+          <span className="text-[#94A3B8] font-mono">PBKDF2</span>{" "}
+          {m.setup.footerE2eeEnd}
         </p>
       </motion.div>
     </div>

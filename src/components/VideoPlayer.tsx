@@ -20,6 +20,7 @@ import {
   saveMediaVolume,
 } from "@/lib/vault/media-preferences";
 import { CustomSlider, SkipSecondsIcon } from "./CustomControls";
+import { useI18n } from "./SettingsContext";
 
 interface VideoPlayerProps {
   src: string;
@@ -28,6 +29,7 @@ interface VideoPlayerProps {
 }
 
 export function VideoPlayer({ src, title, className = "" }: VideoPlayerProps) {
+  const { m } = useI18n();
   const containerRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const progressRef = useRef<HTMLDivElement>(null);
@@ -427,9 +429,7 @@ export function VideoPlayer({ src, title, className = "" }: VideoPlayerProps) {
           }
         }}
         onError={() =>
-          setMediaError(
-            "No se pudo reproducir este formato de video en el navegador."
-          )
+          setMediaError(m.preview.video.errPlay)
         }
         className={`block object-contain cursor-pointer ${
           isFullscreen
@@ -459,7 +459,7 @@ export function VideoPlayer({ src, title, className = "" }: VideoPlayerProps) {
         <button
           type="button"
           onClick={togglePlay}
-          aria-label="Reproducir video"
+          aria-label={m.preview.video.playVideoAria}
           className="cf-press absolute z-10 w-16 h-16 rounded-full bg-blue-600/90 hover:bg-blue-500 border border-blue-400/40 backdrop-blur-xl flex items-center justify-center text-white shadow-[0_12px_36px_rgba(37,99,235,0.45)] cursor-pointer transition-transform duration-150 hover:scale-105"
         >
           <Play className="w-7 h-7 fill-white translate-x-0.5" />
@@ -549,8 +549,8 @@ export function VideoPlayer({ src, title, className = "" }: VideoPlayerProps) {
             <button
               type="button"
               onClick={togglePlay}
-              aria-label={isPlaying ? "Pausar (Espacio)" : "Reproducir (Espacio)"}
-              title={isPlaying ? "Pausar (Espacio)" : "Reproducir (Espacio)"}
+              aria-label={isPlaying ? m.preview.video.pauseSpace : m.preview.video.playSpace}
+              title={isPlaying ? m.preview.video.pauseSpace : m.preview.video.playSpace}
               className="cf-press cf-btn rounded-lg p-1.5 text-[#F1F5F9] hover:bg-[#1C2233]/90 cursor-pointer"
             >
               {isPlaying ? (
@@ -585,8 +585,8 @@ export function VideoPlayer({ src, title, className = "" }: VideoPlayerProps) {
               <button
                 type="button"
                 onClick={toggleMute}
-                aria-label={isMuted || volume === 0 ? "Activar sonido (M)" : "Silenciar (M)"}
-                title={isMuted || volume === 0 ? "Activar sonido (M)" : "Silenciar (M)"}
+                aria-label={isMuted || volume === 0 ? m.preview.video.unmuteM : m.preview.video.muteM}
+                title={isMuted || volume === 0 ? m.preview.video.unmuteM : m.preview.video.muteM}
                 className="cf-press cf-btn rounded-lg p-1.5 text-[#CBD5E1] hover:text-white hover:bg-[#1C2233]/90 cursor-pointer"
               >
                 <VolumeIcon className="w-4 h-4" />
@@ -623,8 +623,8 @@ export function VideoPlayer({ src, title, className = "" }: VideoPlayerProps) {
               <button
                 type="button"
                 onClick={() => setSpeedMenuOpen((prev) => !prev)}
-                aria-label="Velocidad de reproducción"
-                title="Velocidad de reproducción"
+                aria-label={m.preview.video.playbackSpeed}
+                title={m.preview.video.playbackSpeed}
                 className={`cf-press cf-btn min-w-[2.75rem] rounded-lg border px-2 py-1 text-center font-mono text-[11px] font-medium cursor-pointer ${
                   playbackRate !== 1
                     ? "bg-blue-500/20 text-blue-300 border-blue-500/40"
@@ -657,8 +657,8 @@ export function VideoPlayer({ src, title, className = "" }: VideoPlayerProps) {
             <button
               type="button"
               onClick={toggleLoop}
-              aria-label={isLooping ? "Desactivar repetición" : "Repetir video"}
-              title={isLooping ? "Repetición activada" : "Repetir video"}
+              aria-label={isLooping ? m.preview.video.disableLoop : m.preview.video.repeatVideo}
+              title={isLooping ? m.preview.video.loopEnabled : m.preview.video.repeatVideo}
               className={`cf-press cf-btn rounded-lg border p-1.5 cursor-pointer ${
                 isLooping
                   ? "bg-blue-500/20 text-blue-300 border-blue-500/40"
@@ -690,12 +690,12 @@ export function VideoPlayer({ src, title, className = "" }: VideoPlayerProps) {
               aria-label={
                 isFullscreen
                   ? "Salir de pantalla completa (F)"
-                  : "Pantalla completa del reproductor (F)"
+                  : m.preview.video.playerFullscreenF
               }
               title={
                 isFullscreen
-                  ? "Salir de pantalla completa (F)"
-                  : "Pantalla completa (F)"
+                  ? m.preview.exitFullscreen
+                  : m.preview.video.fullscreenF
               }
               className="cf-press cf-btn rounded-lg p-1.5 text-[#CBD5E1] hover:text-white hover:bg-[#1C2233]/90 cursor-pointer"
             >

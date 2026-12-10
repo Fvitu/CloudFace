@@ -11,6 +11,7 @@ import {
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
+import { useI18n } from "./SettingsContext";
 
 interface PdfViewerProps {
   data: Uint8Array;
@@ -173,6 +174,7 @@ function PdfPageCanvas({
   scrollRootRef,
   registerPageRef,
 }: PdfPageCanvasProps) {
+  const { m, t } = useI18n();
   const wrapperRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [inView, setInView] = useState(pageNumber <= 2);
@@ -285,7 +287,7 @@ function PdfPageCanvas({
       {rendering && (
         <div className="pointer-events-none absolute top-2.5 right-2.5 inline-flex items-center gap-1.5 rounded-full bg-[#090B10]/75 backdrop-blur-sm border border-[#23293B] px-2 py-0.5 text-[10px] font-mono text-[#CBD5E1]">
           <span className="w-2.5 h-2.5 rounded-full border border-blue-400 border-t-transparent animate-spin" />
-          <span>Pág. {pageNumber}</span>
+          <span>{t(m.preview.pdf.pageShort, { num: pageNumber })}</span>
         </div>
       )}
     </div>
@@ -298,6 +300,7 @@ export function PdfViewer({
   onBackdropClick,
   onThumbnailsOpenChange,
 }: PdfViewerProps) {
+  const { m } = useI18n();
   const [pdfDoc, setPdfDoc] = useState<PDFDocumentProxy | null>(null);
   const [numPages, setNumPages] = useState(0);
   const [defaultDimensions, setDefaultDimensions] = useState<PageDimensions>({
@@ -384,7 +387,7 @@ export function PdfViewer({
           setLoadError(
             err instanceof Error
               ? err.message
-              : "No se pudo renderizar el archivo PDF."
+              : m.preview.pdf.errRender
           );
           setLoading(false);
         }
@@ -514,10 +517,10 @@ export function PdfViewer({
               onClick={() => setShowThumbnails((v) => !v)}
               title={
                 showThumbnails
-                  ? "Ocultar panel de páginas"
-                  : "Mostrar panel de páginas"
+                  ? m.preview.pdf.hidePagesPanel
+                  : m.preview.pdf.showPagesPanel
               }
-              aria-label="Alternar miniaturas de páginas"
+              aria-label={m.preview.pdf.toggleThumbnailsAria}
               className={`cf-press cf-btn inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium cursor-pointer ${
                 showThumbnails
                   ? "border-blue-500/50 bg-blue-600/20 text-blue-300"
@@ -525,7 +528,7 @@ export function PdfViewer({
               }`}
             >
               <PanelLeft className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Páginas</span>
+              <span className="hidden sm:inline">{m.preview.pdf.pagesBtn}</span>
             </button>
 
             <div className="h-4 w-px bg-[#23293B]" />
@@ -535,8 +538,8 @@ export function PdfViewer({
                 type="button"
                 onClick={() => scrollToPage(currentPage - 1)}
                 disabled={loading || currentPage <= 1}
-                aria-label="Página anterior"
-                title="Página anterior"
+                aria-label={m.preview.pdf.prevPage}
+                title={m.preview.pdf.prevPage}
                 className="cf-press cf-btn rounded-lg p-1 text-[#CBD5E1] hover:text-white hover:bg-[#1C2233] disabled:opacity-35 cursor-pointer"
               >
                 <ChevronUp className="w-4 h-4" />
@@ -552,7 +555,7 @@ export function PdfViewer({
                 <input
                   type="text"
                   inputMode="numeric"
-                  aria-label="Número de página"
+                  aria-label={m.preview.pdf.pageNumberAria}
                   value={pageInput}
                   onChange={(e) => setPageInput(e.target.value)}
                   onBlur={handlePageInputSubmit}
@@ -569,8 +572,8 @@ export function PdfViewer({
                 type="button"
                 onClick={() => scrollToPage(currentPage + 1)}
                 disabled={loading || currentPage >= numPages}
-                aria-label="Página siguiente"
-                title="Página siguiente"
+                aria-label={m.preview.pdf.nextPage}
+                title={m.preview.pdf.nextPage}
                 className="cf-press cf-btn rounded-lg p-1 text-[#CBD5E1] hover:text-white hover:bg-[#1C2233] disabled:opacity-35 cursor-pointer"
               >
                 <ChevronDown className="w-4 h-4" />

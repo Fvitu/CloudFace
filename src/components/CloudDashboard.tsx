@@ -164,7 +164,7 @@ const SettingsModal = dynamic(
   () => import("./SettingsModal").then((m) => m.SettingsModal),
   { ssr: false }
 );
-import { useSettings } from "./SettingsContext";
+import { useI18n, useSettings } from "./SettingsContext";
 import { formatCommitTitle } from "@/lib/vault/settings";
 import { StarButton } from "./StarButton";
 import { getFriendlyErrorMessage } from "@/lib/errors";
@@ -254,12 +254,6 @@ interface DragMoveState {
   targetLabel: string | null;
 }
 
-const SORT_OPTIONS: CustomSelectOption<SortField>[] = [
-  { value: "updatedAt", label: "Fecha", icon: <Calendar className="w-3.5 h-3.5" /> },
-  { value: "name", label: "Nombre", icon: <ArrowDownAZ className="w-3.5 h-3.5" /> },
-  { value: "size", label: "Tamaño", icon: <HardDrive className="w-3.5 h-3.5" /> },
-];
-
 export function CloudDashboard({
   session,
   masterKey,
@@ -276,6 +270,15 @@ export function CloudDashboard({
   onDisconnect,
 }: CloudDashboardProps) {
   const { settings } = useSettings();
+  const { locale, m, t } = useI18n();
+  const sortOptions = useMemo<CustomSelectOption<SortField>[]>(
+    () => [
+      { value: "updatedAt", label: m.dashboard.sortDate, icon: <Calendar className="w-3.5 h-3.5" /> },
+      { value: "name", label: m.dashboard.sortName, icon: <ArrowDownAZ className="w-3.5 h-3.5" /> },
+      { value: "size", label: m.dashboard.sortSize, icon: <HardDrive className="w-3.5 h-3.5" /> },
+    ],
+    [m.dashboard.sortDate, m.dashboard.sortName, m.dashboard.sortSize]
+  );
   const [manifest, setManifest] = useState<VaultManifest>(initialManifest);
   const manifestRef = useRef<VaultManifest>(initialManifest);
   const persistQueueRef = useRef<Promise<void>>(Promise.resolve());
@@ -617,8 +620,8 @@ export function CloudDashboard({
     const resetTimer = () => {
       if (timerId !== undefined) window.clearTimeout(timerId);
       timerId = window.setTimeout(() => {
-        toast.info("Bóveda bloqueada por inactividad", {
-          description: `Se cerró automáticamente tras ${minutes} minutos sin actividad.`,
+        toast.info(m.dashboard.autoLockTitle, {
+          description: t(m.dashboard.autoLockDesc, { minutes }),
         });
         handleLock();
       }, timeoutMs);
@@ -778,7 +781,7 @@ export function CloudDashboard({
           });
           if (!res.ok) {
             const data = await res.json().catch(() => ({}));
-            throw new Error(data.error ?? "No se pudo sincronizar la bóveda.");
+            throw new Error(data.error ?? m.dashboard.errSyncVault);
           }
           recordVerifiedManifestSeq(session.repoId, manifestToSave.seq);
           lastSyncedManifestRef.current = {
@@ -897,7 +900,7 @@ export function CloudDashboard({
       const res = await fetch("/api/hf/vault?part=enc", { cache: "no-store" });
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
-        throw new Error(data.error ?? "No se pudo leer la bóveda remota.");
+        throw new Error(data.error ?? m.dashboard.errReadRemoteVault);
       }
       const encBytes = new Uint8Array(await res.arrayBuffer());
       const storedMinSeq = getStoredMinSeq(session.repoId);
@@ -919,8 +922,8 @@ export function CloudDashboard({
       onManifestChange(decrypted);
       historyRef.current = EMPTY_VAULT_HISTORY;
       setHistory(EMPTY_VAULT_HISTORY);
-      toast.success("Bóveda sincronizada", {
-        description: "Índice descifrado actualizado desde Hugging Face.",
+      toast.success(m.dashboard.toastVaultSynced, {
+        description: m.dashboard.toastVaultSyncedDesc,
       });
     } catch (err: unknown) {
       toast.error("Error al sincronizar", {
@@ -1175,9 +1178,8 @@ export function CloudDashboard({
 
         if (decision.action === "conflict_external") {
           await clearPendingManifest(targetRepoId);
-          toast.warning("Cambios pendientes descartados", {
-            description:
-              "La bóveda fue modificada externamente después de tu última sesión; se mantuvo la versión más reciente.",
+          toast.warning(m.dashboard.toastVaultSynced, {
+            description: m.dashboard.toastExternalUpdate,
           });
           return;
         }
@@ -1189,9 +1191,8 @@ export function CloudDashboard({
           { skipRemoteMerge: true }
         );
         if (active) {
-          toast.success("Cambios pendientes restaurados", {
-            description:
-              "Se recuperaron y sincronizaron los cambios que quedaron pendientes al cerrar la sesión anterior.",
+          toast.success(m.dashboard.toastVaultSynced, {
+            description: m.dashboard.toastRecoveredPending,
           });
         }
       } catch {
@@ -1207,9 +1208,8 @@ export function CloudDashboard({
 
   function openCreateDatasetModal() {
     if (hasBusyTransfer) {
-      toast.info("Operación en curso", {
-        description:
-          "Esperá a que terminen las subidas o sincronización antes de cambiar de dataset.",
+      toast.info(m.dashboard.toastBusyOpTitle, {
+        description: m.dashboard.toastBusyOpSwitch,
       });
       return;
     }
@@ -1229,9 +1229,8 @@ export function CloudDashboard({
       return;
     }
     if (hasBusyTransfer) {
-      toast.info("Operación en curso", {
-        description:
-          "Esperá a que terminen las subidas o sincronización antes de cambiar de dataset.",
+      toast.info(m.dashboard.toastBusyOpTitle, {
+        description: m.dashboard.toastBusyOpSwitch,
       });
       return;
     }
@@ -1275,12 +1274,12 @@ export function CloudDashboard({
       );
       const data = await res.json();
       if (!res.ok) {
-        throw new Error(data.error ?? "No se pudo consultar la bóveda.");
+        throw new Error(data.error ?? m.dashboard.errQueryVault);
       }
       setUnlockTargetMeta(data.exists ? VaultMetaSchema.parse(data.meta) : null);
     } catch (err: unknown) {
       setDatasetError(
-        err instanceof Error ? err.message : "Error al verificar bóveda."
+        err instanceof Error ? err.message : m.dashboard.errVerifyVault
       );
     } finally {
       setUnlockTargetChecking(false);
@@ -1293,25 +1292,19 @@ export function CloudDashboard({
 
     const slug = newDatasetName.trim();
     if (!REPO_NAME_REGEX.test(slug)) {
-      setDatasetError(
-        "Nombre inválido. Usa solo letras, números, puntos, guiones o guiones bajos."
-      );
+      setDatasetError(m.dashboard.errInvalidDatasetName);
       return;
     }
     if (datasetPassword.length < 8) {
-      setDatasetError(
-        "La contraseña maestra debe tener al menos 8 caracteres."
-      );
+      setDatasetError(m.dashboard.errPasswordMin);
       return;
     }
     if (datasetPassword !== datasetConfirmPassword) {
-      setDatasetError("Las contraseñas no coinciden.");
+      setDatasetError(m.dashboard.errPasswordsMismatch);
       return;
     }
     if (!datasetAckNoRecovery) {
-      setDatasetError(
-        "Debés confirmar que entendés que la contraseña maestra no se puede recuperar."
-      );
+      setDatasetError(m.dashboard.errAckNoRecovery);
       return;
     }
 
@@ -1369,7 +1362,7 @@ export function CloudDashboard({
       const vaultData = await vaultRes.json();
       if (!vaultRes.ok) {
         throw new Error(
-          vaultData.error ?? "No se pudo inicializar la bóveda cifrada."
+          vaultData.error ?? m.dashboard.errInitVault
         );
       }
       recordVerifiedManifestSeq(created.id, emptyManifest.seq);
@@ -1388,10 +1381,10 @@ export function CloudDashboard({
       setModal({ type: "none" });
       toast.success(
         created.private
-          ? "Dataset privado creado"
-          : "Dataset público creado",
+          ? m.dashboard.toastPrivateDatasetCreated
+          : m.dashboard.toastPublicDatasetCreated,
         {
-          description: `Unidad activa: ${created.id}`,
+          description: created.id,
         }
       );
     } catch (err: unknown) {
@@ -1410,19 +1403,17 @@ export function CloudDashboard({
 
     const target = modal.dataset;
     if (!datasetPassword) {
-      setDatasetError("Ingresa tu contraseña maestra.");
+      setDatasetError(m.dashboard.errEnterPassword);
       return;
     }
 
     if (!unlockTargetMeta) {
       if (datasetPassword.length < 8) {
-        setDatasetError(
-          "La contraseña maestra debe tener al menos 8 caracteres."
-        );
+        setDatasetError(m.dashboard.errPasswordMin);
         return;
       }
       if (datasetPassword !== datasetConfirmPassword) {
-        setDatasetError("Las contraseñas no coinciden.");
+        setDatasetError(m.dashboard.errPasswordsMismatch);
         return;
       }
     }
@@ -1503,7 +1494,7 @@ export function CloudDashboard({
         const data = await res.json();
         if (!res.ok) {
           throw new Error(
-            data.error ?? "No se pudo inicializar la bóveda cifrada."
+            data.error ?? m.dashboard.errInitVault
           );
         }
         recordVerifiedManifestSeq(target.id, emptyManifest.seq);
@@ -1526,12 +1517,10 @@ export function CloudDashboard({
       });
     } catch (err: unknown) {
       if (err instanceof DOMException && err.name === "OperationError") {
-        setDatasetError(
-          "Contraseña maestra incorrecta. No se pudo verificar la firma AES-GCM."
-        );
+        setDatasetError(m.dashboard.errWrongPassword);
       } else {
         setDatasetError(
-          getFriendlyErrorMessage(err, "Error al desbloquear la unidad.")
+          getFriendlyErrorMessage(err, m.dashboard.errVerifyVault, locale)
         );
       }
     } finally {
@@ -1541,9 +1530,8 @@ export function CloudDashboard({
 
   function openDeleteDatasetModal(dataset: HfDatasetSummary) {
     if (hasBusyTransfer) {
-      toast.info("Operación en curso", {
-        description:
-          "Esperá a que terminen las subidas o sincronización antes de eliminar un dataset.",
+      toast.info(m.dashboard.toastBusyOpTitle, {
+        description: m.dashboard.toastBusyOpDelete,
       });
       return;
     }
@@ -1561,13 +1549,11 @@ export function CloudDashboard({
     setDatasetError(null);
 
     if (!deleteDatasetConfirmChecked) {
-      setDatasetError(
-        "Confirmá que entendés que esta acción eliminará el dataset de forma permanente."
-      );
+      setDatasetError(m.dashboard.errAckDeleteDataset);
       return;
     }
     if (!datasetPassword) {
-      setDatasetError("Ingresa la contraseña maestra del dataset.");
+      setDatasetError(m.dashboard.errEnterDatasetPassword);
       return;
     }
 
@@ -1580,7 +1566,7 @@ export function CloudDashboard({
       );
       const metaData = await metaRes.json();
       if (!metaRes.ok) {
-        throw new Error(metaData.error ?? "No se pudo consultar la bóveda.");
+        throw new Error(metaData.error ?? m.dashboard.errQueryVault);
       }
 
       if (metaData.exists && metaData.meta) {
@@ -1596,7 +1582,7 @@ export function CloudDashboard({
         if (!encRes.ok) {
           const errData = await encRes.json().catch(() => ({}));
           throw new Error(
-            errData.error ?? "No se pudo descargar el índice cifrado."
+            errData.error ?? m.dashboard.errDownloadIndex
           );
         }
         const encBytes = new Uint8Array(await encRes.arrayBuffer());
@@ -1625,19 +1611,17 @@ export function CloudDashboard({
       setDatasetPassword("");
       setDeleteDatasetConfirmChecked(false);
       setModal({ type: "none" });
-      toast.success("Dataset eliminado", {
-        description: `Se eliminó permanentemente ${target.id}.`,
+      toast.success(m.dashboard.toastDatasetDeleted, {
+        description: t(m.dashboard.toastDatasetDeletedDesc, { id: target.id }),
       });
       void refreshHfStorage();
       await onVaultDeleted(target.id, remainingDatasets[0]?.id);
     } catch (err: unknown) {
       if (err instanceof DOMException && err.name === "OperationError") {
-        setDatasetError(
-          "Contraseña maestra incorrecta. No se pudo verificar la firma AES-GCM."
-        );
+        setDatasetError(m.dashboard.errWrongPassword);
       } else {
         setDatasetError(
-          getFriendlyErrorMessage(err, "Error al eliminar el dataset.")
+          getFriendlyErrorMessage(err, m.dashboard.errVerifyVault, locale)
         );
       }
     } finally {
@@ -2259,7 +2243,7 @@ export function CloudDashboard({
         void refreshHfStorage();
         void refreshDatasets();
       } catch (err: unknown) {
-        toast.error("Error al actualizar índice", {
+        toast.error(m.dashboard.toastIndexUpdateErr, {
           description:
             err instanceof Error ? err.message : "Intenta sincronizar.",
         });
@@ -2379,7 +2363,7 @@ export function CloudDashboard({
     if (modal.type !== "rename") return;
     const name = folderNameInput.trim();
     if (!name) {
-      triggerModalValidationError("El nombre no puede estar vacío.");
+      triggerModalValidationError(m.dashboard.errEmptyName);
       return;
     }
 
@@ -2527,7 +2511,7 @@ export function CloudDashboard({
         ),
         trashed ? "mover a papelera" : "restaurar"
       );
-      toast.info(trashed ? "Movido a la papelera" : "Elementos restaurados");
+      toast.info(trashed ? m.dashboard.toastMovedToTrash : m.dashboard.toastItemsRestored);
     } catch (err: unknown) {
       toast.error("Error al actualizar papelera", {
         description: err instanceof Error ? err.message : "Error de red.",
@@ -2701,7 +2685,7 @@ export function CloudDashboard({
         formatCommitTitle(settings, "move_items"),
         "mover"
       );
-      toast.success("Elementos movidos");
+      toast.success(m.dashboard.toastItemsMoved);
       return true;
     } catch (err: unknown) {
       toast.error("Error al mover", {
@@ -2770,9 +2754,9 @@ export function CloudDashboard({
         if (!validation.valid) continue;
         const label =
           candidateId === null
-            ? "Mi Nube"
+            ? m.dashboard.navMyCloud
             : manifestRef.current.folders.find((f) => f.id === candidateId)
-                ?.name ?? "Carpeta";
+                ?.name ?? m.common.folder;
         return { targetFolderId: candidateId, targetLabel: label };
       }
       return { targetFolderId: undefined, targetLabel: null };
@@ -2969,7 +2953,7 @@ export function CloudDashboard({
           formatCommitTitle(settings, "move_items"),
           "mover"
         );
-        toast.success("Elementos movidos");
+        toast.success(m.dashboard.toastItemsMoved);
       } catch (err: unknown) {
         toast.error("Error al mover", {
           description: err instanceof Error ? err.message : "Error de red.",
@@ -3411,12 +3395,12 @@ export function CloudDashboard({
       {/* Navigation + Shared Drives */}
       <nav className="flex-1 px-3 pt-3 space-y-1 overflow-y-auto">
         {[
-          { id: "drive" as const, label: "Mi Nube", icon: HardDrive, shortcut: "1" },
-          { id: "recent" as const, label: "Recientes", icon: Clock, shortcut: "2" },
-          { id: "starred" as const, label: "Favoritos", icon: Star, shortcut: "3" },
+          { id: "drive" as const, label: m.dashboard.navMyCloud, icon: HardDrive, shortcut: "1" },
+          { id: "recent" as const, label: m.dashboard.navRecent, icon: Clock, shortcut: "2" },
+          { id: "starred" as const, label: m.dashboard.navStarred, icon: Star, shortcut: "3" },
           {
             id: "trash" as const,
-            label: "Papelera",
+            label: m.dashboard.navTrash,
             icon: Trash2,
             shortcut: "4",
             badge: stats.trashCount > 0 ? stats.trashCount : undefined,
@@ -3585,10 +3569,16 @@ export function CloudDashboard({
                                   }}
                                   title={
                                     isActive
-                                      ? `Bloquear bóveda (${formatShortcut("lock", isMac)})`
-                                      : `Bloquear ${ds.name}`
+                                      ? t(m.dashboard.lockVaultShortcut, {
+                                          shortcut: formatShortcut("lock", isMac),
+                                        })
+                                      : t(m.dashboard.lockDatasetTitle, {
+                                          name: ds.name,
+                                        })
                                   }
-                                  aria-label={`Bloquear ${ds.name}`}
+                                  aria-label={t(m.dashboard.lockDatasetTitle, {
+                                    name: ds.name,
+                                  })}
                                   className="group/lock inline-flex items-center justify-center rounded-full bg-emerald-500/15 border border-emerald-500/30 p-0.5 text-emerald-400 hover:bg-amber-500/20 hover:border-amber-500/40 hover:text-amber-400 transition-colors cursor-pointer"
                                 >
                                   <Unlock className="w-2.5 h-2.5 group-hover/lock:hidden" />
@@ -3596,7 +3586,7 @@ export function CloudDashboard({
                                 </span>
                               ) : (
                                 <span
-                                  title="Requiere desbloqueo"
+                                  title={m.dashboard.requiresUnlock}
                                   className="inline-flex items-center justify-center rounded-full bg-[#1C2233] border border-[#23293B] p-0.5 text-[#94A3B8]"
                                 >
                                   <KeyRound className="w-2.5 h-2.5" />
@@ -3610,8 +3600,8 @@ export function CloudDashboard({
                           <button
                             type="button"
                             onClick={() => openDeleteDatasetModal(ds)}
-                            title={`Eliminar dataset ${ds.name}`}
-                            aria-label={`Eliminar dataset ${ds.name}`}
+                            title={t(m.dashboard.deleteDatasetTitle, { name: ds.name })}
+                            aria-label={t(m.dashboard.deleteDatasetTitle, { name: ds.name })}
                             className="cf-press shrink-0 mr-1.5 p-1 rounded-lg text-[#94A3B8] hover:text-red-400 hover:bg-red-500/15 opacity-70 sm:opacity-0 sm:group-hover:opacity-100 sm:focus-visible:opacity-100 transition-opacity cursor-pointer"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
@@ -3632,7 +3622,7 @@ export function CloudDashboard({
         <div className="space-y-2">
           <div className="space-y-1">
             <div className="flex items-center justify-between text-xs">
-              <span className="text-[#94A3B8]">Dataset activo</span>
+              <span className="text-[#94A3B8]">{m.settings.activeDatasetLabel}</span>
               <span
                 className={`inline-flex items-center gap-1 font-medium ${
                   isActiveDatasetPrivate
@@ -3643,12 +3633,12 @@ export function CloudDashboard({
                 {isActiveDatasetPrivate ? (
                   <>
                     <Lock className="w-3 h-3" />
-                    <span>Privado</span>
+                    <span>{m.common.privateLabel}</span>
                   </>
                 ) : (
                   <>
                     <Globe className="w-3 h-3" />
-                    <span>Público</span>
+                    <span>{m.common.publicLabel}</span>
                   </>
                 )}
               </span>
@@ -3658,7 +3648,7 @@ export function CloudDashboard({
             </p>
             <p className="flex items-center gap-1.5 text-xs text-[#94A3B8]">
               <Database className="w-3 h-3 text-blue-400 shrink-0" />
-              <span>{stats.activeCount} archivos</span>
+              <span>{stats.activeCount} {m.common.files.toLowerCase()}</span>
             </p>
           </div>
 
@@ -3667,9 +3657,13 @@ export function CloudDashboard({
             title={
               hfStorage
                 ? isActiveDatasetPrivate
-                  ? `Uso privado en Hugging Face: ${formatBytes(hfStorage.usedBytes)} de ${formatBytes(hfStorage.quotaBytes)} (${hfStorage.privateRepoCount} repositorios privados)`
-                  : `Uso público en Datasets de Hugging Face: ${formatBytes(hfStorage.usedBytes)} de ${formatBytes(hfStorage.quotaBytes)} (${hfStorage.publicDatasetCount} datasets públicos)`
-                : "Uso de almacenamiento en Hugging Face"
+                  ? `${formatBytes(hfStorage.usedBytes)} / ${formatBytes(hfStorage.quotaBytes)} (${hfStorage.privateRepoCount})`
+                  : t(m.dashboard.hfPublicUsageTitle, {
+                      used: formatBytes(hfStorage.usedBytes),
+                      quota: formatBytes(hfStorage.quotaBytes),
+                      count: hfStorage.publicDatasetCount,
+                    })
+                : m.settings.storageQuotasTitle
             }
           >
             <div className="flex items-center justify-between gap-2 text-[11px]">
@@ -3677,8 +3671,8 @@ export function CloudDashboard({
                 <HardDrive className="w-3 h-3 text-[#94A3B8] shrink-0" />
                 <span className="truncate">
                   {isActiveDatasetPrivate
-                    ? "Cuenta HF (Privado)"
-                    : "Cuenta HF (Público)"}
+                    ? m.dashboard.hfAccountPrivate
+                    : m.dashboard.hfAccountPublic}
                 </span>
               </span>
               {hfStorage && (
@@ -3815,14 +3809,16 @@ export function CloudDashboard({
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder={`Buscar archivos o carpetas cifradas... (${formatShortcut("search", isMac)})`}
+                placeholder={t(m.dashboard.searchPlaceholder, {
+                  shortcut: formatShortcut("search", isMac),
+                })}
                 className="w-full rounded-xl border border-[#23293B] bg-[#151926] pl-10 pr-8 py-2 text-xs sm:text-sm text-[#F1F5F9] placeholder:text-[#94A3B8] focus:border-blue-500 focus:outline-none transition-colors"
               />
               {searchQuery && (
                 <button
                   type="button"
                   onClick={() => setSearchQuery("")}
-                  aria-label="Limpiar búsqueda"
+                  aria-label={m.dashboard.clearSearchAria}
                   className="cf-press cf-btn absolute right-2.5 top-1/2 -translate-y-1/2 text-[#94A3B8] hover:text-[#F1F5F9] cursor-pointer"
                 >
                   <X className="w-4 h-4 cf-icon-motion cf-icon-pop" />
@@ -3835,18 +3831,23 @@ export function CloudDashboard({
           <div className="order-2 sm:order-none ml-auto sm:ml-0 flex items-center gap-1.5 sm:gap-2 shrink-0">
             <div
               role="group"
-              aria-label="Deshacer y rehacer"
+              aria-label={m.dashboard.undoRedoGroupAria}
               className="flex items-center rounded-xl border border-[#23293B] bg-[#151926] p-0.5"
             >
               <button
                 type="button"
                 onClick={handleUndo}
                 disabled={history.undoStack.length === 0}
-                aria-label="Deshacer"
+                aria-label={m.dashboard.undoAria}
                 title={
                   history.undoStack.length > 0
-                    ? `Deshacer: ${history.undoStack[history.undoStack.length - 1].label} (${formatShortcut("undo", isMac)})`
-                    : `Deshacer (${formatShortcut("undo", isMac)})`
+                    ? t(m.dashboard.undoWithLabel, {
+                        label: history.undoStack[history.undoStack.length - 1].label,
+                        shortcut: formatShortcut("undo", isMac),
+                      })
+                    : t(m.dashboard.undoTitle, {
+                        shortcut: formatShortcut("undo", isMac),
+                      })
                 }
                 className="cf-press cf-btn p-1.5 rounded-lg text-[#CBD5E1] hover:text-[#F1F5F9] hover:bg-[#1C2233] disabled:opacity-35 disabled:pointer-events-none cursor-pointer"
               >
@@ -3856,11 +3857,16 @@ export function CloudDashboard({
                 type="button"
                 onClick={handleRedo}
                 disabled={history.redoStack.length === 0}
-                aria-label="Rehacer"
+                aria-label={m.dashboard.redoAria}
                 title={
                   history.redoStack.length > 0
-                    ? `Rehacer: ${history.redoStack[history.redoStack.length - 1].label} (${formatShortcut("redo", isMac)})`
-                    : `Rehacer (${formatShortcut("redo", isMac)})`
+                    ? t(m.dashboard.redoWithLabel, {
+                        label: history.redoStack[history.redoStack.length - 1].label,
+                        shortcut: formatShortcut("redo", isMac),
+                      })
+                    : t(m.dashboard.redoTitle, {
+                        shortcut: formatShortcut("redo", isMac),
+                      })
                 }
                 className="cf-press cf-btn p-1.5 rounded-lg text-[#CBD5E1] hover:text-[#F1F5F9] hover:bg-[#1C2233] disabled:opacity-35 disabled:pointer-events-none cursor-pointer"
               >
@@ -3871,8 +3877,8 @@ export function CloudDashboard({
             <button
               type="button"
               onClick={() => setModal({ type: "shortcuts" })}
-              aria-label="Atajos de teclado"
-              title={`Atajos de teclado (${formatShortcut("help", isMac)})`}
+              aria-label={m.shortcuts.modalTitle}
+              title={`${m.shortcuts.modalTitle} (${formatShortcut("help", isMac)})`}
               className="cf-press cf-btn inline-flex items-center gap-1.5 rounded-xl border border-[#23293B] bg-[#151926] hover:bg-[#1C2233] px-2.5 py-2 text-xs font-medium text-[#CBD5E1] cursor-pointer"
             >
               <Keyboard className="w-3.5 h-3.5 text-[#94A3B8]" />
@@ -3885,7 +3891,9 @@ export function CloudDashboard({
               type="button"
               onClick={handleRefreshFromHf}
               disabled={syncing}
-              title={`Sincronizar desde Hugging Face (${formatShortcut("sync", isMac)})`}
+              title={t(m.dashboard.syncTitle, {
+                shortcut: formatShortcut("sync", isMac),
+              })}
               className="cf-press cf-btn inline-flex items-center gap-1.5 rounded-xl border border-[#23293B] bg-[#151926] hover:bg-[#1C2233] px-3 py-2 text-xs font-medium text-[#CBD5E1] cursor-pointer"
             >
               <RefreshCw
@@ -3893,20 +3901,20 @@ export function CloudDashboard({
                   syncing ? "animate-spin text-blue-400" : "cf-icon-spin"
                 }`}
               />
-              <span className="hidden sm:inline">Sincronizar</span>
+              <span className="hidden sm:inline">{m.dashboard.syncBtn}</span>
             </button>
 
             {/* View Mode Switcher: Grid | Preview | List */}
             <div
               role="group"
-              aria-label="Modo de visualización"
+              aria-label={m.dashboard.viewModeGroupAria}
               className="flex items-center rounded-xl border border-[#23293B] bg-[#151926] p-0.5"
             >
               {(
                 [
-                  { id: "grid" as const, label: "Cuadrícula", icon: LayoutGrid },
-                  { id: "preview" as const, label: "Vista previa", icon: Images },
-                  { id: "list" as const, label: "Lista", icon: List },
+                  { id: "grid" as const, label: m.dashboard.viewGrid, icon: LayoutGrid },
+                  { id: "preview" as const, label: m.dashboard.viewPreview, icon: Images },
+                  { id: "list" as const, label: m.dashboard.viewList, icon: List },
                 ] as const
               ).map((mode) => {
                 const Icon = mode.icon;
@@ -3991,9 +3999,9 @@ export function CloudDashboard({
               </>
             ) : (
               <span className="font-medium text-[#F1F5F9]">
-                {section === "recent" && "Archivos recientes"}
-                {section === "starred" && "Favoritos"}
-                {section === "trash" && "Papelera"}
+                {section === "recent" && m.dashboard.recentFilesTitle}
+                {section === "starred" && m.dashboard.navStarred}
+                {section === "trash" && m.dashboard.navTrash}
               </span>
             )}
           </div>
@@ -4003,16 +4011,18 @@ export function CloudDashboard({
               <div className="inline-flex items-center gap-1.5 rounded-lg border border-blue-500/30 bg-blue-500/10 px-2.5 py-1 text-xs text-blue-200">
                 <span>
                   {clipboard.items.length}{" "}
-                  {clipboard.mode === "cut" ? "cortado(s)" : "copiado(s)"}
+                  {clipboard.mode === "cut" ? "cut" : "copied"}
                 </span>
                 <button
                   type="button"
                   onClick={handlePasteItems}
-                  title={`Pegar aquí (${formatShortcut("paste", isMac)})`}
+                  title={t(m.dashboard.pasteHereTitle, {
+                    shortcut: formatShortcut("paste", isMac),
+                  })}
                   className="cf-press inline-flex items-center gap-1 rounded bg-blue-600 hover:bg-blue-500 px-2 py-0.5 text-[11px] font-medium text-white cursor-pointer"
                 >
                   <ClipboardPaste className="w-3 h-3" />
-                  <span>Pegar</span>
+                  <span>{m.dashboard.pasteBtn}</span>
                   <kbd className="hidden sm:inline font-mono text-[10px] text-blue-100">
                     {formatShortcut("paste", isMac)}
                   </kbd>
@@ -4020,8 +4030,8 @@ export function CloudDashboard({
                 <button
                   type="button"
                   onClick={() => setClipboard(null)}
-                  aria-label="Cancelar portapapeles"
-                  title="Cancelar (Esc)"
+                  aria-label={m.dashboard.cancelClipboardAria}
+                  title={m.dashboard.cancelEscTitle}
                   className="cf-press p-0.5 text-blue-300 hover:text-white cursor-pointer"
                 >
                   <X className="w-3.5 h-3.5" />
@@ -4049,7 +4059,7 @@ export function CloudDashboard({
                 className="cf-press cf-btn inline-flex items-center gap-1.5 rounded-lg border border-red-500/30 bg-red-500/10 hover:bg-red-500/20 px-3 py-1.5 text-xs font-medium text-red-300 cursor-pointer"
               >
                 <Trash2 className="w-3.5 h-3.5 cf-icon-motion cf-icon-tilt" />
-                <span>Vaciar papelera</span>
+                <span>{m.dashboard.emptyTrashBtn}</span>
               </button>
             )}
 
@@ -4063,22 +4073,24 @@ export function CloudDashboard({
                     setModalError(null);
                     setModal({ type: "new-folder" });
                   }}
-                  aria-label="Nueva carpeta"
-                  title={`Nueva carpeta (${formatShortcut("newFolder", isMac)})`}
+                  aria-label={m.dashboard.modalNewFolder}
+                  title={`${m.dashboard.modalNewFolder} (${formatShortcut("newFolder", isMac)})`}
                   className="cf-press cf-btn inline-flex items-center gap-1.5 rounded-lg border border-[#23293B] bg-[#151926] hover:bg-[#1C2233] px-2.5 py-1.5 text-xs font-medium text-[#CBD5E1] cursor-pointer"
                 >
                   <FolderPlus className="w-3.5 h-3.5 text-blue-400 cf-icon-motion cf-icon-tilt" />
-                  <span className="hidden sm:inline">Nueva carpeta</span>
+                  <span className="hidden sm:inline">{m.dashboard.modalNewFolder}</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => fileInputRef.current?.click()}
-                  aria-label="Subir archivos"
-                  title={`Subir archivos (${formatShortcut("upload", isMac)})`}
+                  aria-label={m.dashboard.uploadFilesBtn}
+                  title={t(m.dashboard.uploadFilesTitle, {
+                    shortcut: formatShortcut("upload", isMac),
+                  })}
                   className="cf-press cf-btn inline-flex items-center gap-1.5 rounded-lg border border-blue-500/40 bg-blue-600 hover:bg-blue-500 px-2.5 py-1.5 text-xs font-medium text-white cursor-pointer shadow-sm"
                 >
                   <Upload className="w-3.5 h-3.5 cf-icon-motion cf-icon-lift" />
-                  <span className="hidden sm:inline">Subir archivos</span>
+                  <span className="hidden sm:inline">{m.dashboard.uploadFilesBtn}</span>
                 </button>
               </div>
             )}
@@ -4086,9 +4098,9 @@ export function CloudDashboard({
             <div className="flex items-center gap-1.5 text-xs">
               <CustomSelect
                 value={sortField}
-                options={SORT_OPTIONS}
+                options={sortOptions}
                 onChange={setSortField}
-                ariaLabel="Ordenar por"
+                ariaLabel={m.dashboard.sortByAria}
                 align="right"
               />
               <button
@@ -4153,17 +4165,17 @@ export function CloudDashboard({
                     </motion.div>
                     <h3 className="text-base font-medium text-[#F1F5F9]">
                       {searchQuery
-                        ? "Sin coincidencias"
+                        ? "—"
                         : section === "trash"
-                          ? "La papelera está vacía"
-                          : "Esta carpeta está vacía"}
+                          ? m.dashboard.emptyTrashTitle
+                          : m.dashboard.emptyFolderTitle}
                     </h3>
                     <p className="text-sm text-[#94A3B8] mt-1 max-w-sm">
                       {searchQuery
-                        ? "Prueba con otro término de búsqueda."
+                        ? m.dashboard.emptySearchDesc
                         : section === "trash"
-                          ? "Los elementos eliminados aparecerán aquí."
-                          : "Arrastra y suelta archivos aquí o usa el botón Subir archivos. Todo se cifrará antes de salir de tu navegador."}
+                          ? m.dashboard.emptyTrashDesc
+                          : m.dashboard.emptyFolderDesc}
                     </p>
                     {!searchQuery && section === "drive" && (
                       <button
@@ -4172,7 +4184,7 @@ export function CloudDashboard({
                         className="cf-press cf-btn mt-5 inline-flex items-center gap-2 rounded-xl bg-blue-600 hover:bg-blue-500 px-4 py-2 text-sm font-medium text-white cursor-pointer"
                       >
                         <Upload className="w-4 h-4 cf-icon-motion cf-icon-lift" />
-                        <span>Subir primer archivo</span>
+                        <span>{m.dashboard.uploadFirstFileBtn}</span>
                       </button>
                     )}
                   </div>
@@ -4182,7 +4194,7 @@ export function CloudDashboard({
                     {visibleFolders.length > 0 && (
                       <section className="space-y-3">
                         <h2 className="text-xs font-medium text-[#94A3B8]">
-                          Carpetas ({visibleFolders.length})
+                          {t(m.dashboard.foldersHeading, { count: visibleFolders.length })}
                         </h2>
                         <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-3.5">
                           {visibleFolders.map((folder, index) => {
@@ -4309,7 +4321,7 @@ export function CloudDashboard({
                                   <button
                                     type="button"
                                     onClick={() => toggleSelect(selKey)}
-                                    aria-label="Seleccionar carpeta"
+                                    aria-label={m.dashboard.selectFolderAria}
                                     className={`cf-press w-5 h-5 rounded-md border flex items-center justify-center transition-colors cursor-pointer ${
                                       isSelected
                                         ? "bg-blue-600 border-blue-500 text-white"
@@ -4330,7 +4342,7 @@ export function CloudDashboard({
                     {visibleFiles.length > 0 && (
                       <section className="space-y-3">
                         <h2 className="text-xs font-medium text-[#94A3B8]">
-                          Archivos ({visibleFiles.length})
+                          {t(m.dashboard.filesHeading, { count: visibleFiles.length })}
                         </h2>
 
                         {viewMode === "preview" ? (
@@ -4454,7 +4466,7 @@ export function CloudDashboard({
                                         toggleSelect(selKey);
                                       }}
                                       onDoubleClick={(e) => e.stopPropagation()}
-                                      aria-label="Seleccionar archivo"
+                                      aria-label={m.dashboard.selectFileAria}
                                       className={`cf-press w-5 h-5 rounded-md border flex items-center justify-center shrink-0 transition-colors cursor-pointer ${
                                         isSelected
                                           ? "bg-blue-600 border-blue-500 text-white"
@@ -4489,7 +4501,7 @@ export function CloudDashboard({
                                       <button
                                         type="button"
                                         onClick={() => handleDownloadFile(file)}
-                                        aria-label="Descargar descifrado"
+                                        aria-label={m.dashboard.downloadDecryptedAria}
                                         className="cf-press cf-btn p-1 rounded-md opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto focus-visible:opacity-100 focus-visible:pointer-events-auto hover:text-[#F1F5F9] transition-opacity cursor-pointer"
                                       >
                                         <Download className="w-3.5 h-3.5 cf-icon-motion cf-icon-down" />
@@ -4506,7 +4518,7 @@ export function CloudDashboard({
                                             currentName: file.name,
                                           });
                                         }}
-                                        aria-label="Renombrar"
+                                        aria-label={m.dashboard.renameAria}
                                         className="cf-press cf-btn p-1 rounded-md opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto focus-visible:opacity-100 focus-visible:pointer-events-auto hover:text-[#F1F5F9] transition-opacity cursor-pointer"
                                       >
                                         <Pencil className="w-3.5 h-3.5 cf-icon-motion cf-icon-tilt" />
@@ -4530,7 +4542,7 @@ export function CloudDashboard({
                               }
                               className="cf-press rounded-xl border border-[#23293B] bg-[#10131C] hover:bg-[#151926] px-4 py-2 text-xs font-medium text-[#CBD5E1] cursor-pointer"
                             >
-                              Mostrar más archivos ({remainingFilesCount} restantes)
+                              {t(m.dashboard.showMoreFiles, { count: remainingFilesCount })}
                             </button>
                           </div>
                         )}
@@ -4607,7 +4619,7 @@ export function CloudDashboard({
                                     toggleSelect(selKey);
                                   }}
                                   onDoubleClick={(e) => e.stopPropagation()}
-                                  aria-label="Seleccionar carpeta"
+                                  aria-label={m.dashboard.selectFolderAria}
                                   className={`cf-press w-4 h-4 rounded border flex items-center justify-center cursor-pointer ${
                                     isSelected
                                       ? "bg-blue-600 border-blue-500 text-white"
@@ -4733,7 +4745,7 @@ export function CloudDashboard({
                                     toggleSelect(selKey);
                                   }}
                                   onDoubleClick={(e) => e.stopPropagation()}
-                                  aria-label="Seleccionar archivo"
+                                  aria-label={m.dashboard.selectFileAria}
                                   className={`cf-press w-4 h-4 rounded border flex items-center justify-center cursor-pointer ${
                                     isSelected
                                       ? "bg-blue-600 border-blue-500 text-white"
@@ -4783,7 +4795,7 @@ export function CloudDashboard({
                                   <button
                                     type="button"
                                     onClick={() => handleDownloadFile(file)}
-                                    aria-label="Descargar descifrado"
+                                    aria-label={m.dashboard.downloadDecryptedAria}
                                     className="cf-press cf-btn p-1.5 rounded-lg text-[#94A3B8] opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto focus-visible:opacity-100 focus-visible:pointer-events-auto hover:text-[#F1F5F9] transition-opacity cursor-pointer"
                                   >
                                     <Download className="w-4 h-4 cf-icon-motion cf-icon-down" />
@@ -4800,7 +4812,7 @@ export function CloudDashboard({
                                         currentName: file.name,
                                       });
                                     }}
-                                    aria-label="Renombrar"
+                                    aria-label={m.dashboard.renameAria}
                                     className="cf-press cf-btn p-1.5 rounded-lg text-[#94A3B8] opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto focus-visible:opacity-100 focus-visible:pointer-events-auto hover:text-[#F1F5F9] transition-opacity cursor-pointer"
                                   >
                                     <Pencil className="w-4 h-4 cf-icon-motion cf-icon-tilt" />
@@ -4824,7 +4836,7 @@ export function CloudDashboard({
                           }
                           className="cf-press rounded-xl border border-[#23293B] bg-[#151926] hover:bg-[#1C2233] px-4 py-2 text-xs font-medium text-[#CBD5E1] cursor-pointer"
                         >
-                          Mostrar más archivos ({remainingFilesCount} restantes)
+                          {t(m.dashboard.showMoreFiles, { count: remainingFilesCount })}
                         </button>
                       </div>
                     )}
@@ -4864,7 +4876,7 @@ export function CloudDashboard({
                 <Upload className="w-8 h-8 text-blue-300" />
               </motion.div>
               <p className="text-lg font-medium text-white">
-                Suelta para cifrar y subir a Hugging Face
+                {m.dashboard.dropOverlayText}
               </p>
               <p className="text-xs text-blue-200 mt-1">
                 AES-256-GCM en el navegador antes de subir
@@ -5137,7 +5149,7 @@ export function CloudDashboard({
               role="dialog"
               aria-modal="true"
               aria-label={
-                modal.type === "new-folder" ? "Nueva carpeta" : "Renombrar"
+                modal.type === "new-folder" ? m.dashboard.modalNewFolder : m.dashboard.modalRename
               }
               initial={{ opacity: 0, transform: "scale(0.96)" }}
               animate={
@@ -5165,10 +5177,10 @@ export function CloudDashboard({
             >
               <h3 className="text-base font-medium text-[#F1F5F9]">
                 {modal.type === "new-folder"
-                  ? "Nueva carpeta"
+                  ? m.dashboard.modalNewFolder
                   : modal.kind === "folder"
-                    ? "Editar carpeta"
-                    : "Renombrar archivo"}
+                    ? m.dashboard.modalRename
+                    : m.dashboard.modalRenameFile}
               </h3>
 
               <div className="space-y-2">
@@ -5193,7 +5205,7 @@ export function CloudDashboard({
                       setFolderNameInput(e.target.value);
                       if (modalError) setModalError(null);
                     }}
-                    placeholder="Nombre..."
+                    placeholder={m.dashboard.modalNamePlaceholder}
                     autoFocus
                     required
                     className={`w-full rounded-xl border bg-[#090B10] px-3.5 py-2.5 text-sm text-[#F1F5F9] focus:outline-none transition-colors ${
@@ -5275,13 +5287,13 @@ export function CloudDashboard({
                   }}
                   className="cf-press rounded-xl border border-[#23293B] px-3.5 py-2 text-xs font-medium text-[#CBD5E1] hover:bg-[#151926] cursor-pointer"
                 >
-                  Cancelar
+                  {m.common.cancel}
                 </button>
                 <button
                   type="submit"
                   className="cf-press rounded-xl bg-blue-600 hover:bg-blue-500 px-4 py-2 text-xs font-medium text-white cursor-pointer"
                 >
-                  Guardar
+                  {m.common.save}
                 </button>
               </div>
             </motion.form>
@@ -5301,7 +5313,7 @@ export function CloudDashboard({
             <motion.div
               role="dialog"
               aria-modal="true"
-              aria-label={`Mover ${modal.items.length} elemento(s)`}
+              aria-label={t(m.dashboard.modalMoveTitle, { count: modal.items.length })}
               initial={{ opacity: 0, transform: "scale(0.96)" }}
               animate={{ opacity: 1, transform: "scale(1)" }}
               exit={{ opacity: 0, transform: "scale(0.96)" }}
@@ -5310,7 +5322,7 @@ export function CloudDashboard({
               className="w-full max-w-sm rounded-2xl border border-[#23293B] bg-[#10131C] p-6 space-y-4 shadow-2xl"
             >
               <h3 className="text-base font-medium text-[#F1F5F9]">
-                Mover {modal.items.length} elemento(s)
+                {t(m.dashboard.modalMoveTitle, { count: modal.items.length })}
               </h3>
               <div className="max-h-60 overflow-y-auto space-y-1 border border-[#23293B] rounded-xl p-2 bg-[#090B10]">
                 <button
@@ -5323,7 +5335,7 @@ export function CloudDashboard({
                   }`}
                 >
                   <HardDrive className="w-4 h-4" />
-                  <span>Raíz (Mi Nube)</span>
+                  <span>{m.dashboard.modalRootMyCloud}</span>
                 </button>
                 {folderTreeOptions.map(({ folder: f, depth }) => (
                   <button
@@ -5351,14 +5363,14 @@ export function CloudDashboard({
                   onClick={() => setModal({ type: "none" })}
                   className="cf-press rounded-xl border border-[#23293B] px-3.5 py-2 text-xs font-medium text-[#CBD5E1] hover:bg-[#151926] cursor-pointer"
                 >
-                  Cancelar
+                  {m.common.cancel}
                 </button>
                 <button
                   type="button"
                   onClick={handleMoveSubmit}
                   className="cf-press rounded-xl bg-blue-600 hover:bg-blue-500 px-4 py-2 text-xs font-medium text-white cursor-pointer"
                 >
-                  Mover aquí
+                  {m.dashboard.modalMoveHereBtn}
                 </button>
               </div>
             </motion.div>
@@ -5396,11 +5408,13 @@ export function CloudDashboard({
                     className="text-base font-medium text-[#F1F5F9]"
                   >
                     {modal.items.length === 1
-                      ? "¿Mover a la papelera?"
-                      : `¿Mover ${modal.items.length} elementos a la papelera?`}
+                      ? m.dashboard.modalTrashOneTitle
+                      : t(m.dashboard.modalTrashManyTitle, {
+                          count: modal.items.length,
+                        })}
                   </h3>
                   <p className="text-xs text-[#94A3B8] leading-relaxed">
-                    Podrás restaurarlos más tarde desde la sección Papelera.
+                    {m.dashboard.modalTrashDesc}
                   </p>
                 </div>
               </div>
@@ -5412,7 +5426,7 @@ export function CloudDashboard({
                   onClick={() => setModal({ type: "none" })}
                   className="cf-press rounded-xl border border-[#23293B] px-3.5 py-2 text-xs font-medium text-[#CBD5E1] hover:bg-[#151926] cursor-pointer"
                 >
-                  Cancelar
+                  {m.common.cancel}
                 </button>
                 <button
                   type="button"
@@ -5423,7 +5437,7 @@ export function CloudDashboard({
                   }}
                   className="cf-press rounded-xl bg-amber-600 hover:bg-amber-500 px-4 py-2 text-xs font-medium text-white cursor-pointer shadow-sm"
                 >
-                  Mover a papelera
+                  {m.dashboard.modalMoveToTrashBtn}
                 </button>
               </div>
             </motion.div>
@@ -5462,17 +5476,21 @@ export function CloudDashboard({
                     className="text-base font-medium text-[#F1F5F9]"
                   >
                     {modal.isEmptyTrash
-                      ? "¿Vaciar toda la papelera?"
+                      ? m.dashboard.modalEmptyTrashTitle
                       : modal.items.length === 1
-                        ? "¿Eliminar definitivamente?"
-                        : `¿Eliminar ${modal.items.length} elementos?`}
+                        ? m.dashboard.modalPermDeleteOneTitle
+                        : t(m.dashboard.modalPermDeleteManyTitle, {
+                            count: modal.items.length,
+                          })}
                   </h3>
                   <p
                     id="confirm-delete-desc"
                     className="text-xs text-[#94A3B8] leading-relaxed"
                   >
                     {modal.isEmptyTrash
-                      ? `Se eliminarán de forma permanente ${modal.items.length} elemento(s) de la papelera.`
+                      ? t(m.dashboard.modalPermDeleteTrashCount, {
+                          count: modal.items.length,
+                        })
                       : modal.items.length === 1
                         ? (() => {
                             const item = modal.items[0];
@@ -5483,11 +5501,15 @@ export function CloudDashboard({
                                 : manifest.files.find((f) => f.id === item.id)
                                     ?.name;
                             return itemName
-                              ? `Se eliminará «${itemName}» de forma permanente.`
-                              : "Se eliminará este elemento de forma permanente.";
+                              ? t(m.dashboard.modalPermDeleteNamed, {
+                                  name: itemName,
+                                })
+                              : m.dashboard.modalPermDeleteSingle;
                           })()
-                        : `Se eliminarán ${modal.items.length} elementos de forma permanente.`}{" "}
-                    Los bloques cifrados se borrarán de Hugging Face y esta acción no se puede deshacer.
+                        : t(m.dashboard.modalPermDeleteMany, {
+                            count: modal.items.length,
+                          })}{" "}
+                    {m.dashboard.modalPermDeleteWarning}
                   </p>
                 </div>
               </div>
@@ -5499,7 +5521,7 @@ export function CloudDashboard({
                   onClick={() => setModal({ type: "none" })}
                   className="cf-press rounded-xl border border-[#23293B] px-3.5 py-2 text-xs font-medium text-[#CBD5E1] hover:bg-[#151926] cursor-pointer"
                 >
-                  Cancelar
+                  {m.common.cancel}
                 </button>
                 <button
                   type="button"
@@ -5511,8 +5533,8 @@ export function CloudDashboard({
                   className="cf-press rounded-xl bg-red-600 hover:bg-red-500 px-4 py-2 text-xs font-medium text-white cursor-pointer shadow-sm"
                 >
                   {modal.isEmptyTrash
-                    ? "Vaciar papelera"
-                    : "Eliminar definitivamente"}
+                    ? m.dashboard.emptyTrashBtn
+                    : m.dashboard.modalPermDeleteBtn}
                 </button>
               </div>
             </motion.div>
@@ -5621,7 +5643,7 @@ export function CloudDashboard({
             <motion.form
               role="dialog"
               aria-modal="true"
-              aria-label="Crear nuevo dataset"
+              aria-label={m.dashboard.modalCreateDatasetAria}
               initial={{ opacity: 0, transform: "scale(0.96)" }}
               animate={{ opacity: 1, transform: "scale(1)" }}
               exit={{ opacity: 0, transform: "scale(0.96)" }}
@@ -5637,10 +5659,10 @@ export function CloudDashboard({
                   </div>
                   <div>
                     <h3 className="text-base font-medium text-[#F1F5F9]">
-                      Crear nuevo Dataset
+                      {m.dashboard.modalCreateDatasetTitle}
                     </h3>
                     <p className="text-xs text-[#94A3B8]">
-                      Nueva unidad E2EE en {session.username}
+                      {session.username}
                     </p>
                   </div>
                 </div>
@@ -5659,7 +5681,7 @@ export function CloudDashboard({
                   htmlFor="new-dataset-name"
                   className="block text-xs font-medium text-[#CBD5E1]"
                 >
-                  Nombre del Dataset
+                  {m.dashboard.modalDatasetNameLabel}
                 </label>
                 <input
                   id="new-dataset-name"
@@ -5669,7 +5691,7 @@ export function CloudDashboard({
                     setNewDatasetName(e.target.value);
                     if (datasetError) setDatasetError(null);
                   }}
-                  placeholder="mi-unidad-personal"
+                  placeholder="my-personal-vault"
                   autoFocus
                   required
                   className="w-full rounded-xl border border-[#23293B] bg-[#090B10] px-3.5 py-2.5 text-sm font-mono text-[#F1F5F9] placeholder:text-[#475569] focus:border-blue-500 focus:outline-none"
@@ -5683,7 +5705,7 @@ export function CloudDashboard({
 
               <div className="space-y-1.5">
                 <span className="block text-xs font-medium text-[#CBD5E1]">
-                  Visibilidad del repositorio
+                  {m.settings.visibilityTitle}
                 </span>
                 <div className="grid grid-cols-2 gap-2.5">
                   <button
@@ -5697,10 +5719,10 @@ export function CloudDashboard({
                   >
                     <span className="flex items-center gap-1.5 text-xs font-medium text-[#F1F5F9]">
                       <Lock className="w-3.5 h-3.5 text-emerald-400" />
-                      <span>Privado</span>
+                      <span>{m.common.privateLabel}</span>
                     </span>
                     <span className="text-[11px] text-[#94A3B8]">
-                      Cuota: {hfStorage?.isPro ? "1 TB" : "100 GB"}
+                      {hfStorage?.isPro ? "1 TB" : "100 GB"}
                     </span>
                   </button>
                   <button
@@ -5714,18 +5736,16 @@ export function CloudDashboard({
                   >
                     <span className="flex items-center gap-1.5 text-xs font-medium text-[#F1F5F9]">
                       <Globe className="w-3.5 h-3.5 text-amber-400" />
-                      <span>Público</span>
+                      <span>{m.common.publicLabel}</span>
                     </span>
                     <span className="text-[11px] text-[#94A3B8]">
-                      Cuota: 6.9 TB
+                      6.9 TB
                     </span>
                   </button>
                 </div>
                 {newDatasetVisibility === "public" && (
                   <p className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200 leading-relaxed">
-                    Los archivos y nombres se cifran con AES-256-GCM en tu
-                    navegador, pero el repositorio y los hashes/tamaños de blobs
-                    serán visibles públicamente en Hugging Face.
+                    AES-256-GCM · {m.dashboard.modalCreateDatasetPublicNote}
                   </p>
                 )}
               </div>
@@ -5737,7 +5757,7 @@ export function CloudDashboard({
                       htmlFor="new-dataset-password"
                       className="block text-xs font-medium text-[#CBD5E1]"
                     >
-                      Contraseña maestra E2EE
+                      {m.dashboard.modalMasterPasswordE2ee}
                     </label>
                     <button
                       type="button"
@@ -5751,7 +5771,7 @@ export function CloudDashboard({
                       className="inline-flex items-center gap-1 rounded-lg border border-blue-500/30 bg-blue-500/10 px-2 py-0.5 text-[11px] font-medium text-blue-300 hover:bg-blue-500/20 hover:text-blue-200 transition-colors cursor-pointer"
                     >
                       <Sparkles className="w-3 h-3" />
-                      <span>Generar (64)</span>
+                      <span>{m.setup.generate64}</span>
                     </button>
                   </div>
                   <div className="relative">
@@ -5770,8 +5790,8 @@ export function CloudDashboard({
                       onClick={() => setDatasetShowPassword((v) => !v)}
                       aria-label={
                         datasetShowPassword
-                          ? "Ocultar contraseña"
-                          : "Mostrar contraseña"
+                          ? m.dashboard.modalHidePassword
+                          : m.dashboard.modalShowPassword
                       }
                       className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-[#94A3B8] hover:text-[#F1F5F9] cursor-pointer"
                     >
@@ -5785,7 +5805,7 @@ export function CloudDashboard({
                 </div>
 
                 {(() => {
-                  const strength = getPasswordStrength(datasetPassword);
+                  const strength = getPasswordStrength(datasetPassword, locale);
                   return (
                     <div className="space-y-1">
                       <div className="grid grid-cols-4 gap-1.5">
@@ -5803,7 +5823,7 @@ export function CloudDashboard({
                         ))}
                       </div>
                       <p className="text-[11px] text-[#94A3B8] flex justify-between">
-                        <span>Fortaleza de clave</span>
+                        <span>{m.setup.passwordStrength}</span>
                         <span style={{ color: strength.color }}>
                           {strength.label}
                         </span>
@@ -5817,7 +5837,7 @@ export function CloudDashboard({
                     htmlFor="new-dataset-confirm"
                     className="block text-xs font-medium text-[#CBD5E1]"
                   >
-                    Confirmar contraseña maestra
+                    {m.dashboard.modalConfirmMasterPassword}
                   </label>
                   <input
                     id="new-dataset-confirm"
@@ -5839,11 +5859,10 @@ export function CloudDashboard({
                     className="mt-0.5 h-4 w-4 shrink-0 rounded border-[#334155] bg-[#090B10] text-blue-600 focus:ring-2 focus:ring-blue-500/40"
                   />
                   <span>
-                    Entiendo que CloudFace es{" "}
-                    <strong className="text-amber-300">Zero-Knowledge</strong>:
-                    si olvido la contraseña maestra, los archivos de este dataset{" "}
+                    <strong className="text-amber-300">Zero-Knowledge</strong>:{" "}
+                    {m.dashboard.modalAckCreatePrefix}{" "}
                     <strong className="text-amber-300">
-                      no se podrán recuperar
+                      {m.dashboard.modalAckCreateStrong}
                     </strong>
                     .
                   </span>
@@ -5940,7 +5959,7 @@ export function CloudDashboard({
                 <div className="py-6 flex flex-col items-center gap-2.5 text-center">
                   <Loader2 className="w-5 h-5 animate-spin text-blue-400" />
                   <p className="text-xs text-[#94A3B8]">
-                    Comprobando bóveda en Hugging Face...
+                    {m.dashboard.modalCheckingVault}
                   </p>
                 </div>
               ) : (
@@ -5952,8 +5971,8 @@ export function CloudDashboard({
                         className="block text-xs font-medium text-[#CBD5E1]"
                       >
                         {unlockTargetMeta
-                          ? "Contraseña maestra de esta unidad"
-                          : "Crear contraseña maestra E2EE"}
+                          ? m.dashboard.modalDatasetMasterPassword
+                          : m.setup.createPasswordTitle}
                       </label>
                       {!unlockTargetMeta && (
                         <button
@@ -5968,7 +5987,7 @@ export function CloudDashboard({
                           className="inline-flex items-center gap-1 rounded-lg border border-blue-500/30 bg-blue-500/10 px-2 py-0.5 text-[11px] font-medium text-blue-300 hover:bg-blue-500/20 hover:text-blue-200 transition-colors cursor-pointer"
                         >
                           <Sparkles className="w-3 h-3" />
-                          <span>Generar (64)</span>
+                          <span>{m.setup.generate64}</span>
                         </button>
                       )}
                     </div>
@@ -5994,8 +6013,8 @@ export function CloudDashboard({
                         onClick={() => setDatasetShowPassword((v) => !v)}
                         aria-label={
                           datasetShowPassword
-                            ? "Ocultar contraseña"
-                            : "Mostrar contraseña"
+                            ? m.dashboard.modalHidePassword
+                            : m.dashboard.modalShowPassword
                         }
                         className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-[#94A3B8] hover:text-[#F1F5F9] cursor-pointer"
                       >
@@ -6014,7 +6033,7 @@ export function CloudDashboard({
                         htmlFor="unlock-dataset-confirm"
                         className="block text-xs font-medium text-[#CBD5E1]"
                       >
-                        Confirmar contraseña maestra
+                        {m.dashboard.modalConfirmMasterPassword}
                       </label>
                       <input
                         id="unlock-dataset-confirm"
@@ -6047,7 +6066,7 @@ export function CloudDashboard({
                       onClick={() => setModal({ type: "none" })}
                       className="cf-press rounded-xl border border-[#23293B] px-3.5 py-2 text-xs font-medium text-[#CBD5E1] hover:bg-[#151926] cursor-pointer"
                     >
-                      Cancelar
+                      {m.common.cancel}
                     </button>
                     <button
                       type="submit"
@@ -6059,10 +6078,10 @@ export function CloudDashboard({
                       )}
                       <span>
                         {datasetBusy
-                          ? "Descifrando..."
+                          ? m.dashboard.modalUnlockingBtn
                           : unlockTargetMeta
-                            ? "Desbloquear y abrir"
-                            : "Inicializar y abrir"}
+                            ? m.setup.unlockVaultBtn
+                            : m.setup.initVaultBtn}
                       </span>
                     </button>
                   </div>
@@ -6090,7 +6109,7 @@ export function CloudDashboard({
             <motion.form
               role="alertdialog"
               aria-modal="true"
-              aria-label="Eliminar dataset"
+              aria-label={m.dashboard.modalDeleteDatasetAria}
               initial={{ opacity: 0, transform: "scale(0.96)" }}
               animate={{ opacity: 1, transform: "scale(1)" }}
               exit={{ opacity: 0, transform: "scale(0.96)" }}
@@ -6106,7 +6125,7 @@ export function CloudDashboard({
                   </div>
                   <div className="min-w-0">
                     <h3 className="text-base font-medium text-[#F1F5F9]">
-                      Eliminar Dataset
+                      {m.dashboard.modalDeleteDatasetTitle}
                     </h3>
                     <p className="text-xs font-mono text-[#94A3B8] truncate">
                       {modal.dataset.id}
@@ -6124,8 +6143,7 @@ export function CloudDashboard({
               </div>
 
               <div className="rounded-xl border border-red-500/25 bg-red-500/10 p-3 text-xs text-red-200 leading-relaxed">
-                Esta acción eliminará el repositorio completo en Hugging Face
-                junto con todos sus archivos cifrados y no se puede deshacer.
+                {m.dashboard.modalDeleteDatasetWarning}
               </div>
 
               <label className="flex items-start gap-2.5 text-xs text-[#CBD5E1] cursor-pointer select-none">
@@ -6149,11 +6167,9 @@ export function CloudDashboard({
                   <Check className="w-2.5 h-2.5 stroke-[3]" />
                 </span>
                 <span>
-                  Confirmo que deseo eliminar permanentemente{" "}
                   <strong className="font-mono text-[#F1F5F9]">
                     {modal.dataset.name}
                   </strong>
-                  .
                 </span>
               </label>
 
@@ -6162,7 +6178,7 @@ export function CloudDashboard({
                   htmlFor="delete-dataset-password"
                   className="block text-xs font-medium text-[#CBD5E1]"
                 >
-                  Contraseña maestra de esta unidad
+                  {m.dashboard.modalDatasetMasterPassword}
                 </label>
                 <div className="relative">
                   <input
@@ -6183,8 +6199,8 @@ export function CloudDashboard({
                     onClick={() => setDatasetShowPassword((v) => !v)}
                     aria-label={
                       datasetShowPassword
-                        ? "Ocultar contraseña"
-                        : "Mostrar contraseña"
+                        ? m.dashboard.modalHidePassword
+                        : m.dashboard.modalShowPassword
                     }
                     className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-[#94A3B8] hover:text-[#F1F5F9] cursor-pointer"
                   >
@@ -6213,7 +6229,7 @@ export function CloudDashboard({
                   onClick={() => setModal({ type: "none" })}
                   className="cf-press rounded-xl border border-[#23293B] px-3.5 py-2 text-xs font-medium text-[#CBD5E1] hover:bg-[#151926] cursor-pointer"
                 >
-                  Cancelar
+                  {m.common.cancel}
                 </button>
                 <button
                   type="submit"
@@ -6293,7 +6309,7 @@ export function CloudDashboard({
                   >
                     <span className="flex items-center gap-2">
                       <Download className="w-3.5 h-3.5 text-[#94A3B8]" />
-                      <span>Descargar</span>
+                      <span>{m.dashboard.ctxDownload}</span>
                     </span>
                     <kbd className="font-mono text-[10px] text-[#94A3B8]">
                       {formatShortcut("download", isMac)}
@@ -6313,7 +6329,7 @@ export function CloudDashboard({
                   >
                     <span className="flex items-center gap-2">
                       <Pencil className="w-3.5 h-3.5 text-[#94A3B8]" />
-                      <span>Renombrar</span>
+                      <span>{m.dashboard.ctxRename}</span>
                     </span>
                     <kbd className="font-mono text-[10px] text-[#94A3B8]">
                       {formatShortcut("rename", isMac)}
@@ -6334,7 +6350,7 @@ export function CloudDashboard({
                 >
                   <span className="flex items-center gap-2">
                     <Copy className="w-3.5 h-3.5 text-[#94A3B8]" />
-                    <span>Copiar</span>
+                    <span>{m.dashboard.ctxCopy}</span>
                   </span>
                   <kbd className="font-mono text-[10px] text-[#94A3B8]">
                     {formatShortcut("copy", isMac)}
@@ -6352,7 +6368,7 @@ export function CloudDashboard({
                 >
                   <span className="flex items-center gap-2">
                     <Scissors className="w-3.5 h-3.5 text-[#94A3B8]" />
-                    <span>Cortar</span>
+                    <span>{m.dashboard.ctxCut}</span>
                   </span>
                   <kbd className="font-mono text-[10px] text-[#94A3B8]">
                     {formatShortcut("cut", isMac)}
@@ -6371,7 +6387,7 @@ export function CloudDashboard({
                 >
                   <span className="flex items-center gap-2">
                     <FolderInput className="w-3.5 h-3.5 text-[#94A3B8]" />
-                    <span>Mover a...</span>
+                    <span>{m.dashboard.ctxMoveTo}</span>
                   </span>
                   <kbd className="font-mono text-[10px] text-[#94A3B8]">
                     {formatShortcut("move", isMac)}
@@ -6389,7 +6405,7 @@ export function CloudDashboard({
                 >
                   <span className="flex items-center gap-2">
                     <Star className="w-3.5 h-3.5 text-amber-400" />
-                    <span>Favorito</span>
+                    <span>{m.dashboard.navStarred}</span>
                   </span>
                   <kbd className="font-mono text-[10px] text-[#94A3B8]">
                     {formatShortcut("star", isMac)}
@@ -6409,7 +6425,7 @@ export function CloudDashboard({
                 >
                   <span className="flex items-center gap-2">
                     <Trash2 className="w-3.5 h-3.5" />
-                    <span>Mover a papelera</span>
+                    <span>{m.dashboard.ctxMoveToTrash}</span>
                   </span>
                   <kbd className="font-mono text-[10px] text-red-300/70">
                     {formatShortcut("delete", isMac)}
@@ -6429,7 +6445,7 @@ export function CloudDashboard({
                 >
                   <span className="flex items-center gap-2">
                     <RotateCcw className="w-3.5 h-3.5 text-emerald-400" />
-                    <span>Restaurar</span>
+                    <span>{m.dashboard.ctxRestore}</span>
                   </span>
                   <kbd className="font-mono text-[10px] text-[#94A3B8]">
                     {formatShortcut("restore", isMac)}
@@ -6446,7 +6462,7 @@ export function CloudDashboard({
                 >
                   <span className="flex items-center gap-2">
                     <Trash2 className="w-3.5 h-3.5" />
-                    <span>Eliminar definitivo</span>
+                    <span>{m.dashboard.ctxPermDelete}</span>
                   </span>
                   <kbd className="font-mono text-[10px] text-red-300/70">
                     {formatShortcut("delete", isMac)}
@@ -6471,7 +6487,7 @@ export function CloudDashboard({
                   >
                     <span className="flex items-center gap-2">
                       <FolderPlus className="w-3.5 h-3.5 text-blue-400" />
-                      <span>Nueva carpeta</span>
+                      <span>{m.dashboard.modalNewFolder}</span>
                     </span>
                     <kbd className="font-mono text-[10px] text-[#94A3B8]">
                       {formatShortcut("newFolder", isMac)}
@@ -6487,7 +6503,7 @@ export function CloudDashboard({
                   >
                     <span className="flex items-center gap-2">
                       <Upload className="w-3.5 h-3.5 text-blue-400" />
-                      <span>Subir archivos</span>
+                      <span>{m.dashboard.uploadFilesBtn}</span>
                     </span>
                     <kbd className="font-mono text-[10px] text-[#94A3B8]">
                       {formatShortcut("upload", isMac)}
@@ -6504,7 +6520,7 @@ export function CloudDashboard({
                     >
                       <span className="flex items-center gap-2">
                         <ClipboardPaste className="w-3.5 h-3.5" />
-                        <span>Pegar ({clipboard.items.length})</span>
+                        <span>{t(m.dashboard.ctxPasteCount, { count: clipboard.items.length })}</span>
                       </span>
                       <kbd className="font-mono text-[10px] text-[#94A3B8]">
                         {formatShortcut("paste", isMac)}
@@ -6529,7 +6545,7 @@ export function CloudDashboard({
               >
                 <span className="flex items-center gap-2">
                   <Check className="w-3.5 h-3.5 text-[#94A3B8]" />
-                  <span>Seleccionar todo</span>
+                  <span>{m.dashboard.ctxSelectAll}</span>
                 </span>
                 <kbd className="font-mono text-[10px] text-[#94A3B8]">
                   {formatShortcut("selectAll", isMac)}
@@ -6549,7 +6565,9 @@ export function CloudDashboard({
                       <span className="flex items-center gap-2 truncate">
                         <Undo2 className="w-3.5 h-3.5 text-[#94A3B8] shrink-0" />
                         <span className="truncate">
-                          Deshacer ({history.undoStack[history.undoStack.length - 1].label})
+                          {t(m.dashboard.ctxUndoWithLabel, {
+                            label: history.undoStack[history.undoStack.length - 1].label,
+                          })}
                         </span>
                       </span>
                       <kbd className="font-mono text-[10px] text-[#94A3B8] shrink-0">
@@ -6569,7 +6587,9 @@ export function CloudDashboard({
                       <span className="flex items-center gap-2 truncate">
                         <Redo2 className="w-3.5 h-3.5 text-[#94A3B8] shrink-0" />
                         <span className="truncate">
-                          Rehacer ({history.redoStack[history.redoStack.length - 1].label})
+                          {t(m.dashboard.ctxRedoWithLabel, {
+                            label: history.redoStack[history.redoStack.length - 1].label,
+                          })}
                         </span>
                       </span>
                       <kbd className="font-mono text-[10px] text-[#94A3B8] shrink-0">
@@ -6590,7 +6610,7 @@ export function CloudDashboard({
               >
                 <span className="flex items-center gap-2">
                   <RefreshCw className="w-3.5 h-3.5 text-[#94A3B8]" />
-                  <span>Sincronizar</span>
+                  <span>{m.dashboard.ctxSync}</span>
                 </span>
                 <kbd className="font-mono text-[10px] text-[#94A3B8]">
                   {formatShortcut("sync", isMac)}
@@ -6688,7 +6708,9 @@ export function CloudDashboard({
                 <div className="mt-1.5 inline-flex items-center gap-1.5 rounded-lg border border-blue-400/50 bg-blue-600/90 px-2.5 py-1 text-[11px] font-medium text-white shadow-lg">
                   <FolderInput className="w-3 h-3 shrink-0" />
                   <span className="truncate max-w-[180px]">
-                    Mover a &ldquo;{dragMoveState.targetLabel}&rdquo;
+                    {t(m.dashboard.dragMoveTo, {
+                      target: dragMoveState.targetLabel,
+                    })}
                   </span>
                 </div>
               )}
@@ -6709,7 +6731,7 @@ export function CloudDashboard({
             className="pointer-events-auto absolute bottom-5 left-1/2 -translate-x-1/2 z-30 w-[calc(100%-1rem)] sm:w-auto sm:max-w-[calc(100%-2rem)] rounded-2xl border border-blue-500/40 bg-[#10131C]/95 backdrop-blur-md px-3 sm:px-4 py-2.5 flex flex-nowrap items-center justify-between gap-2 sm:gap-3 shadow-2xl"
           >
             <span className="text-xs font-medium text-blue-200 whitespace-nowrap truncate">
-              {selectedItems.length} seleccionado(s)
+              {selectedItems.length}
             </span>
             <div className="flex flex-nowrap items-center gap-1.5 sm:gap-2 shrink-0">
               {section !== "trash" ? (
@@ -6718,45 +6740,53 @@ export function CloudDashboard({
                     <button
                       type="button"
                       onClick={() => handleDownloadFile(selectedFilesList[0])}
-                      aria-label="Descargar"
-                      title={`Descargar (${formatShortcut("download", isMac)})`}
+                      aria-label={m.dashboard.ctxDownload}
+                      title={t(m.dashboard.barDownloadTitle, {
+                        shortcut: formatShortcut("download", isMac),
+                      })}
                       className="cf-press cf-btn inline-flex items-center gap-1.5 rounded-lg bg-[#151926] hover:bg-[#1C2233] border border-[#23293B] p-2 sm:px-2.5 sm:py-1.5 text-xs text-[#F1F5F9] cursor-pointer"
                     >
                       <Download className="w-4 h-4 sm:w-3.5 sm:h-3.5 cf-icon-motion cf-icon-down" />
-                      <span className="hidden sm:inline">Descargar</span>
+                      <span className="hidden sm:inline">{m.dashboard.ctxDownload}</span>
                     </button>
                   )}
                   {selectedItems.length === 1 && (
                     <button
                       type="button"
                       onClick={() => openRenameModalForItem(selectedItems[0])}
-                      aria-label="Renombrar"
-                      title={`Renombrar (${formatShortcut("rename", isMac)})`}
+                      aria-label={m.dashboard.ctxRename}
+                      title={t(m.dashboard.barRenameTitle, {
+                        shortcut: formatShortcut("rename", isMac),
+                      })}
                       className="cf-press cf-btn inline-flex items-center gap-1.5 rounded-lg bg-[#151926] hover:bg-[#1C2233] border border-[#23293B] p-2 sm:px-2.5 sm:py-1.5 text-xs text-[#F1F5F9] cursor-pointer"
                     >
                       <Pencil className="w-4 h-4 sm:w-3.5 sm:h-3.5 cf-icon-motion cf-icon-tilt" />
-                      <span className="hidden sm:inline">Renombrar</span>
+                      <span className="hidden sm:inline">{m.dashboard.ctxRename}</span>
                     </button>
                   )}
                   <button
                     type="button"
                     onClick={() => handleCopyItems(selectedItems)}
-                    aria-label="Copiar"
-                    title={`Copiar (${formatShortcut("copy", isMac)})`}
+                    aria-label={m.dashboard.ctxCopy}
+                    title={t(m.dashboard.barCopyTitle, {
+                      shortcut: formatShortcut("copy", isMac),
+                    })}
                     className="cf-press cf-btn inline-flex items-center gap-1.5 rounded-lg bg-[#151926] hover:bg-[#1C2233] border border-[#23293B] p-2 sm:px-2.5 sm:py-1.5 text-xs text-[#F1F5F9] cursor-pointer"
                   >
                     <Copy className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
-                    <span className="hidden sm:inline">Copiar</span>
+                    <span className="hidden sm:inline">{m.dashboard.ctxCopy}</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => handleCutItems(selectedItems)}
-                    aria-label="Cortar"
-                    title={`Cortar (${formatShortcut("cut", isMac)})`}
+                    aria-label={m.dashboard.ctxCut}
+                    title={t(m.dashboard.barCutTitle, {
+                      shortcut: formatShortcut("cut", isMac),
+                    })}
                     className="cf-press cf-btn inline-flex items-center gap-1.5 rounded-lg bg-[#151926] hover:bg-[#1C2233] border border-[#23293B] p-2 sm:px-2.5 sm:py-1.5 text-xs text-[#F1F5F9] cursor-pointer"
                   >
                     <Scissors className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
-                    <span className="hidden sm:inline">Cortar</span>
+                    <span className="hidden sm:inline">{m.dashboard.ctxCut}</span>
                   </button>
                   <button
                     type="button"
@@ -6764,22 +6794,26 @@ export function CloudDashboard({
                       setMoveTargetId(currentFolderId);
                       setModal({ type: "move", items: selectedItems });
                     }}
-                    aria-label="Mover"
-                    title={`Mover (${formatShortcut("move", isMac)})`}
+                    aria-label={m.dashboard.barMoveBtn}
+                    title={t(m.dashboard.barMoveTitle, {
+                      shortcut: formatShortcut("move", isMac),
+                    })}
                     className="cf-press cf-btn inline-flex items-center gap-1.5 rounded-lg bg-[#151926] hover:bg-[#1C2233] border border-[#23293B] p-2 sm:px-2.5 sm:py-1.5 text-xs text-[#F1F5F9] cursor-pointer"
                   >
                     <FolderInput className="w-4 h-4 sm:w-3.5 sm:h-3.5 cf-icon-motion cf-icon-right" />
-                    <span className="hidden sm:inline">Mover</span>
+                    <span className="hidden sm:inline">{m.dashboard.barMoveBtn}</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => handleTrashItems(selectedItems, true)}
-                    aria-label="Mover a papelera"
-                    title={`Mover a papelera (${formatShortcut("delete", isMac)})`}
+                    aria-label={m.dashboard.ctxMoveToTrash}
+                    title={t(m.dashboard.barTrashTitle, {
+                      shortcut: formatShortcut("delete", isMac),
+                    })}
                     className="cf-press cf-btn inline-flex items-center gap-1.5 rounded-lg bg-red-500/15 hover:bg-red-500/25 border border-red-500/30 p-2 sm:px-2.5 sm:py-1.5 text-xs text-red-300 cursor-pointer"
                   >
                     <Trash2 className="w-4 h-4 sm:w-3.5 sm:h-3.5 cf-icon-motion cf-icon-tilt" />
-                    <span className="hidden sm:inline">Papelera</span>
+                    <span className="hidden sm:inline">{m.dashboard.barTrashBtn}</span>
                   </button>
                 </>
               ) : (
@@ -6787,22 +6821,26 @@ export function CloudDashboard({
                   <button
                     type="button"
                     onClick={() => handleTrashItems(selectedItems, false)}
-                    aria-label="Restaurar"
-                    title={`Restaurar (${formatShortcut("restore", isMac)})`}
+                    aria-label={m.dashboard.ctxRestore}
+                    title={t(m.dashboard.barRestoreTitle, {
+                      shortcut: formatShortcut("restore", isMac),
+                    })}
                     className="cf-press cf-btn inline-flex items-center gap-1.5 rounded-lg bg-[#151926] hover:bg-[#1C2233] border border-[#23293B] p-2 sm:px-2.5 sm:py-1.5 text-xs text-[#F1F5F9] cursor-pointer"
                   >
                     <RotateCcw className="w-4 h-4 sm:w-3.5 sm:h-3.5 cf-icon-motion cf-icon-spin" />
-                    <span className="hidden sm:inline">Restaurar</span>
+                    <span className="hidden sm:inline">{m.dashboard.ctxRestore}</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => requestPermanentDelete(selectedItems)}
-                    aria-label="Eliminar definitivo"
-                    title={`Eliminar definitivo (${formatShortcut("delete", isMac)})`}
+                    aria-label={m.dashboard.ctxPermDelete}
+                    title={t(m.dashboard.barPermDeleteTitle, {
+                      shortcut: formatShortcut("delete", isMac),
+                    })}
                     className="cf-press cf-btn inline-flex items-center gap-1.5 rounded-lg bg-red-500/15 hover:bg-red-500/25 border border-red-500/30 p-2 sm:px-2.5 sm:py-1.5 text-xs text-red-300 cursor-pointer"
                   >
                     <Trash2 className="w-4 h-4 sm:w-3.5 sm:h-3.5 cf-icon-motion cf-icon-tilt" />
-                    <span className="hidden sm:inline">Eliminar definitivo</span>
+                    <span className="hidden sm:inline">{m.dashboard.ctxPermDelete}</span>
                   </button>
                 </>
               )}

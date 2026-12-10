@@ -14,6 +14,7 @@ import {
   SpreadsheetCell,
   SpreadsheetData,
 } from "@/lib/vault/xlsx-parser";
+import { useI18n } from "./SettingsContext";
 
 interface SpreadsheetViewerProps {
   data: Uint8Array;
@@ -86,6 +87,7 @@ export function SpreadsheetViewer({
   fileName,
   onContentReady,
 }: SpreadsheetViewerProps) {
+  const { m, t } = useI18n();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [workbook, setWorkbook] = useState<SpreadsheetData | null>(null);
@@ -120,7 +122,7 @@ export function SpreadsheetViewer({
         setError(
           err instanceof Error
             ? err.message
-            : `No se pudo leer la hoja de cálculo ${fileName}.`
+            : t(m.preview.spreadsheet.errRead, { fileName })
         );
         setLoading(false);
       });
@@ -255,7 +257,7 @@ export function SpreadsheetViewer({
         className="flex flex-col items-center gap-3 rounded-2xl border border-[#23293B] bg-[#10131C]/90 backdrop-blur-xl px-7 py-6 shadow-2xl"
       >
         <div className="w-7 h-7 rounded-full border-2 border-emerald-500 border-t-transparent animate-spin" />
-        <p className="text-sm text-[#CBD5E1]">Cargando hoja de cálculo...</p>
+        <p className="text-sm text-[#CBD5E1]">{m.preview.spreadsheet.loading}</p>
       </div>
     );
   }
@@ -268,10 +270,10 @@ export function SpreadsheetViewer({
       >
         <FileWarning className="w-8 h-8 text-amber-400 mx-auto" />
         <p className="text-sm font-medium text-[#F1F5F9]">
-          No se pudo abrir la hoja de cálculo
+          {m.preview.spreadsheet.errOpenTitle}
         </p>
         <p className="text-xs text-[#94A3B8]">
-          {error ?? "El archivo no contiene hojas válidas."}
+          {error ?? m.preview.spreadsheet.errNoValidSheets}
         </p>
       </div>
     );
@@ -365,7 +367,7 @@ export function SpreadsheetViewer({
         >
           {colCount === 0 ? (
             <div className="h-full flex items-center justify-center text-sm text-slate-500">
-              Esta hoja está vacía.
+              {m.preview.spreadsheet.emptySheet}
             </div>
           ) : (
             <div

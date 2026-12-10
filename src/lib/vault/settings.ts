@@ -13,8 +13,12 @@ export type CommitMessageMode = z.infer<typeof CommitMessageModeSchema>;
 export const ToastFilterModeSchema = z.enum(["all", "important", "errors"]);
 export type ToastFilterMode = z.infer<typeof ToastFilterModeSchema>;
 
+export const LanguagePreferenceSchema = z.enum(["auto", "en", "es"]);
+export type LanguagePreference = z.infer<typeof LanguagePreferenceSchema>;
+
 export const AppSettingsSchema = z.object({
   version: z.literal(1).default(1),
+  language: LanguagePreferenceSchema.default("auto"),
   commitMessages: z
     .object({
       mode: CommitMessageModeSchema.default("minimal"),

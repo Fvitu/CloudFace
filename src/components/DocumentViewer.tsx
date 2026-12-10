@@ -15,6 +15,7 @@ import {
   sanitizeHtmlStrict,
   sanitizeStylesheetText,
 } from "@/lib/vault/sanitize";
+import { useI18n } from "./SettingsContext";
 
 export interface DocumentPrintContent {
   html?: string;
@@ -117,6 +118,7 @@ export function DocumentViewer({
   fileName,
   onContentReady,
 }: DocumentViewerProps) {
+  const { m } = useI18n();
   const stageRef = useRef<HTMLDivElement>(null);
 
   const [loading, setLoading] = useState(true);
@@ -290,20 +292,20 @@ export function DocumentViewer({
 
     const pageW = odtDoc?.pageWidthPx ?? 816;
     const pageH = odtDoc?.pageHeightPx ?? 1056;
-    const m = odtDoc?.marginsPx ?? { top: 72, right: 72, bottom: 72, left: 72 };
+    const margins = odtDoc?.marginsPx ?? { top: 72, right: 72, bottom: 72, left: 72 };
     const headerBlock = odtDoc?.headerHtml
       ? `<div class="cf-doc-prose cf-doc-header">${odtDoc.headerHtml}</div>`
       : "";
     const footerBlock = odtDoc?.footerHtml
       ? `<div class="cf-doc-prose cf-doc-footer">${odtDoc.footerHtml}</div>`
       : "";
-    const bodyContent = odtDoc?.html ?? rtfHtml ?? "<p>(Documento vacío)</p>";
+    const bodyContent = odtDoc?.html ?? rtfHtml ?? m.preview.document.emptyDocHtml;
 
     return buildSandboxedDocumentSrcDoc({
-      cssText: `${PROSE_DOC_CSS}\n.cf-doc-sheet { width:${pageW}px; min-height:${pageH}px; padding:${m.top}px ${m.right}px ${m.bottom}px ${m.left}px; zoom:${effectiveScale.toFixed(3)}; }`,
+      cssText: `${PROSE_DOC_CSS}\n.cf-doc-sheet { width:${pageW}px; min-height:${pageH}px; padding:${margins.top}px ${margins.right}px ${margins.bottom}px ${margins.left}px; zoom:${effectiveScale.toFixed(3)}; }`,
       bodyHtml: `<div class="cf-paper-bg"><div class="cf-doc-sheet"><div>${headerBlock}<div class="cf-doc-prose">${bodyContent}</div></div>${footerBlock}</div></div>`,
     });
-  }, [loading, error, kind, docxPayload, odtDoc, rtfHtml, effectiveScale]);
+  }, [loading, error, kind, docxPayload, odtDoc, rtfHtml, effectiveScale, m.preview.document.emptyDocHtml]);
 
   if (error) {
     return (
@@ -338,7 +340,7 @@ export function DocumentViewer({
           </span>
           {pageCount > 0 && (
             <span className="rounded-md bg-[#151926] border border-[#23293B] px-2 py-0.5 font-mono text-[11px] text-[#CBD5E1]">
-              {pageCount} {pageCount === 1 ? "página" : "páginas"}
+              {pageCount} {pageCount === 1 ? m.preview.document.pageSingular : m.preview.document.pagePlural}
             </span>
           )}
         </div>
@@ -383,7 +385,7 @@ export function DocumentViewer({
             }`}
           >
             <Maximize2 className="w-3 h-3" />
-            <span>Ajustar</span>
+            <span>{m.preview.document.fitBtn}</span>
           </button>
         </div>
       </div>

@@ -5,7 +5,7 @@ import dynamic from "next/dynamic";
 import { MotionConfig, motion } from "motion/react";
 import { Cloud } from "lucide-react";
 import { HfSessionInfo, VaultManifest, VaultMeta } from "@/lib/vault/types";
-import { SettingsProvider } from "./SettingsContext";
+import { SettingsProvider, useI18n } from "./SettingsContext";
 import { SonnerToaster } from "./SonnerToaster";
 import { VaultSetupScreen } from "./VaultSetupScreen";
 
@@ -34,6 +34,7 @@ type AppState =
     };
 
 function CloudFaceShell() {
+  const { m } = useI18n();
   const [state, setState] = useState<AppState>({ status: "booting" });
   const unlockedVaultsRef = useRef<Map<string, UnlockedVaultRecord>>(new Map());
   const [unlockedRepoIds, setUnlockedRepoIds] = useState<string[]>([]);
@@ -329,7 +330,7 @@ function CloudFaceShell() {
             <span className="absolute inset-0 rounded-2xl ring-2 ring-blue-500/30 animate-pulse" />
           </div>
           <p className="text-xs font-medium text-[#94A3B8]">
-            Iniciando CloudFace...
+            {m.app.booting}
           </p>
         </motion.div>
       </div>

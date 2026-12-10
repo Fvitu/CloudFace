@@ -16,6 +16,7 @@ import {
 } from "@/lib/vault/document-preview";
 import { formatBytes } from "@/lib/vault/formatters";
 import { toast } from "@/lib/toast";
+import { useI18n } from "./SettingsContext";
 
 interface ArchiveViewerProps {
   data: Uint8Array;
@@ -23,6 +24,7 @@ interface ArchiveViewerProps {
 }
 
 export function ArchiveViewer({ data, fileName }: ArchiveViewerProps) {
+  const { m, t } = useI18n();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [entries, setEntries] = useState<ZipEntryInfo[]>([]);
@@ -92,11 +94,11 @@ export function ArchiveViewer({ data, fileName }: ArchiveViewerProps) {
       a.remove();
       URL.revokeObjectURL(url);
     } catch (err: unknown) {
-      toast.error("Error al extraer archivo", {
+      toast.error(m.preview.archive.errExtractTitle, {
         description:
           err instanceof Error
             ? err.message
-            : "No se pudo extraer el elemento del comprimido.",
+            : m.preview.archive.errExtractDesc,
       });
     } finally {
       setExtractingPath(null);
@@ -110,7 +112,7 @@ export function ArchiveViewer({ data, fileName }: ArchiveViewerProps) {
         className="flex flex-col items-center gap-3 rounded-2xl border border-[#23293B] bg-[#10131C]/90 backdrop-blur-xl px-7 py-6 shadow-2xl"
       >
         <div className="w-7 h-7 rounded-full border-2 border-amber-500 border-t-transparent animate-spin" />
-        <p className="text-sm text-[#CBD5E1]">Leyendo contenido del archivo...</p>
+        <p className="text-sm text-[#CBD5E1]">{m.preview.archive.readingArchive}</p>
       </div>
     );
   }
@@ -194,7 +196,7 @@ export function ArchiveViewer({ data, fileName }: ArchiveViewerProps) {
                         className="cf-press cf-btn inline-flex items-center gap-1 rounded-lg border border-[#23293B] bg-[#151926] hover:bg-[#1C2233] px-2 py-1 text-[11px] text-[#CBD5E1] hover:text-white cursor-pointer"
                       >
                         <Download className="w-3 h-3" />
-                        <span className="hidden sm:inline">Extraer</span>
+                        <span className="hidden sm:inline">{m.preview.archive.extractBtn}</span>
                       </button>
                     </>
                   )}
@@ -208,7 +210,9 @@ export function ArchiveViewer({ data, fileName }: ArchiveViewerProps) {
                   onClick={() => setVisibleLimit((n) => n + 250)}
                   className="cf-press cf-btn rounded-lg border border-[#23293B] bg-[#151926] hover:bg-[#1C2233] px-3 py-1.5 text-xs text-[#CBD5E1] cursor-pointer"
                 >
-                  Mostrar más ({filtered.length - visibleLimit} restantes)
+                  {t(m.preview.archive.showMore, {
+                    count: filtered.length - visibleLimit,
+                  })}
                 </button>
               </div>
             )}

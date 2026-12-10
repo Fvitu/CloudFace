@@ -24,6 +24,7 @@ import {
 import { isMultipartFile, VaultFile } from "@/lib/vault/types";
 import { FileIcon } from "./FileIcon";
 import type { OfficeThumbKind } from "./OfficeFirstPageThumbnail";
+import { useI18n } from "./SettingsContext";
 import { StarButton } from "./StarButton";
 
 const OfficeFirstPageThumbnail = dynamic(
@@ -179,6 +180,7 @@ export function FilePreviewThumbnailCard({
   onDragPointerDown,
   isDragging = false,
 }: FilePreviewThumbnailCardProps) {
+  const { m } = useI18n();
   const selKey = `file:${file.id}`;
   const cardRef = useRef<HTMLDivElement | null>(null);
   const category = getFileCategory(file.extension, file.mimeType);
@@ -348,7 +350,7 @@ export function FilePreviewThumbnailCard({
           ) : cached && category === "code" && cached.textSnippet !== undefined ? (
             <div className="w-full h-full p-3 bg-[#0B0E15] overflow-hidden flex flex-col justify-between">
               <pre className="font-mono text-[10px] leading-[1.45] text-[#94A3B8] whitespace-pre-wrap break-all overflow-hidden line-clamp-6 transition-transform duration-300 ease-[cubic-bezier(0.23,1,0.32,1)] group-hover:scale-[1.04]">
-                {cached.textSnippet || "(Archivo vacío)"}
+                {cached.textSnippet || m.preview.emptyFileSnippet}
               </pre>
             </div>
           ) : category === "audio" ? (

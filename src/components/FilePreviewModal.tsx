@@ -37,6 +37,7 @@ import { downloadFileStreaming } from "@/lib/vault/streaming-download";
 import { isMultipartFile, VaultFile } from "@/lib/vault/types";
 import { AccessibleDialog } from "./AccessibleDialog";
 import { FileIcon } from "./FileIcon";
+import { useI18n } from "./SettingsContext";
 import { toast } from "@/lib/toast";
 
 const ArchiveViewer = dynamic(
@@ -120,6 +121,7 @@ function FilePreviewSession({
   onFileUpdated,
   onSavingChange,
 }: FilePreviewSessionProps) {
+  const { m } = useI18n();
   const category = getFileCategory(file.extension, file.mimeType);
   const previewKind = getPreviewKind(file.extension, file.mimeType);
   const editable = isTextEditable(file.extension, file.mimeType);
@@ -210,7 +212,7 @@ function FilePreviewSession({
           setError(
             err instanceof Error
               ? err.message
-              : "Error al descifrar el archivo."
+              : m.preview.errDecryptFile
           );
           setLoading(false);
         }
@@ -339,7 +341,7 @@ function FilePreviewSession({
       });
       if (!uploadRes.ok) {
         const data = await uploadRes.json().catch(() => ({}));
-        throw new Error(data.error ?? "Error al subir el archivo actualizado.");
+        throw new Error(data.error ?? m.preview.errUploadUpdated);
       }
 
       const updatedFile: VaultFile = {
@@ -355,13 +357,13 @@ function FilePreviewSession({
       await onFileUpdated(updatedFile, file.blobId);
       setOriginalText(textContent);
       setPlainBytes(encoded);
-      toast.success("Archivo guardado y re-cifrado", {
-        description: `${file.name} se actualizó en Hugging Face.`,
+      toast.success(m.preview.toastSavedTitle, {
+        description: file.name,
       });
     } catch (err: unknown) {
-      toast.error("Error al guardar", {
+      toast.error(m.preview.toastSaveErrorTitle, {
         description:
-          err instanceof Error ? err.message : "No se pudo guardar el cambio.",
+          err instanceof Error ? err.message : m.preview.errSaveChange,
       });
     } finally {
       setSaving(false);
@@ -383,8 +385,8 @@ function FilePreviewSession({
           <button
             type="button"
             onClick={onClose}
-            aria-label="Cerrar vista previa"
-            title="Cerrar (Esc)"
+            aria-label={m.preview.closePreviewAria}
+            title={m.preview.closeEscTitle}
             className="cf-press cf-btn rounded-lg p-1.5 text-[#CBD5E1] hover:text-white hover:bg-[#1C2233] cursor-pointer shrink-0"
           >
             <X className="w-4 h-4 cf-icon-motion cf-icon-pop" />
@@ -436,7 +438,7 @@ function FilePreviewSession({
               className="cf-press cf-btn inline-flex items-center gap-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 disabled:opacity-40 px-3 py-1.5 text-xs font-medium text-white cursor-pointer"
             >
               <Save className="w-3.5 h-3.5 cf-icon-motion cf-icon-pop" />
-              <span>{saving ? "Cifrando..." : "Guardar"}</span>
+              <span>{saving ? m.preview.encryptingBtn : m.preview.saveBtn}</span>
             </button>
           )}
           {plainBytes && (
@@ -447,23 +449,23 @@ function FilePreviewSession({
                 <button
                   type="button"
                   onClick={handlePrint}
-                  title="Imprimir documento"
-                  aria-label="Imprimir"
+                  title={m.preview.printDocTitle}
+                  aria-label={m.preview.printLabel}
                   className="cf-press cf-btn inline-flex items-center gap-1.5 rounded-lg border border-[#23293B] bg-[#151926] hover:bg-[#1C2233] px-2.5 sm:px-3 py-1.5 text-xs font-medium text-[#F1F5F9] cursor-pointer"
                 >
                   <Printer className="w-3.5 h-3.5" />
-                  <span className="hidden md:inline">Imprimir</span>
+                  <span className="hidden md:inline">{m.preview.printLabel}</span>
                 </button>
               )}
               <button
                 type="button"
                 onClick={handleDownload}
-                title="Descargar archivo descifrado"
-                aria-label="Descargar"
+                title={m.preview.downloadDecryptedTitle}
+                aria-label={m.preview.downloadLabel}
                 className="cf-press cf-btn inline-flex items-center gap-1.5 rounded-lg border border-[#23293B] bg-[#151926] hover:bg-[#1C2233] px-2.5 sm:px-3 py-1.5 text-xs font-medium text-[#F1F5F9] cursor-pointer"
               >
                 <Download className="w-3.5 h-3.5 cf-icon-motion cf-icon-down" />
-                <span className="hidden md:inline">Descargar</span>
+                <span className="hidden md:inline">{m.preview.downloadLabel}</span>
               </button>
               <button
                 type="button"
@@ -480,10 +482,10 @@ function FilePreviewSession({
             type="button"
             onClick={onToggleFullscreen}
             title={
-              isFullscreen ? "Salir de pantalla completa" : "Pantalla completa"
+              isFullscreen ? m.preview.exitFullscreen : m.preview.fullscreen
             }
             aria-label={
-              isFullscreen ? "Salir de pantalla completa" : "Pantalla completa"
+              isFullscreen ? m.preview.exitFullscreen : m.preview.fullscreen
             }
             className="cf-press cf-btn rounded-lg border border-[#23293B] bg-[#151926] hover:bg-[#1C2233] p-1.5 text-[#CBD5E1] hover:text-[#F1F5F9] cursor-pointer"
           >
@@ -508,8 +510,8 @@ function FilePreviewSession({
               e.stopPropagation();
               onPrev();
             }}
-            aria-label="Archivo anterior"
-            title="Archivo anterior (←)"
+            aria-label={m.preview.prevFile}
+            title={m.preview.prevFileTitle}
             className={`cf-press cf-btn absolute top-1/2 -translate-y-1/2 z-30 w-11 h-11 rounded-full border border-[#23293B] bg-[#10131C]/85 hover:bg-[#1C2233] hover:border-[#334155] backdrop-blur-xl flex items-center justify-center text-[#CBD5E1] hover:text-white shadow-2xl cursor-pointer transition-[left] duration-200 ${
               shiftLeftArrowForPdfSidebar
                 ? "left-3 md:left-[12.25rem]"
@@ -527,8 +529,8 @@ function FilePreviewSession({
               e.stopPropagation();
               onNext();
             }}
-            aria-label="Archivo siguiente"
-            title="Archivo siguiente (→)"
+            aria-label={m.preview.nextFile}
+            title={m.preview.nextFileTitle}
             className="cf-press cf-btn absolute right-3 sm:right-5 top-1/2 -translate-y-1/2 z-30 w-11 h-11 rounded-full border border-[#23293B] bg-[#10131C]/85 hover:bg-[#1C2233] hover:border-[#334155] backdrop-blur-xl flex items-center justify-center text-[#CBD5E1] hover:text-white shadow-2xl cursor-pointer"
           >
             <ChevronRight className="w-5 h-5 cf-icon-motion cf-icon-right" />
@@ -602,11 +604,11 @@ function FilePreviewSession({
                         ) {
                           return;
                         }
-                        toast.error("Error al descargar", {
+                        toast.error(m.preview.errDownloadTitle, {
                           description:
                             err instanceof Error
                               ? err.message
-                              : "No se pudo completar la descarga en streaming.",
+                              : m.preview.errStreamDownload,
                         });
                       } finally {
                         setStreamingDownloadPct(null);
@@ -615,7 +617,7 @@ function FilePreviewSession({
                     className="cf-press cf-btn inline-flex items-center gap-2 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-50 px-4 py-2 text-xs font-medium text-white cursor-pointer"
                   >
                     <Download className="w-4 h-4" />
-                    <span>Descargar archivo en streaming</span>
+                    <span>{m.preview.streamDownloadBtn}</span>
                   </button>
                   <button
                     type="button"
@@ -780,7 +782,7 @@ function FilePreviewSession({
                   className="cf-press cf-btn inline-flex items-center gap-2 rounded-xl bg-blue-600 hover:bg-blue-500 px-4 py-2 text-sm font-medium text-white cursor-pointer"
                 >
                   <Download className="w-4 h-4 cf-icon-motion cf-icon-down" />
-                  <span>Descargar archivo descifrado</span>
+                  <span>{m.preview.downloadDecryptedBtn}</span>
                 </button>
               </div>
             )}

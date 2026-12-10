@@ -21,6 +21,7 @@ import {
   printTextDocument,
 } from "@/lib/vault/print";
 import { FileIcon } from "./FileIcon";
+import { SettingsProvider, useI18n } from "./SettingsContext";
 
 const ArchiveViewer = dynamic(
   () => import("./ArchiveViewer").then((m) => m.ArchiveViewer),
@@ -60,8 +61,9 @@ function getExtensionFromName(fileName: string): string {
   return dotIdx > 0 ? fileName.slice(dotIdx) : "";
 }
 
-export function PreviewTabClient() {
-  const [fileName, setFileName] = useState<string>("Archivo");
+function PreviewTabInner() {
+  const { m } = useI18n();
+  const [fileName, setFileName] = useState<string>(m.preview.defaultFileName);
   const [mimeType, setMimeType] = useState<string>("application/octet-stream");
   const [bytes, setBytes] = useState<Uint8Array | null>(null);
   const [blobUrl, setBlobUrl] = useState<string | null>(null);
@@ -105,8 +107,8 @@ export function PreviewTabClient() {
         if (!res.ok) {
           throw new Error(
             res.status === 404
-              ? "La vista previa expiró o no está disponible. Volvé a abrir el archivo desde CloudFace."
-              : "No se pudo cargar el archivo descifrado."
+              ? m.preview.errLoadPreview
+              : m.preview.errLoadDecrypted
           );
         }
 
@@ -136,7 +138,7 @@ export function PreviewTabClient() {
           setError(
             err instanceof Error
               ? err.message
-              : "Error al cargar la vista previa."
+              : m.preview.errLoadPreview
           );
           setLoading(false);
         }
@@ -248,7 +250,7 @@ export function PreviewTabClient() {
             </h1>
             <p className="text-[11px] text-[#94A3B8] flex items-center gap-1">
               <ShieldCheck className="w-3 h-3 text-emerald-400 shrink-0" />
-              <span>Descifrado localmente en memoria</span>
+              <span>{m.preview.decryptedLocallyBanner}</span>
             </p>
           </div>
         </div>
@@ -259,23 +261,23 @@ export function PreviewTabClient() {
               <button
                 type="button"
                 onClick={handlePrint}
-                title={`Imprimir ${fileName}`}
-                aria-label="Imprimir"
+                title={`${m.preview.printLabel} ${fileName}`}
+                aria-label={m.preview.printLabel}
                 className="cf-press cf-btn inline-flex items-center gap-1.5 rounded-lg border border-[#23293B] bg-[#151926] hover:bg-[#1C2233] px-3 py-1.5 text-xs font-medium text-[#F1F5F9] cursor-pointer"
               >
                 <Printer className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">Imprimir</span>
+                <span className="hidden sm:inline">{m.preview.printLabel}</span>
               </button>
             )}
             <button
               type="button"
               onClick={handleDownload}
-              title={`Descargar ${fileName}`}
-              aria-label="Descargar"
+              title={`${m.preview.downloadLabel} ${fileName}`}
+              aria-label={m.preview.downloadLabel}
               className="cf-press cf-btn inline-flex items-center gap-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 px-3 py-1.5 text-xs font-medium text-white cursor-pointer"
             >
               <Download className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Descargar</span>
+              <span className="hidden sm:inline">{m.preview.downloadLabel}</span>
             </button>
           </div>
         )}
@@ -285,7 +287,7 @@ export function PreviewTabClient() {
         {loading && (
           <div className="flex flex-col items-center gap-3 text-[#94A3B8]">
             <Loader2 className="w-6 h-6 animate-spin text-blue-400" />
-            <p className="text-sm">Cargando archivo...</p>
+            <p className="text-sm">{m.preview.loadingFile}</p>
           </div>
         )}
 
@@ -372,7 +374,7 @@ export function PreviewTabClient() {
                   className="cf-press cf-btn inline-flex items-center gap-2 rounded-xl bg-blue-600 hover:bg-blue-500 px-4 py-2 text-sm font-medium text-white cursor-pointer"
                 >
                   <Download className="w-4 h-4 cf-icon-motion cf-icon-down" />
-                  <span>Descargar archivo descifrado</span>
+                  <span>{m.preview.downloadDecryptedBtn}</span>
                 </button>
               </div>
             )}
@@ -380,5 +382,13 @@ export function PreviewTabClient() {
         )}
       </main>
     </div>
+  );
+}
+
+export function PreviewTabClient() {
+  return (
+    <SettingsProvider>
+      <PreviewTabInner />
+    </SettingsProvider>
   );
 }

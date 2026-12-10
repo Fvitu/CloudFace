@@ -1,3 +1,10 @@
+import {
+  getActiveLocale,
+  getMessages,
+  tFormat,
+  type SupportedLocale,
+} from "./i18n";
+
 export type FriendlyErrorCode =
   | "RATE_LIMIT_COMMITS"
   | "RATE_LIMIT"
@@ -18,16 +25,38 @@ export interface FriendlyErrorResult {
   code: FriendlyErrorCode;
 }
 
-const DEFAULT_FALLBACK = "Ocurrió un error inesperado. Intentá de nuevo.";
+function formatCommitRateLimitMessage(
+  rawMessage: string,
+  locale: SupportedLocale
+): string {
+  const m = getMessages(locale).errors;
+  const limitMatch = rawMessage.match(/\((\d+)\s+per\s+hour\)/i);
+  const retryMatch = rawMessage.match(
+    /in\s+(?:about\s+)?(\d+)\s+(hours?|minutes?|seconds?)/i
+  );
 
-const UNIT_TRANSLATIONS: Record<string, [string, string]> = {
-  hour: ["hora", "horas"],
-  hours: ["hora", "horas"],
-  minute: ["minuto", "minutos"],
-  minutes: ["minuto", "minutos"],
-  second: ["segundo", "segundos"],
-  seconds: ["segundo", "segundos"],
-};
+  const limitSuffix = limitMatch?.[1] ? ` (${limitMatch[1]}/h)` : "";
+
+  if (retryMatch?.[1] && retryMatch?.[2]) {
+    const amount = Number(retryMatch[1]);
+    const unitKey = retryMatch[2].toLowerCase();
+    let unitLabel = unitKey;
+    if (unitKey.startsWith("hour")) {
+      unitLabel = amount === 1 ? m.units.hourSingular : m.units.hourPlural;
+    } else if (unitKey.startsWith("minute")) {
+      unitLabel = amount === 1 ? m.units.minuteSingular : m.units.minutePlural;
+    } else if (unitKey.startsWith("second")) {
+      unitLabel = amount === 1 ? m.units.secondSingular : m.units.secondPlural;
+    }
+    return tFormat(m.rateLimitCommitsWithRetry, {
+      limitSuffix,
+      amount,
+      unit: unitLabel,
+    });
+  }
+
+  return tFormat(m.rateLimitCommits, { limitSuffix });
+}
 
 function extractStatusCode(err: unknown): number | undefined {
   if (!err || typeof err !== "object") return undefined;
@@ -43,25 +72,6 @@ function extractStatusCode(err: unknown): number | undefined {
     return candidate;
   }
   return undefined;
-}
-
-function formatCommitRateLimitMessage(rawMessage: string): string {
-  const limitMatch = rawMessage.match(/\((\d+)\s+per\s+hour\)/i);
-  const retryMatch = rawMessage.match(
-    /in\s+(?:about\s+)?(\d+)\s+(hours?|minutes?|seconds?)/i
-  );
-
-  const limitSuffix = limitMatch?.[1] ? ` (${limitMatch[1]}/h)` : "";
-
-  if (retryMatch?.[1] && retryMatch?.[2]) {
-    const amount = Number(retryMatch[1]);
-    const unitKey = retryMatch[2].toLowerCase();
-    const [singular, plural] = UNIT_TRANSLATIONS[unitKey] ?? [unitKey, unitKey];
-    const unitLabel = amount === 1 ? singular : plural;
-    return `Alcanzaste el límite de commits por hora en Hugging Face${limitSuffix}. Podés volver a intentarlo en aproximadamente ${amount} ${unitLabel}.`;
-  }
-
-  return `Alcanzaste el límite de commits por hora en Hugging Face${limitSuffix}. Esperá un momento antes de volver a intentarlo.`;
 }
 
 function stripTechnicalSuffixes(message: string): string {
@@ -101,8 +111,11 @@ function looksLikeTechnicalOrRawEnglish(message: string): boolean {
  */
 export function classifyError(
   err: unknown,
-  fallback = DEFAULT_FALLBACK
+  fallback?: string,
+  locale: SupportedLocale = getActiveLocale()
 ): FriendlyErrorResult {
+  const m = getMessages(locale).errors;
+  const resolvedFallback = fallback ?? m.defaultFallback;
   const errorName = err instanceof Error ? err.name : "";
   const rawMessage =
     err instanceof Error
@@ -118,7 +131,7 @@ export function classifyError(
     )
   ) {
     return {
-      message: formatCommitRateLimitMessage(rawMessage),
+      message: formatCommitRateLimitMessage(rawMessage, locale),
       status: 429,
       code: "RATE_LIMIT_COMMITS",
     };
@@ -129,8 +142,7 @@ export function classifyError(
     /\b429\b|too many requests|rate limit/i.test(rawMessage)
   ) {
     return {
-      message:
-        "Demasiadas solicitudes a Hugging Face en poco tiempo. Esperá unos minutos e intentá de nuevo.",
+      message: m.rateLimitGeneral,
       status: 429,
       code: "RATE_LIMIT",
     };
@@ -143,8 +155,7 @@ export function classifyError(
     )
   ) {
     return {
-      message:
-        "No se pudo descifrar el contenido. Verificá tu contraseña maestra o que el archivo no esté dañado.",
+      message: m.cryptoError,
       status: 400,
       code: "CRYPTO",
     };
@@ -157,8 +168,7 @@ export function classifyError(
     )
   ) {
     return {
-      message:
-        "Tu token de Hugging Face es inválido o expiró. Volvé a conectar tu cuenta.",
+      message: m.unauthorized,
       status: 401,
       code: "UNAUTHORIZED",
     };
@@ -171,8 +181,7 @@ export function classifyError(
     )
   ) {
     return {
-      message:
-        "Tu token de Hugging Face no tiene permisos suficientes para esta acción. Verificá que tenga permisos de escritura (Write).",
+      message: m.forbidden,
       status: 403,
       code: "FORBIDDEN",
     };
@@ -183,8 +192,7 @@ export function classifyError(
     /\b404\b|not found|entry not found|repository not found/i.test(rawMessage)
   ) {
     return {
-      message:
-        "No se encontró el archivo o repositorio solicitado en Hugging Face.",
+      message: m.notFound,
       status: 404,
       code: "NOT_FOUND",
     };
@@ -195,7 +203,7 @@ export function classifyError(
     /\b409\b|already exists|\bconflict\b/i.test(rawMessage)
   ) {
     return {
-      message: "Ya existe un repositorio o archivo con ese nombre.",
+      message: m.conflict,
       status: 409,
       code: "CONFLICT",
     };
@@ -208,8 +216,7 @@ export function classifyError(
     )
   ) {
     return {
-      message:
-        "El archivo supera el tamaño máximo permitido o el límite de almacenamiento disponible.",
+      message: m.payloadTooLarge,
       status: 413,
       code: "PAYLOAD_TOO_LARGE",
     };
@@ -220,8 +227,7 @@ export function classifyError(
     /quotaexceedederror/i.test(rawMessage)
   ) {
     return {
-      message:
-        "No hay suficiente espacio disponible en el navegador para completar esta operación.",
+      message: m.quotaExceeded,
       status: 507,
       code: "QUOTA_EXCEEDED",
     };
@@ -238,8 +244,7 @@ export function classifyError(
     )
   ) {
     return {
-      message:
-        "El servidor tardó demasiado en responder o no está disponible temporalmente. Intentá de nuevo en unos instantes.",
+      message: m.timeout,
       status: statusCode && statusCode >= 500 ? statusCode : 504,
       code: "TIMEOUT",
     };
@@ -251,8 +256,7 @@ export function classifyError(
     )
   ) {
     return {
-      message:
-        "Error de conexión. Verificá tu conexión a internet e intentá de nuevo.",
+      message: m.network,
       status: 503,
       code: "NETWORK",
     };
@@ -261,7 +265,7 @@ export function classifyError(
   const cleaned = stripTechnicalSuffixes(rawMessage);
   if (!cleaned || looksLikeTechnicalOrRawEnglish(cleaned)) {
     return {
-      message: fallback,
+      message: resolvedFallback,
       status: statusCode ?? 500,
       code: "INTERNAL",
     };
@@ -275,11 +279,12 @@ export function classifyError(
 }
 
 /**
- * Returns a clean, user-friendly Spanish error message for UI/toast display.
+ * Returns a clean, user-friendly error message for UI/toast display.
  */
 export function getFriendlyErrorMessage(
   err: unknown,
-  fallback = DEFAULT_FALLBACK
+  fallback?: string,
+  locale: SupportedLocale = getActiveLocale()
 ): string {
-  return classifyError(err, fallback).message;
+  return classifyError(err, fallback, locale).message;
 }

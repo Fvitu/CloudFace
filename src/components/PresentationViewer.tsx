@@ -18,6 +18,7 @@ import {
   PptxSlide,
 } from "@/lib/vault/pptx-parser";
 import { sanitizeFontFamily } from "@/lib/vault/sanitize";
+import { useI18n } from "./SettingsContext";
 
 interface PresentationViewerProps {
   data: Uint8Array;
@@ -906,6 +907,7 @@ export function PresentationViewer({
   fileName,
   onContentReady,
 }: PresentationViewerProps) {
+  const { m, t } = useI18n();
   const stageRef = useRef<HTMLDivElement>(null);
   const slideRefs = useRef<Array<HTMLDivElement | null>>([]);
   const [loading, setLoading] = useState(true);
@@ -947,7 +949,7 @@ export function PresentationViewer({
         setError(
           err instanceof Error
             ? err.message
-            : `No se pudo abrir la presentación ${fileName}.`
+            : t(m.preview.presentation.errOpen, { fileName })
         );
         setLoading(false);
       });
@@ -970,9 +972,9 @@ export function PresentationViewer({
           .map((t) => `<p>${escapeHtml(t)}</p>`)
           .join("");
         return `<section style="border:1px solid #cbd5e1;padding:18px 22px;margin-bottom:18px;border-radius:8px;page-break-inside:avoid;">
-          <h3 style="margin:0 0 8px;color:#ea580c;font-size:13px;">Diapositiva ${s.number}</h3>
-          ${textBlocks || "<p style='color:#64748b'>(Sin texto)</p>"}
-          ${s.notes ? `<p style="margin-top:10px;font-size:11px;color:#475569;border-top:1px solid #e2e8f0;padding-top:6px;"><strong>Notas:</strong> ${escapeHtml(s.notes)}</p>` : ""}
+          <h3 style="margin:0 0 8px;color:#ea580c;font-size:13px;">${escapeHtml(t(m.preview.presentation.slideHeading, { num: s.number }))}</h3>
+          ${textBlocks || "<p style='color:#64748b'>—</p>"}
+          ${s.notes ? `<p style="margin-top:10px;font-size:11px;color:#475569;border-top:1px solid #e2e8f0;padding-top:6px;"><strong>${escapeHtml(m.preview.presentation.notesLabel)}</strong> ${escapeHtml(s.notes)}</p>` : ""}
         </section>`;
       })
       .join("\n");
@@ -1060,7 +1062,7 @@ export function PresentationViewer({
         className="flex flex-col items-center gap-3 rounded-2xl border border-[#23293B] bg-[#10131C]/90 backdrop-blur-xl px-7 py-6 shadow-2xl"
       >
         <div className="w-7 h-7 rounded-full border-2 border-orange-500 border-t-transparent animate-spin" />
-        <p className="text-sm text-[#CBD5E1]">Renderizando diapositivas...</p>
+        <p className="text-sm text-[#CBD5E1]">{m.preview.presentation.renderingSlides}</p>
       </div>
     );
   }
@@ -1073,7 +1075,7 @@ export function PresentationViewer({
       >
         <FileWarning className="w-8 h-8 text-amber-400 mx-auto" />
         <p className="text-sm font-medium text-[#F1F5F9]">
-          No se pudo leer la presentación
+          {m.preview.presentation.errReadTitle}
         </p>
         <p className="text-xs text-[#94A3B8]">
           {error ?? "No se encontraron diapositivas."}
@@ -1113,14 +1115,14 @@ export function PresentationViewer({
               }`}
             >
               <StickyNote className="w-3.5 h-3.5" />
-              <span>Notas</span>
+              <span>{m.preview.presentation.notesBtn}</span>
             </button>
           )}
           <button
             type="button"
             disabled={currentIdx === 0}
             onClick={() => scrollToSlide(Math.max(0, currentIdx - 1))}
-            aria-label="Diapositiva anterior"
+            aria-label={m.preview.presentation.prevSlide}
             className="cf-press cf-btn rounded-lg border border-[#23293B] bg-[#151926] hover:bg-[#1C2233] disabled:opacity-40 p-1.5 text-[#CBD5E1] cursor-pointer"
           >
             <ChevronLeft className="w-4 h-4" />
@@ -1131,7 +1133,7 @@ export function PresentationViewer({
             onClick={() =>
               scrollToSlide(Math.min(slides.length - 1, currentIdx + 1))
             }
-            aria-label="Diapositiva siguiente"
+            aria-label={m.preview.presentation.nextSlide}
             className="cf-press cf-btn rounded-lg border border-[#23293B] bg-[#151926] hover:bg-[#1C2233] disabled:opacity-40 p-1.5 text-[#CBD5E1] cursor-pointer"
           >
             <ChevronRight className="w-4 h-4" />

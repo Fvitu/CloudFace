@@ -2,6 +2,7 @@
 
 import { toast as sonnerToast, type ExternalToast } from "sonner";
 import { getFriendlyErrorMessage } from "./errors";
+import { getMessages } from "./i18n";
 import type { ToastFilterMode } from "./vault/settings";
 
 let activeToastMode: ToastFilterMode = "all";
@@ -29,7 +30,7 @@ export const toast = {
             ...data,
             description: getFriendlyErrorMessage(
               data.description,
-              "Ocurrió un error inesperado. Intentá de nuevo."
+              getMessages().errors.defaultFallback
             ),
           }
         : data;

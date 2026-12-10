@@ -20,6 +20,7 @@ import {
 } from "@/lib/vault/media-preferences";
 import { CustomSlider, SkipSecondsIcon } from "./CustomControls";
 import { FileIcon } from "./FileIcon";
+import { useI18n } from "./SettingsContext";
 
 interface AudioPlayerProps {
   src: string;
@@ -38,6 +39,7 @@ export function AudioPlayer({
   mimeType,
   fileSize,
 }: AudioPlayerProps) {
+  const { m } = useI18n();
   const containerRef = useRef<HTMLDivElement>(null);
   const audioRef = useRef<HTMLAudioElement>(null);
   const progressRef = useRef<HTMLDivElement>(null);
@@ -485,9 +487,7 @@ export function AudioPlayer({
           }
         }}
         onError={() =>
-          setMediaError(
-            "No se pudo reproducir este formato de audio en el navegador."
-          )
+          setMediaError(m.preview.audio.errPlay)
         }
       />
 
@@ -616,8 +616,8 @@ export function AudioPlayer({
             <button
               type="button"
               onClick={toggleLoop}
-              aria-label={isLooping ? "Desactivar repetición" : "Repetir audio"}
-              title={isLooping ? "Repetición activada" : "Repetir audio"}
+              aria-label={isLooping ? m.preview.audio.disableLoop : m.preview.audio.repeatAudio}
+              title={isLooping ? m.preview.audio.loopEnabled : m.preview.audio.repeatAudio}
               className={`cf-press cf-btn justify-self-start rounded-xl border p-2 cursor-pointer ${
                 isLooping
                   ? "bg-blue-500/20 text-blue-300 border-blue-500/40"
@@ -641,8 +641,8 @@ export function AudioPlayer({
               <button
                 type="button"
                 onClick={togglePlay}
-                aria-label={isPlaying ? "Pausar (Espacio)" : "Reproducir (Espacio)"}
-                title={isPlaying ? "Pausar (Espacio)" : "Reproducir (Espacio)"}
+                aria-label={isPlaying ? m.preview.audio.pauseSpace : m.preview.audio.playSpace}
+                title={isPlaying ? m.preview.audio.pauseSpace : m.preview.audio.playSpace}
                 className="cf-press w-12 h-12 rounded-full bg-blue-600 hover:bg-blue-500 text-white flex items-center justify-center shadow-[0_8px_24px_rgba(37,99,235,0.38)] cursor-pointer"
               >
                 {isPlaying ? (
@@ -668,8 +668,8 @@ export function AudioPlayer({
               <button
                 type="button"
                 onClick={() => setSpeedMenuOpen((prev) => !prev)}
-                aria-label="Velocidad de reproducción"
-                title="Velocidad de reproducción"
+                aria-label={m.preview.audio.playbackSpeed}
+                title={m.preview.audio.playbackSpeed}
                 className={`cf-press cf-btn min-w-[3.25rem] rounded-xl border px-2.5 py-1.5 text-center font-mono text-xs font-medium cursor-pointer ${
                   playbackRate !== 1
                     ? "bg-blue-500/20 text-blue-300 border-blue-500/40"
@@ -705,8 +705,8 @@ export function AudioPlayer({
             <button
               type="button"
               onClick={toggleMute}
-              aria-label={isMuted || volume === 0 ? "Activar sonido (M)" : "Silenciar (M)"}
-              title={isMuted || volume === 0 ? "Activar sonido (M)" : "Silenciar (M)"}
+              aria-label={isMuted || volume === 0 ? m.preview.audio.unmuteM : m.preview.audio.muteM}
+              title={isMuted || volume === 0 ? m.preview.audio.unmuteM : m.preview.audio.muteM}
               className="cf-press cf-btn rounded-lg p-1.5 text-[#94A3B8] hover:text-white hover:bg-[#1C2233] cursor-pointer"
             >
               <VolumeIcon className="w-4 h-4" />

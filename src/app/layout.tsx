@@ -15,9 +15,9 @@ const jetbrainsMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "CloudFace — Bóveda en la Nube Zero-Knowledge",
+  title: "CloudFace — Zero-Knowledge Cloud Vault",
   description:
-    "Almacenamiento personal en la nube con cifrado de extremo a extremo AES-256-GCM en tu propio repositorio privado de Hugging Face.",
+    "Personal cloud storage with AES-256-GCM end-to-end encryption in your own private Hugging Face repository.",
   other: {
     "darkreader-lock": "",
   },
@@ -37,7 +37,8 @@ export default function RootLayout({
 }>) {
   return (
     <html
-      lang="es"
+      lang="en"
+      suppressHydrationWarning
       className={`${inter.variable} ${jetbrainsMono.variable} dark antialiased`}
     >
       <body className="min-h-dvh bg-[#090B10] text-[#F1F5F9] font-sans selection:bg-blue-500/30 selection:text-blue-100">
