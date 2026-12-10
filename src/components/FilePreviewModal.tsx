@@ -80,6 +80,7 @@ interface FilePreviewModalProps {
   onSelectFile: (file: VaultFile) => void;
   onClose: () => void;
   onFileUpdated: (updatedFile: VaultFile, oldBlobId: string) => Promise<void>;
+  onSavingChange?: (saving: boolean) => void;
 }
 
 interface FilePreviewSessionProps {
@@ -97,6 +98,7 @@ interface FilePreviewSessionProps {
   currentIndex: number;
   onClose: () => void;
   onFileUpdated: (updatedFile: VaultFile, oldBlobId: string) => Promise<void>;
+  onSavingChange?: (saving: boolean) => void;
 }
 
 const LARGE_PREVIEW_THRESHOLD_BYTES = 30 * 1024 * 1024; // 30 MiB
@@ -116,6 +118,7 @@ function FilePreviewSession({
   currentIndex,
   onClose,
   onFileUpdated,
+  onSavingChange,
 }: FilePreviewSessionProps) {
   const category = getFileCategory(file.extension, file.mimeType);
   const previewKind = getPreviewKind(file.extension, file.mimeType);
@@ -157,6 +160,13 @@ function FilePreviewSession({
       : ""
   );
   const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    onSavingChange?.(saving);
+    return () => {
+      onSavingChange?.(false);
+    };
+  }, [saving, onSavingChange]);
   const [pdfThumbnailsOpen, setPdfThumbnailsOpen] = useState(false);
   const [docPrintContent, setDocPrintContent] = useState<{
     html?: string;
@@ -789,6 +799,7 @@ export function FilePreviewModal({
   onSelectFile,
   onClose,
   onFileUpdated,
+  onSavingChange,
 }: FilePreviewModalProps) {
   const modalContainerRef = useRef<HTMLDivElement>(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -914,6 +925,7 @@ export function FilePreviewModal({
           currentIndex={currentIndex}
           onClose={onClose}
           onFileUpdated={onFileUpdated}
+          onSavingChange={onSavingChange}
         />
       </motion.div>
     </AccessibleDialog>

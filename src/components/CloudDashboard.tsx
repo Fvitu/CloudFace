@@ -114,6 +114,12 @@ import {
   getStoredMinSeq,
   recordVerifiedManifestSeq,
 } from "@/lib/vault/seq-store";
+import {
+  clearPendingManifest,
+  evaluatePendingManifestRestore,
+  getPendingManifest,
+  savePendingManifest,
+} from "@/lib/vault/pending-manifest-store";
 import { buildVaultUrl, parseVaultUrl } from "@/lib/vault/url-state";
 import {
   collectFileBlobIds,
@@ -273,6 +279,16 @@ export function CloudDashboard({
   const [manifest, setManifest] = useState<VaultManifest>(initialManifest);
   const manifestRef = useRef<VaultManifest>(initialManifest);
   const persistQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const lastSyncedManifestRef = useRef<{ seq: number; updatedAt: string }>({
+    seq: initialManifest.seq ?? 0,
+    updatedAt: initialManifest.updatedAt,
+  });
+  const pendingMutationCountRef = useRef(0);
+  const pendingSaveGenRef = useRef(0);
+  const isUnloadingRef = useRef(false);
+  const [pendingMutationCount, setPendingMutationCount] = useState(0);
+  const [deletingBlobsCount, setDeletingBlobsCount] = useState(0);
+  const [previewSaving, setPreviewSaving] = useState(false);
   const [history, setHistory] = useState<VaultHistoryState>(EMPTY_VAULT_HISTORY);
   const historyRef = useRef<VaultHistoryState>(EMPTY_VAULT_HISTORY);
 
@@ -658,6 +674,39 @@ export function CloudDashboard({
       setManifest(latestOptimistic);
       onManifestChange(latestOptimistic);
 
+      pendingMutationCountRef.current += 1;
+      setPendingMutationCount(pendingMutationCountRef.current);
+
+      const baseSynced = lastSyncedManifestRef.current;
+      const saveGen = ++pendingSaveGenRef.current;
+      if (session.repoId) {
+        const targetRepoId = session.repoId;
+        void (async () => {
+          try {
+            const encryptedPending = await encryptManifestOffMainThread(
+              masterKey,
+              latestOptimistic,
+              { repoId: targetRepoId }
+            );
+            if (
+              saveGen === pendingSaveGenRef.current &&
+              pendingMutationCountRef.current > 0
+            ) {
+              await savePendingManifest({
+                repoId: targetRepoId,
+                baseSyncedSeq: baseSynced.seq,
+                baseUpdatedAt: baseSynced.updatedAt,
+                encryptedManifest: encryptedPending,
+                commitTitle,
+                updatedAt: new Date().toISOString(),
+              });
+            }
+          } catch {
+            // Best-effort local encrypted checkpoint
+          }
+        })();
+      }
+
       const previousHistory = historyRef.current;
       if (historyLabel) {
         const nextHistory = pushHistoryEntry(previousHistory, {
@@ -692,6 +741,10 @@ export function CloudDashboard({
                   { repoId: session.repoId, minSeq: storedMinSeq }
                 );
                 recordVerifiedManifestSeq(session.repoId, remoteLatest.seq);
+                lastSyncedManifestRef.current = {
+                  seq: remoteLatest.seq ?? remoteSeq,
+                  updatedAt: remoteLatest.updatedAt,
+                };
                 manifestToSave = {
                   ...updater(remoteLatest),
                   seq: (remoteLatest.seq ?? remoteSeq) + 1,
@@ -728,6 +781,10 @@ export function CloudDashboard({
             throw new Error(data.error ?? "No se pudo sincronizar la bóveda.");
           }
           recordVerifiedManifestSeq(session.repoId, manifestToSave.seq);
+          lastSyncedManifestRef.current = {
+            seq: manifestToSave.seq ?? 0,
+            updatedAt: manifestToSave.updatedAt,
+          };
           return manifestToSave;
         } catch (err) {
           manifestRef.current = previous;
@@ -740,6 +797,18 @@ export function CloudDashboard({
           throw err;
         } finally {
           setSyncing(false);
+          pendingMutationCountRef.current = Math.max(
+            0,
+            pendingMutationCountRef.current - 1
+          );
+          setPendingMutationCount(pendingMutationCountRef.current);
+          if (
+            pendingMutationCountRef.current === 0 &&
+            !isUnloadingRef.current &&
+            session.repoId
+          ) {
+            void clearPendingManifest(session.repoId).catch(() => {});
+          }
         }
       });
 
@@ -841,6 +910,10 @@ export function CloudDashboard({
         minSeq: effectiveMinSeq,
       });
       recordVerifiedManifestSeq(session.repoId, decrypted.seq);
+      lastSyncedManifestRef.current = {
+        seq: decrypted.seq ?? 0,
+        updatedAt: decrypted.updatedAt,
+      };
       manifestRef.current = decrypted;
       setManifest(decrypted);
       onManifestChange(decrypted);
@@ -1016,14 +1089,121 @@ export function CloudDashboard({
   const hasBusyTransfer = useMemo(
     () =>
       syncing ||
+      pendingMutationCount > 0 ||
+      deletingBlobsCount > 0 ||
+      previewSaving ||
       uploadTasks.some(
         (t) =>
           t.stage === "encrypting" ||
           t.stage === "uploading" ||
           t.stage === "syncing"
       ),
-    [syncing, uploadTasks]
+    [
+      syncing,
+      pendingMutationCount,
+      deletingBlobsCount,
+      previewSaving,
+      uploadTasks,
+    ]
   );
+
+  const hasBusyTransferRef = useRef(hasBusyTransfer);
+  useEffect(() => {
+    hasBusyTransferRef.current = hasBusyTransfer;
+  }, [hasBusyTransfer]);
+
+  useEffect(() => {
+    function handleBeforeUnload(e: BeforeUnloadEvent) {
+      if (!hasBusyTransferRef.current) return;
+      e.preventDefault();
+      e.returnValue = "";
+    }
+    function handlePageHide() {
+      isUnloadingRef.current = true;
+    }
+    function handlePageShow() {
+      isUnloadingRef.current = false;
+    }
+    window.addEventListener("beforeunload", handleBeforeUnload);
+    window.addEventListener("pagehide", handlePageHide);
+    window.addEventListener("pageshow", handlePageShow);
+    return () => {
+      window.removeEventListener("beforeunload", handleBeforeUnload);
+      window.removeEventListener("pagehide", handlePageHide);
+      window.removeEventListener("pageshow", handlePageShow);
+    };
+  }, []);
+
+  const restoredPendingForRepoRef = useRef<string | null>(null);
+  useEffect(() => {
+    const targetRepoId = session.repoId;
+    if (!targetRepoId || restoredPendingForRepoRef.current === targetRepoId) {
+      return;
+    }
+    restoredPendingForRepoRef.current = targetRepoId;
+    let active = true;
+
+    async function checkAndRestorePendingManifest() {
+      if (!targetRepoId) return;
+      try {
+        const pending = await getPendingManifest(targetRepoId);
+        if (!pending || !active) return;
+
+        let decryptedPending: VaultManifest;
+        try {
+          decryptedPending = await decryptManifestOffMainThread(
+            masterKey,
+            pending.encryptedManifest,
+            { repoId: targetRepoId }
+          );
+        } catch {
+          await clearPendingManifest(targetRepoId);
+          return;
+        }
+        if (!active) return;
+
+        const decision = evaluatePendingManifestRestore(
+          manifestRef.current,
+          pending,
+          decryptedPending
+        );
+
+        if (decision.action === "already_synced") {
+          await clearPendingManifest(targetRepoId);
+          return;
+        }
+
+        if (decision.action === "conflict_external") {
+          await clearPendingManifest(targetRepoId);
+          toast.warning("Cambios pendientes descartados", {
+            description:
+              "La bóveda fue modificada externamente después de tu última sesión; se mantuvo la versión más reciente.",
+          });
+          return;
+        }
+
+        await persistManifest(
+          () => decision.manifestToPersist,
+          pending.commitTitle,
+          undefined,
+          { skipRemoteMerge: true }
+        );
+        if (active) {
+          toast.success("Cambios pendientes restaurados", {
+            description:
+              "Se recuperaron y sincronizaron los cambios que quedaron pendientes al cerrar la sesión anterior.",
+          });
+        }
+      } catch {
+        // Ignore restore errors; user keeps the verified remote manifest
+      }
+    }
+
+    void checkAndRestorePendingManifest();
+    return () => {
+      active = false;
+    };
+  }, [masterKey, persistManifest, session.repoId]);
 
   function openCreateDatasetModal() {
     if (hasBusyTransfer) {
@@ -1438,6 +1618,7 @@ export function CloudDashboard({
         );
       }
       clearStoredMinSeq(target.id);
+      void clearPendingManifest(target.id).catch(() => {});
 
       const remainingDatasets = datasets.filter((d) => d.id !== target.id);
       setDatasets(remainingDatasets);
@@ -2424,25 +2605,30 @@ export function CloudDashboard({
 
     try {
       if (blobIdsToDelete.length > 0) {
-        const DELETE_BATCH_SIZE = 2000;
-        for (let i = 0; i < blobIdsToDelete.length; i += DELETE_BATCH_SIZE) {
-          const batch = blobIdsToDelete.slice(i, i + DELETE_BATCH_SIZE);
-          const res = await fetch("/api/hf/blobs/delete", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              blobIds: batch,
-              commitTitle: formatCommitTitle(
-                settings,
-                "delete_blobs",
-                `${batch.length} blob(s)`
-              ),
-            }),
-          });
-          if (!res.ok) {
-            const data = await res.json().catch(() => ({}));
-            throw new Error(data.error ?? "Error al eliminar blobs de HF.");
+        setDeletingBlobsCount((c) => c + 1);
+        try {
+          const DELETE_BATCH_SIZE = 2000;
+          for (let i = 0; i < blobIdsToDelete.length; i += DELETE_BATCH_SIZE) {
+            const batch = blobIdsToDelete.slice(i, i + DELETE_BATCH_SIZE);
+            const res = await fetch("/api/hf/blobs/delete", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                blobIds: batch,
+                commitTitle: formatCommitTitle(
+                  settings,
+                  "delete_blobs",
+                  `${batch.length} blob(s)`
+                ),
+              }),
+            });
+            if (!res.ok) {
+              const data = await res.json().catch(() => ({}));
+              throw new Error(data.error ?? "Error al eliminar blobs de HF.");
+            }
           }
+        } finally {
+          setDeletingBlobsCount((c) => Math.max(0, c - 1));
         }
       }
 
@@ -5344,6 +5530,7 @@ export function CloudDashboard({
               setModal({ type: "preview", file: nextFile })
             }
             onClose={() => setModal({ type: "none" })}
+            onSavingChange={setPreviewSaving}
             onFileUpdated={async (updatedFile, oldBlobId) => {
               await persistManifest(
                 (curr) => ({
