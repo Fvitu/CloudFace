@@ -1149,3 +1149,332 @@ export async function getHfApiUsage(
     fetchedAt: new Date(nowMs).toISOString(),
   };
 }
+
+export type LfsUploadPartTarget =
+  | {
+      status: "already_uploaded";
+      oid: string;
+    }
+  | {
+      status: "basic";
+      oid: string;
+      putUrl: string;
+      headers: Record<string, string>;
+      expiresIn?: number;
+    }
+  | {
+      status: "multipart";
+      oid: string;
+      chunkSize: number;
+      completeUrl: string;
+      parts: Array<{ partNumber: number; putUrl: string }>;
+      expiresIn?: number;
+    };
+
+function assertHttpsUrl(rawUrl: string): string {
+  const parsed = new URL(rawUrl);
+  if (parsed.protocol !== "https:") {
+    throw new Error("URL de almacenamiento inválida (se requiere HTTPS).");
+  }
+  return parsed.toString();
+}
+
+function sanitizePresignedPutHeaders(
+  rawHeaders: Record<string, string> | undefined
+): Record<string, string> {
+  if (!rawHeaders) return {};
+  const safe: Record<string, string> = {};
+  for (const [key, value] of Object.entries(rawHeaders)) {
+    const lower = key.toLowerCase();
+    if (lower === "authorization" || lower === "cookie" || lower === "host") {
+      continue;
+    }
+    if (typeof value === "string" && value.length > 0) {
+      safe[key] = value;
+    }
+  }
+  return safe;
+}
+
+export async function requestLfsUploadUrls(
+  accessToken: string,
+  repoId: string,
+  objects: Array<{ oid: string; size: number }>
+): Promise<LfsUploadPartTarget[]> {
+  if (objects.length === 0) return [];
+
+  const res = await fetch(
+    `https://huggingface.co/datasets/${repoId}.git/info/lfs/objects/batch`,
+    {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        Accept: "application/vnd.git-lfs+json",
+        "Content-Type": "application/vnd.git-lfs+json",
+      },
+      body: JSON.stringify({
+        operation: "upload",
+        transfers: ["basic", "multipart"],
+        hash_algo: "sha_256",
+        ref: { name: "main" },
+        objects,
+      }),
+      cache: "no-store",
+      signal: AbortSignal.timeout(15_000),
+    }
+  );
+
+  if (!res.ok) {
+    throw new Error(
+      await readHfErrorMessage(
+        res,
+        "No se pudieron obtener las URLs de subida directa a Hugging Face"
+      )
+    );
+  }
+
+  const data = (await res.json()) as {
+    objects?: Array<{
+      oid: string;
+      size: number;
+      error?: { code: number; message: string };
+      actions?: {
+        upload?: {
+          href: string;
+          header?: Record<string, string>;
+          expires_in?: number;
+        };
+      };
+    }>;
+  };
+
+  const results: LfsUploadPartTarget[] = [];
+  for (const obj of data.objects ?? []) {
+    if (obj.error) {
+      throw new Error(
+        obj.error.message || `Error LFS al preparar subida (${obj.error.code})`
+      );
+    }
+    const upload = obj.actions?.upload;
+    if (!upload) {
+      results.push({ status: "already_uploaded", oid: obj.oid });
+      continue;
+    }
+
+    const header = upload.header ?? {};
+    if (header.chunk_size) {
+      const chunkSize = Number.parseInt(header.chunk_size, 10);
+      if (!Number.isFinite(chunkSize) || chunkSize <= 0) {
+        throw new Error("Respuesta multipart LFS inválida (chunk_size).");
+      }
+      const parts = Object.keys(header)
+        .filter((k) => /^\d+$/.test(k))
+        .sort((a, b) => Number(a) - Number(b))
+        .map((k) => ({
+          partNumber: Number(k),
+          putUrl: assertHttpsUrl(header[k]),
+        }));
+
+      results.push({
+        status: "multipart",
+        oid: obj.oid,
+        chunkSize,
+        completeUrl: assertHttpsUrl(upload.href),
+        parts,
+        expiresIn: upload.expires_in,
+      });
+    } else {
+      results.push({
+        status: "basic",
+        oid: obj.oid,
+        putUrl: assertHttpsUrl(upload.href),
+        headers: sanitizePresignedPutHeaders(header),
+        expiresIn: upload.expires_in,
+      });
+    }
+  }
+
+  return results;
+}
+
+export async function completeLfsMultipartUpload(
+  completeUrl: string,
+  oid: string,
+  parts: Array<{ partNumber: number; etag: string }>
+): Promise<void> {
+  const parsed = new URL(completeUrl);
+  if (parsed.protocol !== "https:" || parsed.hostname !== "huggingface.co") {
+    throw new Error("URL de finalización multipart inválida.");
+  }
+
+  const res = await fetch(parsed.toString(), {
+    method: "POST",
+    headers: {
+      Accept: "application/vnd.git-lfs+json",
+      "Content-Type": "application/vnd.git-lfs+json",
+    },
+    body: JSON.stringify({ oid, parts }),
+    cache: "no-store",
+    signal: AbortSignal.timeout(15_000),
+  });
+
+  if (!res.ok) {
+    throw new Error(
+      await readHfErrorMessage(
+        res,
+        "No se pudo completar la subida multiparte en Hugging Face"
+      )
+    );
+  }
+}
+
+export async function commitLfsFiles(
+  accessToken: string,
+  repoId: string,
+  files: Array<{ path: string; oid: string; size: number }>,
+  commitTitle: string
+): Promise<{ commitOid?: string }> {
+  if (files.length === 0) {
+    throw new Error("No hay archivos LFS para confirmar.");
+  }
+
+  return uploadSemaphore.run(async () => {
+    const lines = [
+      JSON.stringify({
+        key: "header",
+        value: { summary: commitTitle },
+      }),
+      ...files.map((f) =>
+        JSON.stringify({
+          key: "lfsFile",
+          value: {
+            path: f.path,
+            algo: "sha256",
+            size: f.size,
+            oid: f.oid,
+          },
+        })
+      ),
+    ];
+
+    const res = await fetch(
+      `https://huggingface.co/api/datasets/${repoId}/commit/main`,
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          "Content-Type": "application/x-ndjson",
+        },
+        body: lines.join("\n"),
+        cache: "no-store",
+        signal: AbortSignal.timeout(30_000),
+      }
+    );
+
+    if (!res.ok) {
+      throw new Error(
+        await readHfErrorMessage(
+          res,
+          "No se pudo registrar el commit de archivos en Hugging Face"
+        )
+      );
+    }
+
+    const data = (await res.json().catch(() => ({}))) as { commitOid?: string };
+    return { commitOid: data.commitOid };
+  });
+}
+
+export async function requestLfsDownloadUrls(
+  accessToken: string,
+  repoId: string,
+  objects: Array<{ oid: string; size: number }>
+): Promise<Array<{ oid: string; downloadUrl: string; expiresIn?: number }>> {
+  if (objects.length === 0) return [];
+
+  const res = await fetch(
+    `https://huggingface.co/datasets/${repoId}.git/info/lfs/objects/batch`,
+    {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        Accept: "application/vnd.git-lfs+json",
+        "Content-Type": "application/vnd.git-lfs+json",
+      },
+      body: JSON.stringify({
+        operation: "download",
+        transfers: ["basic"],
+        hash_algo: "sha_256",
+        ref: { name: "main" },
+        objects,
+      }),
+      cache: "no-store",
+      signal: AbortSignal.timeout(15_000),
+    }
+  );
+
+  if (!res.ok) {
+    throw new Error(
+      await readHfErrorMessage(
+        res,
+        "No se pudieron obtener las URLs de descarga directa"
+      )
+    );
+  }
+
+  const data = (await res.json()) as {
+    objects?: Array<{
+      oid: string;
+      error?: { code: number; message: string };
+      actions?: {
+        download?: { href: string; expires_in?: number };
+      };
+    }>;
+  };
+
+  return (data.objects ?? []).map((obj) => {
+    if (obj.error) {
+      throw new Error(
+        obj.error.message || `Error LFS al preparar descarga (${obj.error.code})`
+      );
+    }
+    const href = obj.actions?.download?.href;
+    if (!href) {
+      throw new Error(`Falta URL de descarga para el objeto ${obj.oid}.`);
+    }
+    return {
+      oid: obj.oid,
+      downloadUrl: assertHttpsUrl(href),
+      expiresIn: obj.actions?.download?.expires_in,
+    };
+  });
+}
+
+export async function resolveLegacyBlobDownloadUrl(
+  accessToken: string,
+  repoId: string,
+  blobId: string
+): Promise<{ mode: "redirect"; downloadUrl: string } | { mode: "proxy" }> {
+  const url = `https://huggingface.co/datasets/${repoId}/resolve/main/blobs/${blobId}.enc`;
+  const res = await fetch(url, {
+    method: "GET",
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      Range: "bytes=0-0",
+    },
+    redirect: "manual",
+    cache: "no-store",
+    signal: AbortSignal.timeout(10_000),
+  });
+
+  if (res.status >= 300 && res.status < 400) {
+    const location = res.headers.get("location");
+    if (location) {
+      return { mode: "redirect", downloadUrl: assertHttpsUrl(location) };
+    }
+  }
+  if (res.status === 404) {
+    throw new Error("Archivo no encontrado en el repositorio");
+  }
+  return { mode: "proxy" };
+}

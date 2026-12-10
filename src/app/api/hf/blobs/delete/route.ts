@@ -6,7 +6,7 @@ import { getHfSession } from "@/lib/server/session";
 import { UUID_REGEX } from "@/lib/vault/types";
 
 const BatchDeleteSchema = z.object({
-  blobIds: z.array(z.string().regex(UUID_REGEX)).min(1).max(200),
+  blobIds: z.array(z.string().regex(UUID_REGEX)).min(1).max(2000),
   commitTitle: z.string().trim().min(1).max(120).optional(),
 });
 

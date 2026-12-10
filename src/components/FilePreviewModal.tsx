@@ -31,8 +31,10 @@ import {
 import {
   CachedDecryptedFile,
   DecryptedPreviewCache,
+  MAX_PREVIEW_SIZE_BYTES,
 } from "@/lib/vault/preview-cache";
-import { VaultFile } from "@/lib/vault/types";
+import { downloadFileStreaming } from "@/lib/vault/streaming-download";
+import { isMultipartFile, VaultFile } from "@/lib/vault/types";
 import { AccessibleDialog } from "./AccessibleDialog";
 import { FileIcon } from "./FileIcon";
 import { toast } from "@/lib/toast";
@@ -118,16 +120,24 @@ function FilePreviewSession({
   const category = getFileCategory(file.extension, file.mimeType);
   const previewKind = getPreviewKind(file.extension, file.mimeType);
   const editable = isTextEditable(file.extension, file.mimeType);
+  const previewBlocked =
+    isMultipartFile(file) || file.size > MAX_PREVIEW_SIZE_BYTES;
 
   const [initialEntry] = useState<CachedDecryptedFile | null>(() =>
-    previewCache.get(file.blobId)
+    previewBlocked ? null : previewCache.get(file.blobId)
   );
   const [largeConfirmed, setLargeConfirmed] = useState<boolean>(
-    () => Boolean(initialEntry) || file.size <= LARGE_PREVIEW_THRESHOLD_BYTES
+    () =>
+      !previewBlocked &&
+      (Boolean(initialEntry) || file.size <= LARGE_PREVIEW_THRESHOLD_BYTES)
   );
   const [loading, setLoading] = useState(
-    () => !initialEntry && file.size <= LARGE_PREVIEW_THRESHOLD_BYTES
+    () =>
+      !previewBlocked &&
+      !initialEntry &&
+      file.size <= LARGE_PREVIEW_THRESHOLD_BYTES
   );
+  const [streamingDownloadPct, setStreamingDownloadPct] = useState<number | null>(null);
   const [progress, setProgress] = useState(() => (initialEntry ? 100 : 0));
   const [error, setError] = useState<string | null>(null);
   const [blobUrl, setBlobUrl] = useState<string | null>(
@@ -163,7 +173,7 @@ function FilePreviewSession({
 
   // Load via shared in-memory cache only when not already cached and confirmed if large
   useEffect(() => {
-    if (initialEntry || !largeConfirmed) return;
+    if (previewBlocked || initialEntry || !largeConfirmed) return;
 
     let active = true;
     const controller = new AbortController();
@@ -200,7 +210,7 @@ function FilePreviewSession({
       active = false;
       controller.abort();
     };
-  }, [initialEntry, largeConfirmed, file, masterKey, previewCache, editable]);
+  }, [previewBlocked, initialEntry, largeConfirmed, file, masterKey, previewCache, editable]);
 
   async function handleOpenNewTab() {
     if (!plainBytes) return;
@@ -530,7 +540,83 @@ function FilePreviewSession({
             transition={{ duration: 0.18, ease: [0.23, 1, 0.32, 1] }}
             className="w-full h-full flex items-center justify-center overflow-hidden"
           >
-            {!largeConfirmed ? (
+            {previewBlocked ? (
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className="max-w-md w-full rounded-2xl border border-[#23293B] bg-[#10131C]/95 backdrop-blur-xl px-7 py-6 text-center space-y-4 shadow-2xl"
+              >
+                <FileIcon
+                  extension={file.extension}
+                  mimeType={file.mimeType}
+                  className="w-12 h-12 mx-auto"
+                />
+                <div className="space-y-1.5">
+                  <p className="text-sm font-semibold text-[#F1F5F9]">
+                    Vista previa deshabilitada ({formatBytes(file.size)})
+                  </p>
+                  <p className="text-xs text-[#94A3B8] leading-relaxed">
+                    Este archivo supera el límite seguro de memoria del navegador o es multiparte. Descárgalo en streaming directo a disco para descifrarlo sin consumir RAM.
+                  </p>
+                </div>
+                {streamingDownloadPct !== null && (
+                  <div className="space-y-1.5">
+                    <p className="text-xs text-blue-300 tabular-nums">
+                      Descargando y descifrando en streaming... {streamingDownloadPct}%
+                    </p>
+                    <div className="w-full h-1.5 rounded-full bg-[#090B10] overflow-hidden">
+                      <div
+                        className="h-full rounded-full bg-blue-500 transition-all duration-200"
+                        style={{ width: `${streamingDownloadPct}%` }}
+                      />
+                    </div>
+                  </div>
+                )}
+                <div className="flex items-center justify-center gap-2.5 pt-1">
+                  <button
+                    type="button"
+                    disabled={streamingDownloadPct !== null}
+                    onClick={async () => {
+                      setStreamingDownloadPct(0);
+                      try {
+                        await downloadFileStreaming(file, masterKey, {
+                          onProgress: (info) =>
+                            setStreamingDownloadPct(info.percent),
+                        });
+                        toast.success("Descarga completada", {
+                          description: file.name,
+                        });
+                      } catch (err: unknown) {
+                        if (
+                          err instanceof DOMException &&
+                          err.name === "AbortError"
+                        ) {
+                          return;
+                        }
+                        toast.error("Error al descargar", {
+                          description:
+                            err instanceof Error
+                              ? err.message
+                              : "No se pudo completar la descarga en streaming.",
+                        });
+                      } finally {
+                        setStreamingDownloadPct(null);
+                      }
+                    }}
+                    className="cf-press cf-btn inline-flex items-center gap-2 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-50 px-4 py-2 text-xs font-medium text-white cursor-pointer"
+                  >
+                    <Download className="w-4 h-4" />
+                    <span>Descargar archivo en streaming</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onClose}
+                    className="cf-press cf-btn rounded-xl border border-[#23293B] bg-[#151926] hover:bg-[#1C2233] px-4 py-2 text-xs font-medium text-[#CBD5E1] cursor-pointer"
+                  >
+                    Cerrar
+                  </button>
+                </div>
+              </div>
+            ) : !largeConfirmed ? (
               <div
                 onClick={(e) => e.stopPropagation()}
                 className="max-w-md w-full rounded-2xl border border-[#23293B] bg-[#10131C]/95 backdrop-blur-xl px-7 py-6 text-center space-y-4 shadow-2xl"

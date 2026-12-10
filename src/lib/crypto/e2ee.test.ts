@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   createEmptyManifest,
   decryptBytes,
+  decryptEncryptedStream,
   decryptFileChunked,
   decryptManifest,
   deriveMasterKey,
@@ -9,6 +10,7 @@ import {
   encryptFileChunked,
   encryptFileToBlob,
   encryptManifest,
+  encryptPartCF03,
   generateSalt,
 } from "./e2ee";
 import { NewVaultMetaSchema, VaultMetaSchema } from "@/lib/vault/types";
@@ -358,5 +360,81 @@ describe("CloudFace E2EE Web Crypto Engine", () => {
     expect(dec.folders[0].desktopSynced).toBe(true);
     expect(dec.files[0].cipherFormat).toBe("CF02");
     expect(dec.files[0].desktopSynced).toBe(true);
+  });
+
+  it("encrypts CF03 multipart parts and decrypts via streaming with strict AAD checks", async () => {
+    const salt = generateSalt(16);
+    const key = await deriveMasterKey("cf03-stream-password", salt, 100_000);
+    const rootBlobId = crypto.randomUUID();
+    const partBlobId = crypto.randomUUID();
+    const plain = new Uint8Array(64 * 1024 + 17);
+    for (let i = 0; i < plain.length; i++) {
+      plain[i] = (i * 13) & 0xff;
+    }
+
+    const encrypted = await encryptPartCF03(key, plain, {
+      rootBlobId,
+      partBlobId,
+      partIndex: 0,
+      totalParts: 2,
+    });
+    expect(encrypted.plainSize).toBe(plain.byteLength);
+    expect(encrypted.sha256).toMatch(/^[0-9a-f]{64}$/);
+
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (let off = 0; off < encrypted.encryptedBytes.byteLength; off += 137) {
+          controller.enqueue(
+            encrypted.encryptedBytes.subarray(
+              off,
+              Math.min(off + 137, encrypted.encryptedBytes.byteLength)
+            )
+          );
+        }
+        controller.close();
+      },
+    });
+
+    const outChunks: Uint8Array[] = [];
+    for await (const chunk of decryptEncryptedStream(key, stream, {
+      blobId: partBlobId,
+      expectedFormat: "CF03",
+      rootBlobId,
+      partBlobId,
+      expectedPartIndex: 0,
+      expectedTotalParts: 2,
+    })) {
+      outChunks.push(chunk);
+    }
+    const reassembled = new Uint8Array(
+      outChunks.reduce((sum, c) => sum + c.byteLength, 0)
+    );
+    let offset = 0;
+    for (const c of outChunks) {
+      reassembled.set(c, offset);
+      offset += c.byteLength;
+    }
+    expect(reassembled).toEqual(plain);
+
+    const badStream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encrypted.encryptedBytes);
+        controller.close();
+      },
+    });
+    await expect(
+      (async () => {
+        for await (const _ of decryptEncryptedStream(key, badStream, {
+          blobId: partBlobId,
+          expectedFormat: "CF03",
+          rootBlobId,
+          partBlobId,
+          expectedPartIndex: 1,
+          expectedTotalParts: 2,
+        })) {
+          // consume
+        }
+      })()
+    ).rejects.toThrow();
   });
 });

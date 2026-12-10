@@ -21,7 +21,7 @@ import {
   CachedDecryptedFile,
   DecryptedPreviewCache,
 } from "@/lib/vault/preview-cache";
-import { VaultFile } from "@/lib/vault/types";
+import { isMultipartFile, VaultFile } from "@/lib/vault/types";
 import { FileIcon } from "./FileIcon";
 import type { OfficeThumbKind } from "./OfficeFirstPageThumbnail";
 import { StarButton } from "./StarButton";
@@ -199,6 +199,7 @@ export function FilePreviewThumbnailCard({
 
   const MAX_THUMBNAIL_PRELOAD_BYTES = 16 * 1024 * 1024;
   const shouldPreload =
+    !isMultipartFile(file) &&
     file.size <= MAX_THUMBNAIL_PRELOAD_BYTES &&
     (category === "image" ||
       category === "pdf" ||

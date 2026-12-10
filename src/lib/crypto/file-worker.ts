@@ -1,7 +1,9 @@
 import {
   decryptFileChunked,
+  encryptBlobCF02WithSha256,
   encryptFileChunked,
   encryptFileToBlob,
+  encryptPartCF03,
 } from "./e2ee";
 import type { BlobCipherFormat } from "@/lib/vault/types";
 
@@ -30,6 +32,23 @@ export type FileWorkerRequest =
     }
   | {
       id: number;
+      type: "encrypt-blob-sha256";
+      key: CryptoKey;
+      blob: Blob;
+      blobId: string;
+    }
+  | {
+      id: number;
+      type: "encrypt-part";
+      key: CryptoKey;
+      slice: Blob;
+      rootBlobId: string;
+      partBlobId: string;
+      partIndex: number;
+      totalParts: number;
+    }
+  | {
+      id: number;
       type: "cancel";
     };
 
@@ -50,6 +69,15 @@ export type FileWorkerResponse =
       type: "done-blob";
       ok: true;
       blob: Blob;
+    }
+  | {
+      id: number;
+      type: "done-part";
+      ok: true;
+      buffer: ArrayBuffer;
+      sha256: string;
+      plainSize: number;
+      encryptedSize: number;
     }
   | {
       id: number;
@@ -92,6 +120,54 @@ ctx.onmessage = async (event: MessageEvent<FileWorkerRequest>) => {
         controller.signal
       );
       ctx.postMessage({ id: req.id, type: "done-blob", ok: true, blob: outBlob });
+      return;
+    }
+
+    if (req.type === "encrypt-blob-sha256" || req.type === "encrypt-part") {
+      const result =
+        req.type === "encrypt-blob-sha256"
+          ? await encryptBlobCF02WithSha256(
+              req.key,
+              req.blob,
+              req.blobId,
+              (percent) => {
+                ctx.postMessage({ id: req.id, type: "progress", percent });
+              },
+              controller.signal
+            )
+          : await encryptPartCF03(
+              req.key,
+              req.slice,
+              {
+                rootBlobId: req.rootBlobId,
+                partBlobId: req.partBlobId,
+                partIndex: req.partIndex,
+                totalParts: req.totalParts,
+              },
+              (percent) => {
+                ctx.postMessage({ id: req.id, type: "progress", percent });
+              },
+              controller.signal
+            );
+      const out = result.encryptedBytes;
+      const outBuffer =
+        out.byteOffset === 0 &&
+        out.byteLength === out.buffer.byteLength &&
+        out.buffer instanceof ArrayBuffer
+          ? out.buffer
+          : out.slice().buffer;
+      ctx.postMessage(
+        {
+          id: req.id,
+          type: "done-part",
+          ok: true,
+          buffer: outBuffer,
+          sha256: result.sha256,
+          plainSize: result.plainSize,
+          encryptedSize: result.encryptedSize,
+        },
+        [outBuffer]
+      );
       return;
     }
 

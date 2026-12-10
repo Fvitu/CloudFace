@@ -29,7 +29,7 @@ const nextConfig: NextConfig = {
       "media-src 'self' blob:",
       "worker-src 'self' blob:",
       "frame-src 'self'",
-      "connect-src 'self'",
+      "connect-src 'self' https://*.amazonaws.com https://*.hf.co https://*.huggingface.co",
       "object-src 'none'",
       "base-uri 'self'",
       "form-action 'self'",

@@ -1,7 +1,10 @@
 import {
   decryptFileChunked,
+  encryptBlobCF02WithSha256,
   encryptFileChunked,
   encryptFileToBlob,
+  encryptPartCF03,
+  type EncryptedPartResult,
 } from "./e2ee";
 import type { BlobCipherFormat } from "@/lib/vault/types";
 import type { FileWorkerRequest, FileWorkerResponse } from "./file-worker";
@@ -20,6 +23,12 @@ type PendingEntry =
   | {
       kind: "blob";
       resolve: (blob: Blob) => void;
+      reject: (err: Error) => void;
+      onProgress?: (percent: number) => void;
+    }
+  | {
+      kind: "part";
+      resolve: (result: EncryptedPartResult) => void;
       reject: (err: Error) => void;
       onProgress?: (percent: number) => void;
     };
@@ -50,6 +59,13 @@ function getFileWorker(): Worker | null {
           entry.resolve(msg.blob);
         } else if (msg.type === "done" && entry.kind === "buffer") {
           entry.resolve(msg.buffer);
+        } else if (msg.type === "done-part" && entry.kind === "part") {
+          entry.resolve({
+            encryptedBytes: new Uint8Array(msg.buffer),
+            sha256: msg.sha256,
+            plainSize: msg.plainSize,
+            encryptedSize: msg.encryptedSize,
+          });
         } else {
           entry.reject(new Error("Respuesta inesperada del worker de archivos."));
         }
@@ -261,6 +277,130 @@ export async function decryptFileOffMainThread(
         onProgress,
         expectedFormat
       );
+    }
+    throw err;
+  }
+}
+
+function runFileWorkerPart(
+  worker: Worker,
+  message: Extract<FileWorkerRequest, { type: "encrypt-part" | "encrypt-blob-sha256" }>,
+  onProgress?: (percent: number) => void,
+  signal?: AbortSignal
+): Promise<EncryptedPartResult> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(signal.reason ?? new DOMException("Subida cancelada.", "AbortError"));
+      return;
+    }
+
+    const onAbort = () => {
+      pending.delete(message.id);
+      try {
+        worker.postMessage({ id: message.id, type: "cancel" } satisfies FileWorkerRequest);
+      } catch {
+        // Ignore worker post errors on abort
+      }
+      reject(signal?.reason ?? new DOMException("Subida cancelada.", "AbortError"));
+    };
+
+    signal?.addEventListener("abort", onAbort, { once: true });
+
+    pending.set(message.id, {
+      kind: "part",
+      resolve: (res) => {
+        signal?.removeEventListener("abort", onAbort);
+        resolve(res);
+      },
+      reject: (err) => {
+        signal?.removeEventListener("abort", onAbort);
+        reject(err);
+      },
+      onProgress,
+    });
+
+    try {
+      worker.postMessage(message);
+    } catch (err) {
+      signal?.removeEventListener("abort", onAbort);
+      pending.delete(message.id);
+      reject(err);
+    }
+  });
+}
+
+export async function encryptPartOffMainThread(
+  key: CryptoKey,
+  slice: Blob,
+  params: {
+    rootBlobId: string;
+    partBlobId: string;
+    partIndex: number;
+    totalParts: number;
+  },
+  onProgress?: (percent: number) => void,
+  signal?: AbortSignal
+): Promise<EncryptedPartResult> {
+  signal?.throwIfAborted();
+  const worker = getFileWorker();
+  if (!worker) {
+    return encryptPartCF03(key, slice, params, onProgress, signal);
+  }
+
+  const id = nextRequestId++;
+  try {
+    return await runFileWorkerPart(
+      worker,
+      { id, type: "encrypt-part", key, slice, ...params },
+      onProgress,
+      signal
+    );
+  } catch (err) {
+    if (err instanceof DOMException && err.name === "AbortError") {
+      throw err;
+    }
+    if (
+      workerDisabled ||
+      (err instanceof DOMException && err.name === "DataCloneError")
+    ) {
+      workerDisabled = true;
+      return encryptPartCF03(key, slice, params, onProgress, signal);
+    }
+    throw err;
+  }
+}
+
+export async function encryptBlobWithSha256OffMainThread(
+  key: CryptoKey,
+  blob: Blob,
+  blobId: string,
+  onProgress?: (percent: number) => void,
+  signal?: AbortSignal
+): Promise<EncryptedPartResult> {
+  signal?.throwIfAborted();
+  const worker = getFileWorker();
+  if (!worker) {
+    return encryptBlobCF02WithSha256(key, blob, blobId, onProgress, signal);
+  }
+
+  const id = nextRequestId++;
+  try {
+    return await runFileWorkerPart(
+      worker,
+      { id, type: "encrypt-blob-sha256", key, blob, blobId },
+      onProgress,
+      signal
+    );
+  } catch (err) {
+    if (err instanceof DOMException && err.name === "AbortError") {
+      throw err;
+    }
+    if (
+      workerDisabled ||
+      (err instanceof DOMException && err.name === "DataCloneError")
+    ) {
+      workerDisabled = true;
+      return encryptBlobCF02WithSha256(key, blob, blobId, onProgress, signal);
     }
     throw err;
   }

@@ -1,6 +1,8 @@
 import { decryptFileOffMainThread } from "@/lib/crypto/file-worker-client";
 import { isTextEditable } from "./formatters";
-import { VaultFile } from "./types";
+import { isMultipartFile, VaultFile } from "./types";
+
+export const MAX_PREVIEW_SIZE_BYTES = 512 * 1024 * 1024; // 512 MiB
 
 export interface CachedDecryptedFile {
   blobId: string;
@@ -210,6 +212,12 @@ export class DecryptedPreviewCache {
       signal?: AbortSignal;
     }
   ): Promise<CachedDecryptedFile> {
+    if (isMultipartFile(file) || file.size > MAX_PREVIEW_SIZE_BYTES) {
+      throw new Error(
+        "La vista previa en memoria está deshabilitada para archivos muy grandes o multiparte. Usa la descarga en streaming."
+      );
+    }
+
     const cached = this.get(file.blobId);
     if (cached) {
       options?.onProgress?.(100);

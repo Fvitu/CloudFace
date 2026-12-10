@@ -19,6 +19,7 @@ const FAST_MANIFEST_VALIDATION_THRESHOLD = 2_000;
 const STREAM_CHUNK_BYTES = 256 * 1024;
 const MAGIC_BYTES_V1 = new Uint8Array([0x43, 0x46, 0x30, 0x31]); // "CF01"
 const MAGIC_BYTES_V2 = new Uint8Array([0x43, 0x46, 0x30, 0x32]); // "CF02"
+const MAGIC_BYTES_V3 = new Uint8Array([0x43, 0x46, 0x30, 0x33]); // "CF03"
 const MANIFEST_COMP_MAGIC = new Uint8Array([0x43, 0x46, 0x5a, 0x31]); // "CFZ1"
 const MANIFEST_V2_MAGIC = new Uint8Array([0x43, 0x46, 0x4d, 0x32]); // "CFM2"
 const IV_LENGTH = 12;
@@ -392,6 +393,310 @@ export async function decryptFileChunked(
   return result;
 }
 
+export async function sha256Hex(bytes: Uint8Array): Promise<string> {
+  const subtle = getSubtle();
+  const digest = await subtle.digest("SHA-256", toBufferSource(bytes));
+  const hashBytes = new Uint8Array(digest);
+  let hex = "";
+  for (let i = 0; i < hashBytes.length; i++) {
+    hex += hashBytes[i].toString(16).padStart(2, "0");
+  }
+  return hex;
+}
+
+export interface EncryptedPartResult {
+  encryptedBytes: Uint8Array;
+  sha256: string;
+  plainSize: number;
+  encryptedSize: number;
+}
+
+/**
+ * Encrypts a single independent part of a multipart file using format CF03.
+ * Header (16B): ["CF03" (4B)] [chunkCount u32BE] [partIndex u32BE] [totalParts u32BE]
+ * Each 8 MiB chunk binds AAD to `${rootBlobId}:${partBlobId}:${partIndex}:${totalParts}:${chunkIndex}:${chunkCount}:${isLast}`.
+ */
+export async function encryptPartCF03(
+  key: CryptoKey,
+  input: Blob | Uint8Array,
+  params: {
+    rootBlobId: string;
+    partBlobId: string;
+    partIndex: number;
+    totalParts: number;
+  },
+  onProgress?: (percent: number) => void,
+  signal?: AbortSignal
+): Promise<EncryptedPartResult> {
+  const { rootBlobId, partBlobId, partIndex, totalParts } = params;
+  if (!Number.isInteger(partIndex) || partIndex < 0 || !Number.isInteger(totalParts) || totalParts < 1 || partIndex >= totalParts) {
+    throw new Error("Parámetros de parte CF03 inválidos.");
+  }
+
+  const plainSize = input instanceof Uint8Array ? input.byteLength : input.size;
+  const chunkCount = Math.max(1, Math.ceil(plainSize / CHUNK_SIZE_BYTES));
+  const GCM_TAG_LENGTH = 16;
+  const HEADER_SIZE = 16;
+  const totalEncryptedSize =
+    HEADER_SIZE + chunkCount * (IV_LENGTH + 4 + GCM_TAG_LENGTH) + plainSize;
+
+  const output = new Uint8Array(totalEncryptedSize);
+  output.set(MAGIC_BYTES_V3, 0);
+  const headerView = new DataView(output.buffer, output.byteOffset, HEADER_SIZE);
+  headerView.setUint32(4, chunkCount, false);
+  headerView.setUint32(8, partIndex, false);
+  headerView.setUint32(12, totalParts, false);
+
+  let writeOffset = HEADER_SIZE;
+  for (let i = 0; i < chunkCount; i++) {
+    signal?.throwIfAborted();
+    const start = i * CHUNK_SIZE_BYTES;
+    const end = Math.min(start + CHUNK_SIZE_BYTES, plainSize);
+    let plainChunk: Uint8Array;
+    if (input instanceof Uint8Array) {
+      plainChunk = input.subarray(start, end);
+    } else {
+      plainChunk = new Uint8Array(await input.slice(start, end).arrayBuffer());
+    }
+
+    signal?.throwIfAborted();
+    const isLast = i === chunkCount - 1 ? 1 : 0;
+    const aad = `${rootBlobId}:${partBlobId}:${partIndex}:${totalParts}:${i}:${chunkCount}:${isLast}`;
+    const encryptedPayload = await encryptBytes(key, plainChunk, aad);
+    const iv = encryptedPayload.subarray(0, IV_LENGTH);
+    const cipher = encryptedPayload.subarray(IV_LENGTH);
+
+    output.set(iv, writeOffset);
+    new DataView(output.buffer, output.byteOffset + writeOffset + IV_LENGTH, 4).setUint32(
+      0,
+      cipher.byteLength,
+      false
+    );
+    output.set(cipher, writeOffset + IV_LENGTH + 4);
+    writeOffset += IV_LENGTH + 4 + cipher.byteLength;
+    onProgress?.(Math.round(((i + 1) / chunkCount) * 100));
+  }
+
+  const finalBytes =
+    writeOffset === output.byteLength ? output : output.subarray(0, writeOffset);
+  const sha256 = await sha256Hex(finalBytes);
+  return {
+    encryptedBytes: finalBytes,
+    sha256,
+    plainSize,
+    encryptedSize: finalBytes.byteLength,
+  };
+}
+
+/**
+ * Encrypts a single-blob file (<= 256 MiB) as CF02 and computes its SHA-256 for direct S3 LFS upload.
+ */
+export async function encryptBlobCF02WithSha256(
+  key: CryptoKey,
+  input: Blob | Uint8Array,
+  blobId: string,
+  onProgress?: (percent: number) => void,
+  signal?: AbortSignal
+): Promise<EncryptedPartResult> {
+  const plainSize = input instanceof Uint8Array ? input.byteLength : input.size;
+  const chunkCount = Math.max(1, Math.ceil(plainSize / CHUNK_SIZE_BYTES));
+  const GCM_TAG_LENGTH = 16;
+  const HEADER_SIZE = 8;
+  const totalEncryptedSize =
+    HEADER_SIZE + chunkCount * (IV_LENGTH + 4 + GCM_TAG_LENGTH) + plainSize;
+
+  const output = new Uint8Array(totalEncryptedSize);
+  output.set(buildCf02Header(chunkCount), 0);
+
+  let writeOffset = HEADER_SIZE;
+  await encryptFileChunks(
+    key,
+    input,
+    blobId,
+    (framed) => {
+      output.set(framed, writeOffset);
+      writeOffset += framed.byteLength;
+    },
+    onProgress,
+    signal
+  );
+
+  const finalBytes =
+    writeOffset === output.byteLength ? output : output.subarray(0, writeOffset);
+  const sha256 = await sha256Hex(finalBytes);
+  return {
+    encryptedBytes: finalBytes,
+    sha256,
+    plainSize,
+    encryptedSize: finalBytes.byteLength,
+  };
+}
+
+/**
+ * Incrementally decrypts a CF01, CF02, or CF03 stream chunk-by-chunk (8 MiB max plaintext per yield)
+ * without buffering the entire file in RAM.
+ */
+export async function* decryptEncryptedStream(
+  key: CryptoKey,
+  stream: ReadableStream<Uint8Array>,
+  params: {
+    blobId: string;
+    expectedFormat?: BlobCipherFormat;
+    rootBlobId?: string;
+    partBlobId?: string;
+    expectedPartIndex?: number;
+    expectedTotalParts?: number;
+    signal?: AbortSignal;
+  }
+): AsyncGenerator<Uint8Array, void, unknown> {
+  const reader = stream.getReader();
+  const subtle = getSubtle();
+  let buffer: Uint8Array<ArrayBufferLike> = new Uint8Array(0);
+  let streamDone = false;
+
+  const appendBytes = (incoming: Uint8Array) => {
+    if (buffer.byteLength === 0) {
+      buffer = incoming;
+      return;
+    }
+    const combined = new Uint8Array(buffer.byteLength + incoming.byteLength);
+    combined.set(buffer, 0);
+    combined.set(incoming, buffer.byteLength);
+    buffer = combined;
+  };
+
+  const ensureBytes = async (needed: number): Promise<boolean> => {
+    while (buffer.byteLength < needed) {
+      params.signal?.throwIfAborted();
+      if (streamDone) return false;
+      const { done, value } = await reader.read();
+      if (done) {
+        streamDone = true;
+        break;
+      }
+      if (value && value.byteLength > 0) {
+        appendBytes(value);
+      }
+    }
+    return buffer.byteLength >= needed;
+  };
+
+  const consumeBytes = (count: number): Uint8Array => {
+    const slice = buffer.subarray(0, count);
+    buffer = buffer.subarray(count);
+    return slice;
+  };
+
+  try {
+    if (!(await ensureBytes(8))) {
+      throw new Error("Archivo cifrado corrupto (cabecera incompleta).");
+    }
+
+    const prefix = buffer.subarray(0, 4);
+    const isV1 = hasMagicPrefix(prefix, MAGIC_BYTES_V1);
+    const isV2 = hasMagicPrefix(prefix, MAGIC_BYTES_V2);
+    const isV3 = hasMagicPrefix(prefix, MAGIC_BYTES_V3);
+
+    if (!isV1 && !isV2 && !isV3) {
+      throw new Error("Formato de cifrado no reconocido.");
+    }
+
+    const actualFormat: BlobCipherFormat = isV3 ? "CF03" : isV2 ? "CF02" : "CF01";
+    if (params.expectedFormat !== undefined && actualFormat !== params.expectedFormat) {
+      throw new Error(
+        `Formato de cifrado inesperado: se esperaba ${params.expectedFormat} pero el blob es ${actualFormat}.`
+      );
+    }
+
+    const headerBytes = isV3
+      ? await (async () => {
+          if (!(await ensureBytes(16))) {
+            throw new Error("Archivo cifrado CF03 corrupto (cabecera incompleta).");
+          }
+          return consumeBytes(16);
+        })()
+      : consumeBytes(8);
+
+    const headerView = new DataView(
+      headerBytes.buffer,
+      headerBytes.byteOffset,
+      headerBytes.byteLength
+    );
+    const chunkCount = headerView.getUint32(4, false);
+    if (chunkCount < 1) {
+      throw new Error("Archivo cifrado corrupto (sin bloques).");
+    }
+
+    let partIndex = 0;
+    let totalParts = 1;
+    if (isV3) {
+      partIndex = headerView.getUint32(8, false);
+      totalParts = headerView.getUint32(12, false);
+      if (
+        params.expectedPartIndex !== undefined &&
+        partIndex !== params.expectedPartIndex
+      ) {
+        throw new Error("Índice de parte CF03 inesperado.");
+      }
+      if (
+        params.expectedTotalParts !== undefined &&
+        totalParts !== params.expectedTotalParts
+      ) {
+        throw new Error("Total de partes CF03 inesperado.");
+      }
+    }
+
+    for (let i = 0; i < chunkCount; i++) {
+      params.signal?.throwIfAborted();
+      if (!(await ensureBytes(IV_LENGTH + 4))) {
+        throw new Error("Archivo cifrado truncado.");
+      }
+      const chunkMeta = consumeBytes(IV_LENGTH + 4);
+      const iv = chunkMeta.subarray(0, IV_LENGTH);
+      const cipherLen = new DataView(
+        chunkMeta.buffer,
+        chunkMeta.byteOffset + IV_LENGTH,
+        4
+      ).getUint32(0, false);
+
+      if (!(await ensureBytes(cipherLen))) {
+        throw new Error("Archivo cifrado truncado en bloque de datos.");
+      }
+      const cipher = consumeBytes(cipherLen);
+
+      const isLast = i === chunkCount - 1 ? 1 : 0;
+      const aad = isV3
+        ? `${params.rootBlobId ?? params.blobId}:${params.partBlobId ?? params.blobId}:${partIndex}:${totalParts}:${i}:${chunkCount}:${isLast}`
+        : isV2
+          ? `${params.blobId}:${i}:${chunkCount}:${isLast}`
+          : `${params.blobId}:${i}`;
+
+      const plainBuffer = await subtle.decrypt(
+        {
+          name: "AES-GCM",
+          iv: toBufferSource(iv),
+          additionalData: toBufferSource(encoder.encode(aad)),
+        },
+        key,
+        toBufferSource(cipher)
+      );
+      yield new Uint8Array(plainBuffer);
+    }
+
+    if (!streamDone) {
+      const extra = await reader.read();
+      if (!extra.done && extra.value && extra.value.byteLength > 0) {
+        throw new Error("Archivo cifrado contiene bytes inesperados al final.");
+      }
+    }
+    if (buffer.byteLength > 0) {
+      throw new Error("Archivo cifrado contiene bytes inesperados al final.");
+    }
+  } finally {
+    await reader.cancel().catch(() => {});
+  }
+}
+
 export function createEmptyManifest(): VaultManifest {
   return {
     canary: "CLOUDFACE_E2EE_V1",
@@ -556,9 +861,14 @@ function validateManifestFast(parsed: unknown): VaultManifest {
     files[i] = {
       id: item.id,
       blobId: item.blobId,
-      ...(item.cipherFormat === "CF01" || item.cipherFormat === "CF02"
+      ...(item.cipherFormat === "CF01" ||
+      item.cipherFormat === "CF02" ||
+      item.cipherFormat === "CF03"
         ? { cipherFormat: item.cipherFormat }
         : {}),
+      ...(typeof item.sha256 === "string" ? { sha256: item.sha256 } : {}),
+      ...(typeof item.partSize === "number" ? { partSize: item.partSize } : {}),
+      ...(Array.isArray(item.parts) ? { parts: item.parts as VaultFile["parts"] } : {}),
       name: item.name,
       extension: item.extension,
       mimeType: item.mimeType,

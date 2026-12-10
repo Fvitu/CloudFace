@@ -25,8 +25,20 @@ export const NewVaultMetaSchema = VaultMetaSchema.extend({
     .max(2_000_000),
 });
 
-export const BlobCipherFormatSchema = z.enum(["CF01", "CF02"]);
+export const BlobCipherFormatSchema = z.enum(["CF01", "CF02", "CF03"]);
 export type BlobCipherFormat = z.infer<typeof BlobCipherFormatSchema>;
+
+export const SHA256_HEX_REGEX = /^[0-9a-f]{64}$/i;
+
+export const VaultFilePartSchema = z.object({
+  partIndex: z.number().int().nonnegative(),
+  blobId: z.string().uuid(),
+  plainSize: z.number().int().nonnegative(),
+  encryptedSize: z.number().int().nonnegative(),
+  sha256: z.string().regex(SHA256_HEX_REGEX),
+});
+
+export type VaultFilePart = z.infer<typeof VaultFilePartSchema>;
 
 export const VaultFolderSchema = z.object({
   id: z.string().uuid(),
@@ -51,6 +63,9 @@ export const VaultFileSchema = z.object({
   mimeType: z.string().max(128),
   size: z.number().int().nonnegative(),
   encryptedSize: z.number().int().nonnegative(),
+  sha256: z.string().regex(SHA256_HEX_REGEX).optional(),
+  partSize: z.number().int().positive().optional(),
+  parts: z.array(VaultFilePartSchema).min(1).optional(),
   folderId: z.string().uuid().nullable().default(null),
   starred: z.boolean().default(false),
   trashed: z.boolean().default(false),
@@ -139,11 +154,29 @@ export type SortDirection = "asc" | "desc";
 export type ViewMode = "grid" | "preview" | "list";
 export type NavSection = "drive" | "recent" | "starred" | "trash";
 
+export function isMultipartFile(file: Pick<VaultFile, "cipherFormat" | "parts">): boolean {
+  return file.cipherFormat === "CF03" || (Array.isArray(file.parts) && file.parts.length > 0);
+}
+
+export function collectFileBlobIds(file: Pick<VaultFile, "blobId" | "parts">): string[] {
+  if (Array.isArray(file.parts) && file.parts.length > 0) {
+    return file.parts.map((p) => p.blobId);
+  }
+  return [file.blobId];
+}
+
 export interface UploadTask {
   id: string;
   fileName: string;
   size: number;
-  stage: "encrypting" | "uploading" | "syncing" | "done" | "error";
+  stage: "encrypting" | "uploading" | "syncing" | "paused" | "done" | "error";
   progress: number; // 0 to 100
   error?: string;
+  bytesUploaded?: number;
+  currentPart?: number;
+  totalParts?: number;
+  speedBps?: number;
+  etaSeconds?: number;
+  isMultipart?: boolean;
+  uploadId?: string;
 }

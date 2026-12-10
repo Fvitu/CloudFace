@@ -80,7 +80,27 @@ import {
   hasDuplicateFolderName,
   validateMoveOperation,
 } from "@/lib/vault/operations";
-import { DecryptedPreviewCache } from "@/lib/vault/preview-cache";
+import {
+  DecryptedPreviewCache,
+  MAX_PREVIEW_SIZE_BYTES,
+} from "@/lib/vault/preview-cache";
+import {
+  DIRECT_S3_SINGLE_THRESHOLD_BYTES,
+  MULTIPART_PART_SIZE_BYTES,
+  uploadLargeFileMultipart,
+  uploadSingleBlobDirectToS3,
+} from "@/lib/vault/multipart-upload";
+import {
+  downloadFileStreaming,
+  STREAM_DOWNLOAD_THRESHOLD_BYTES,
+} from "@/lib/vault/streaming-download";
+import {
+  deleteUploadSession,
+  doesFileMatchUploadSession,
+  findMatchingResumableSession,
+  listPendingSessionsForRepo,
+  type PersistedUploadSession,
+} from "@/lib/vault/upload-checkpoint-store";
 import {
   EMPTY_VAULT_HISTORY,
   popRedoEntry,
@@ -96,9 +116,11 @@ import {
 } from "@/lib/vault/seq-store";
 import { buildVaultUrl, parseVaultUrl } from "@/lib/vault/url-state";
 import {
+  collectFileBlobIds,
   HfAccountStorageInfo,
   HfDatasetSummary,
   HfSessionInfo,
+  isMultipartFile,
   NavSection,
   NewVaultMetaSchema,
   REPO_NAME_REGEX,
@@ -293,7 +315,12 @@ export function CloudDashboard({
   const [clipboard, setClipboard] = useState<ClipboardState | null>(null);
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   const [uploadTasks, setUploadTasks] = useState<UploadTask[]>([]);
+  const [resumableSessions, setResumableSessions] = useState<
+    PersistedUploadSession[]
+  >([]);
   const [uploadQueueMinimized, setUploadQueueMinimized] = useState(false);
+  const resumeFileInputRef = useRef<HTMLInputElement>(null);
+  const resumeTargetSessionRef = useRef<PersistedUploadSession | null>(null);
   const [isDraggingOver, setIsDraggingOver] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
@@ -431,6 +458,30 @@ export function CloudDashboard({
       window.removeEventListener("resize", closeMenu);
     };
   }, [contextMenu]);
+
+  // Load pending resumable upload sessions from IndexedDB for this repo
+  const refreshResumableSessions = useCallback(async () => {
+    if (!session.repoId) return;
+    try {
+      const list = await listPendingSessionsForRepo(session.repoId);
+      setResumableSessions(list);
+    } catch {
+      // Ignore IndexedDB errors in restricted contexts
+    }
+  }, [session.repoId]);
+
+  useEffect(() => {
+    if (!session.repoId) return;
+    let active = true;
+    listPendingSessionsForRepo(session.repoId)
+      .then((list) => {
+        if (active) setResumableSessions(list);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [session.repoId]);
 
   // Wipe decrypted in-memory cache on unmount
   useEffect(() => {
@@ -1712,171 +1763,263 @@ export function CloudDashboard({
         }
 
         try {
-          const blobId = crypto.randomUUID();
-          const encryptAbort = new AbortController();
-          uploadCancelMapRef.current.set(taskId, () => encryptAbort.abort());
-
-          const { encryptFileToBlobOffMainThread } = await import(
-            "@/lib/crypto/file-worker-client"
-          );
-          const encryptedBlob = await encryptFileToBlobOffMainThread(
-            masterKey,
-            file,
-            blobId,
-            (pct) => {
-              setUploadTasks((prev) =>
-                prev.map((t) =>
-                  t.id === taskId
-                    ? {
-                        ...t,
-                        stage: "encrypting",
-                        progress: Math.min(20, Math.round(pct * 0.2)),
-                      }
-                    : t
-                )
-              );
-            },
-            encryptAbort.signal
+          const commitTitle = formatCommitTitle(
+            settings,
+            "upload_blob",
+            taskId
           );
 
-          if (cancelledUploadIdsRef.current.has(taskId)) {
-            throw new Error("Subida cancelada.");
-          }
+          if (file.size > MULTIPART_PART_SIZE_BYTES) {
+            const repoId = session.repoId ?? "";
+            const matchingSession = repoId
+              ? await findMatchingResumableSession(repoId, file)
+              : null;
+            const abortController = new AbortController();
+            uploadCancelMapRef.current.set(taskId, () =>
+              abortController.abort()
+            );
 
-          setUploadTasks((prev) =>
-            prev.map((t) =>
-              t.id === taskId ? { ...t, stage: "uploading", progress: 20 } : t
-            )
-          );
+            const record = await uploadLargeFileMultipart({
+              file,
+              repoId,
+              uniqueName: matchingSession?.fileName ?? uniqueName,
+              folderId: matchingSession?.folderId ?? targetFolderId,
+              masterKey,
+              commitTitle,
+              existingSession: matchingSession,
+              signal: abortController.signal,
+              onProgress: (info) => {
+                setUploadTasks((prev) =>
+                  prev.map((t) =>
+                    t.id === taskId
+                      ? {
+                          ...t,
+                          stage: info.stage,
+                          progress: info.progress,
+                          bytesUploaded: info.bytesUploaded,
+                          currentPart: info.currentPart,
+                          totalParts: info.totalParts,
+                          speedBps: info.speedBps,
+                          etaSeconds: info.etaSeconds,
+                          isMultipart: true,
+                        }
+                      : t
+                  )
+                );
+              },
+            });
+            uploadedRecords.push(record);
+            void refreshResumableSessions();
+          } else if (file.size > DIRECT_S3_SINGLE_THRESHOLD_BYTES) {
+            const abortController = new AbortController();
+            uploadCancelMapRef.current.set(taskId, () =>
+              abortController.abort()
+            );
 
-          const commitTitle = formatCommitTitle(settings, "upload_blob", blobId);
+            const record = await uploadSingleBlobDirectToS3({
+              file,
+              uniqueName,
+              folderId: targetFolderId,
+              masterKey,
+              commitTitle,
+              signal: abortController.signal,
+              onProgress: (info) => {
+                setUploadTasks((prev) =>
+                  prev.map((t) =>
+                    t.id === taskId
+                      ? {
+                          ...t,
+                          stage: info.stage,
+                          progress: info.progress,
+                          bytesUploaded: info.bytesUploaded,
+                          speedBps: info.speedBps,
+                          etaSeconds: info.etaSeconds,
+                        }
+                      : t
+                  )
+                );
+              },
+            });
+            uploadedRecords.push(record);
+          } else {
+            const blobId = crypto.randomUUID();
+            const encryptAbort = new AbortController();
+            uploadCancelMapRef.current.set(taskId, () => encryptAbort.abort());
 
-          await new Promise<void>((resolve, reject) => {
-            const xhr = new XMLHttpRequest();
-            uploadCancelMapRef.current.set(taskId, () => xhr.abort());
-            xhr.open("POST", "/api/hf/blob");
-            xhr.setRequestHeader("Content-Type", "application/octet-stream");
-            xhr.setRequestHeader("X-Blob-Id", blobId);
-            xhr.setRequestHeader("X-Commit-Title", commitTitle);
-            xhr.setRequestHeader("X-Stream-Progress", "1");
+            const { encryptFileToBlobOffMainThread } = await import(
+              "@/lib/crypto/file-worker-client"
+            );
+            const encryptedBlob = await encryptFileToBlobOffMainThread(
+              masterKey,
+              file,
+              blobId,
+              (pct) => {
+                setUploadTasks((prev) =>
+                  prev.map((t) =>
+                    t.id === taskId
+                      ? {
+                          ...t,
+                          stage: "encrypting",
+                          progress: Math.min(20, Math.round(pct * 0.2)),
+                        }
+                      : t
+                  )
+                );
+              },
+              encryptAbort.signal
+            );
 
-            let processedOffset = 0;
-            let sawDone = false;
-            let streamError: string | null = null;
+            if (cancelledUploadIdsRef.current.has(taskId)) {
+              throw new Error("Subida cancelada.");
+            }
 
-            const updateUploadProgress = (nextPct: number) => {
-              setUploadTasks((prev) =>
-                prev.map((t) =>
-                  t.id === taskId
-                    ? {
-                        ...t,
-                        stage: "uploading",
-                        progress: Math.max(t.progress, nextPct),
-                      }
-                    : t
-                )
-              );
-            };
+            setUploadTasks((prev) =>
+              prev.map((t) =>
+                t.id === taskId ? { ...t, stage: "uploading", progress: 20 } : t
+              )
+            );
 
-            const consumeStreamLines = (flushRemainder = false) => {
-              const chunk = xhr.responseText.slice(processedOffset);
-              if (!chunk) return;
-              const lastNewline = chunk.lastIndexOf("\n");
-              const completePart = flushRemainder
-                ? chunk
-                : lastNewline >= 0
-                  ? chunk.slice(0, lastNewline + 1)
-                  : "";
-              if (!completePart) return;
-              processedOffset += completePart.length;
+            const smallCommitTitle = formatCommitTitle(
+              settings,
+              "upload_blob",
+              blobId
+            );
 
-              for (const rawLine of completePart.split("\n")) {
-                const line = rawLine.trim();
-                if (!line) continue;
-                try {
-                  const event = JSON.parse(line) as
-                    | { type: "progress"; progress: number }
-                    | { type: "done"; ok: boolean; blobId?: string }
-                    | { type: "error"; error?: string };
-                  if (event.type === "progress" && typeof event.progress === "number") {
-                    const hfPct = Math.min(
-                      99,
-                      Math.max(30, 30 + Math.round(event.progress * 69))
-                    );
-                    updateUploadProgress(hfPct);
-                  } else if (event.type === "done" && event.ok) {
-                    sawDone = true;
-                  } else if (event.type === "error") {
-                    streamError = event.error ?? "Fallo al subir blob cifrado.";
+            await new Promise<void>((resolve, reject) => {
+              const xhr = new XMLHttpRequest();
+              uploadCancelMapRef.current.set(taskId, () => xhr.abort());
+              xhr.open("POST", "/api/hf/blob");
+              xhr.setRequestHeader("Content-Type", "application/octet-stream");
+              xhr.setRequestHeader("X-Blob-Id", blobId);
+              xhr.setRequestHeader("X-Commit-Title", smallCommitTitle);
+              xhr.setRequestHeader("X-Stream-Progress", "1");
+
+              let processedOffset = 0;
+              let sawDone = false;
+              let streamError: string | null = null;
+
+              const updateUploadProgress = (nextPct: number) => {
+                setUploadTasks((prev) =>
+                  prev.map((t) =>
+                    t.id === taskId
+                      ? {
+                          ...t,
+                          stage: "uploading",
+                          progress: Math.max(t.progress, nextPct),
+                        }
+                      : t
+                  )
+                );
+              };
+
+              const consumeStreamLines = (flushRemainder = false) => {
+                const chunk = xhr.responseText.slice(processedOffset);
+                if (!chunk) return;
+                const lastNewline = chunk.lastIndexOf("\n");
+                const completePart = flushRemainder
+                  ? chunk
+                  : lastNewline >= 0
+                    ? chunk.slice(0, lastNewline + 1)
+                    : "";
+                if (!completePart) return;
+                processedOffset += completePart.length;
+
+                for (const rawLine of completePart.split("\n")) {
+                  const line = rawLine.trim();
+                  if (!line) continue;
+                  try {
+                    const event = JSON.parse(line) as
+                      | { type: "progress"; progress: number }
+                      | { type: "done"; ok: boolean; blobId?: string }
+                      | { type: "error"; error?: string };
+                    if (
+                      event.type === "progress" &&
+                      typeof event.progress === "number"
+                    ) {
+                      const hfPct = Math.min(
+                        99,
+                        Math.max(30, 30 + Math.round(event.progress * 69))
+                      );
+                      updateUploadProgress(hfPct);
+                    } else if (event.type === "done" && event.ok) {
+                      sawDone = true;
+                    } else if (event.type === "error") {
+                      streamError =
+                        event.error ?? "Fallo al subir blob cifrado.";
+                    }
+                  } catch {
+                    // Ignore malformed partial line
                   }
+                }
+              };
+
+              xhr.upload.onprogress = (ev) => {
+                if (!ev.lengthComputable || ev.total <= 0) return;
+                const localPct = Math.min(
+                  30,
+                  Math.max(20, 20 + Math.round((ev.loaded / ev.total) * 10))
+                );
+                updateUploadProgress(localPct);
+              };
+              xhr.onprogress = () => {
+                if (xhr.status >= 200 && xhr.status < 300) {
+                  consumeStreamLines(false);
+                }
+              };
+              xhr.onload = () => {
+                if (xhr.status >= 200 && xhr.status < 300) {
+                  consumeStreamLines(true);
+                  if (streamError) {
+                    reject(new Error(streamError));
+                    return;
+                  }
+                  if (sawDone) {
+                    resolve();
+                    return;
+                  }
+                  reject(
+                    new Error("La subida se interrumpió antes de completarse.")
+                  );
+                  return;
+                }
+                try {
+                  const data = JSON.parse(xhr.responseText);
+                  reject(
+                    new Error(data.error ?? "Fallo al subir blob cifrado.")
+                  );
                 } catch {
-                  // Ignore malformed partial line
+                  reject(new Error("Fallo al subir blob cifrado."));
                 }
-              }
-            };
+              };
+              xhr.onerror = () => {
+                reject(new Error("Error de red al subir blob cifrado."));
+              };
+              xhr.onabort = () => {
+                reject(new Error("Subida cancelada."));
+              };
+              xhr.send(encryptedBlob);
+            });
 
-            xhr.upload.onprogress = (ev) => {
-              if (!ev.lengthComputable || ev.total <= 0) return;
-              const localPct = Math.min(
-                30,
-                Math.max(20, 20 + Math.round((ev.loaded / ev.total) * 10))
-              );
-              updateUploadProgress(localPct);
-            };
-            xhr.onprogress = () => {
-              if (xhr.status >= 200 && xhr.status < 300) {
-                consumeStreamLines(false);
-              }
-            };
-            xhr.onload = () => {
-              if (xhr.status >= 200 && xhr.status < 300) {
-                consumeStreamLines(true);
-                if (streamError) {
-                  reject(new Error(streamError));
-                  return;
-                }
-                if (sawDone) {
-                  resolve();
-                  return;
-                }
-                reject(new Error("La subida se interrumpió antes de completarse."));
-                return;
-              }
-              try {
-                const data = JSON.parse(xhr.responseText);
-                reject(new Error(data.error ?? "Fallo al subir blob cifrado."));
-              } catch {
-                reject(new Error("Fallo al subir blob cifrado."));
-              }
-            };
-            xhr.onerror = () => {
-              reject(new Error("Error de red al subir blob cifrado."));
-            };
-            xhr.onabort = () => {
-              reject(new Error("Subida cancelada."));
-            };
-            xhr.send(encryptedBlob);
-          });
+            const extMatch = uniqueName.match(/(\.[^.]+)$/);
+            const now = new Date().toISOString();
 
-          const extMatch = uniqueName.match(/(\.[^.]+)$/);
-          const now = new Date().toISOString();
-
-          const record: VaultFile = {
-            id: crypto.randomUUID(),
-            blobId,
-            cipherFormat: "CF02",
-            name: uniqueName,
-            extension: extMatch ? extMatch[1].toLowerCase() : "",
-            mimeType: file.type || "application/octet-stream",
-            size: file.size,
-            encryptedSize: encryptedBlob.size,
-            folderId: targetFolderId,
-            starred: false,
-            trashed: false,
-            createdAt: now,
-            updatedAt: now,
-          };
-          uploadedRecords.push(record);
+            const record: VaultFile = {
+              id: crypto.randomUUID(),
+              blobId,
+              cipherFormat: "CF02",
+              name: uniqueName,
+              extension: extMatch ? extMatch[1].toLowerCase() : "",
+              mimeType: file.type || "application/octet-stream",
+              size: file.size,
+              encryptedSize: encryptedBlob.size,
+              folderId: targetFolderId,
+              starred: false,
+              trashed: false,
+              createdAt: now,
+              updatedAt: now,
+            };
+            uploadedRecords.push(record);
+          }
 
           setUploadTasks((prev) =>
             prev.map((t) =>
@@ -1949,6 +2092,19 @@ export function CloudDashboard({
 
   async function handleDownloadFile(file: VaultFile) {
     try {
+      if (
+        isMultipartFile(file) ||
+        file.size > STREAM_DOWNLOAD_THRESHOLD_BYTES ||
+        file.size > MAX_PREVIEW_SIZE_BYTES
+      ) {
+        toast.info("Iniciando descarga en streaming...", {
+          description: file.name,
+        });
+        await downloadFileStreaming(file, masterKey);
+        toast.success("Descarga completada", { description: file.name });
+        return;
+      }
+
       const cached = previewCache.get(file.blobId);
       let plainBytes = cached?.plainBytes;
 
@@ -2256,33 +2412,37 @@ export function CloudDashboard({
     const remainingBlobIds = new Set(
       manifestRef.current.files
         .filter((f) => !fileIdsToDelete.has(f.id))
-        .map((f) => f.blobId)
+        .flatMap((f) => collectFileBlobIds(f))
     );
     const blobIdsToDelete = Array.from(
       new Set(
         filesToDelete
-          .map((f) => f.blobId)
+          .flatMap((f) => collectFileBlobIds(f))
           .filter((bId) => !remainingBlobIds.has(bId))
       )
     );
 
     try {
       if (blobIdsToDelete.length > 0) {
-        const res = await fetch("/api/hf/blobs/delete", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            blobIds: blobIdsToDelete,
-            commitTitle: formatCommitTitle(
-              settings,
-              "delete_blobs",
-              `${blobIdsToDelete.length} blob(s)`
-            ),
-          }),
-        });
-        if (!res.ok) {
-          const data = await res.json().catch(() => ({}));
-          throw new Error(data.error ?? "Error al eliminar blobs de HF.");
+        const DELETE_BATCH_SIZE = 2000;
+        for (let i = 0; i < blobIdsToDelete.length; i += DELETE_BATCH_SIZE) {
+          const batch = blobIdsToDelete.slice(i, i + DELETE_BATCH_SIZE);
+          const res = await fetch("/api/hf/blobs/delete", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              blobIds: batch,
+              commitTitle: formatCommitTitle(
+                settings,
+                "delete_blobs",
+                `${batch.length} blob(s)`
+              ),
+            }),
+          });
+          if (!res.ok) {
+            const data = await res.json().catch(() => ({}));
+            throw new Error(data.error ?? "Error al eliminar blobs de HF.");
+          }
         }
       }
 
@@ -4527,9 +4687,32 @@ export function CloudDashboard({
           )}
         </AnimatePresence>
 
+        {/* Hidden input for resuming interrupted multipart uploads */}
+        <input
+          ref={resumeFileInputRef}
+          type="file"
+          className="hidden"
+          onChange={async (e) => {
+            const file = e.target.files?.[0];
+            e.target.value = "";
+            const target = resumeTargetSessionRef.current;
+            resumeTargetSessionRef.current = null;
+            if (!file || !target) return;
+
+            const check = doesFileMatchUploadSession(file, target);
+            if (!check.matches) {
+              toast.error("Archivo no compatible para reanudar", {
+                description: check.reason,
+              });
+              return;
+            }
+            await handleUploadFiles([file]);
+          }}
+        />
+
         {/* Upload Progress Queue */}
         <AnimatePresence>
-          {uploadTasks.length > 0 && (
+          {(uploadTasks.length > 0 || resumableSessions.length > 0) && (
             <motion.div
               key="upload-queue"
               initial={{ opacity: 0, transform: "translateY(16px) scale(0.96)" }}
@@ -4636,9 +4819,13 @@ export function CloudDashboard({
                               <CheckCircle2 className="w-3 h-3 shrink-0" />
                             )}
                             {task.stage === "encrypting" &&
-                              `Cifrando... ${task.progress}%`}
+                              (task.totalParts && task.totalParts > 1
+                                ? `Cifrando parte ${task.currentPart ?? 1}/${task.totalParts}...`
+                                : `Cifrando... ${task.progress}%`)}
                             {task.stage === "uploading" &&
-                              `Subiendo... ${task.progress}%`}
+                              (task.totalParts && task.totalParts > 1
+                                ? `Parte ${task.currentPart ?? 1}/${task.totalParts} · ${task.progress}%`
+                                : `Subiendo... ${task.progress}%`)}
                             {task.stage === "syncing" && "Sincronizando..."}
                             {task.stage === "done" && "Listo"}
                             {task.stage === "error" && "Error"}
@@ -4682,6 +4869,60 @@ export function CloudDashboard({
                         </div>
                       </motion.div>
                     ))}
+                    {resumableSessions
+                      .filter(
+                        (s) =>
+                          !uploadTasks.some(
+                            (t) =>
+                              t.fileName === s.fileName &&
+                              (t.stage === "encrypting" ||
+                                t.stage === "uploading" ||
+                                t.stage === "syncing")
+                          )
+                      )
+                      .map((s) => {
+                        const pct = Math.round(
+                          (s.completedParts.length / Math.max(1, s.totalParts)) *
+                            100
+                        );
+                        return (
+                          <div
+                            key={s.uploadId}
+                            className="rounded-xl border border-[#23293B] bg-[#0D1017] p-2.5 space-y-2"
+                          >
+                            <div className="flex items-center justify-between gap-2 text-xs">
+                              <span className="text-[#CBD5E1] truncate min-w-0 flex-1">
+                                {s.fileName}
+                              </span>
+                              <span className="text-[11px] font-mono text-amber-300 shrink-0">
+                                {s.completedParts.length}/{s.totalParts} · {pct}%
+                              </span>
+                            </div>
+                            <div className="flex items-center justify-end gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  resumeTargetSessionRef.current = s;
+                                  resumeFileInputRef.current?.click();
+                                }}
+                                className="rounded-md bg-blue-600/90 hover:bg-blue-500 px-2 py-1 text-[11px] font-medium text-white cursor-pointer"
+                              >
+                                Reanudar
+                              </button>
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  await deleteUploadSession(s.uploadId);
+                                  void refreshResumableSessions();
+                                }}
+                                className="rounded-md border border-[#23293B] bg-[#151926] hover:bg-[#1C2233] px-2 py-1 text-[11px] text-[#94A3B8] hover:text-red-400 cursor-pointer"
+                              >
+                                Descartar
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
                   </AnimatePresence>
                 </div>
               )}

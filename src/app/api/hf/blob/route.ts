@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -55,7 +56,7 @@ export async function POST(request: Request) {
         blobId
       );
       const tmpDir =
-        process.env.CLOUDFACE_TMP_DIR || path.join(process.cwd(), "tmp");
+        process.env.CLOUDFACE_TMP_DIR || path.join(os.tmpdir(), "cloudface-tmp");
       await fs.promises.mkdir(tmpDir, { recursive: true });
       tmpFilePath = path.join(
         tmpDir,
