@@ -1242,14 +1242,14 @@ export function CloudDashboard({
         if (switched) {
           previewCache.clear();
           setMobileNavOpen(false);
-          toast.success("Unidad cambiada", {
-            description: `Dataset activo: ${dataset.id}`,
+          toast.success(m.dashboard.toastDriveSwitchedTitle, {
+            description: t(m.dashboard.toastActiveDatasetDesc, { id: dataset.id }),
           });
           return;
         }
       } catch (err: unknown) {
-        toast.error("No se pudo cambiar de unidad", {
-          description: err instanceof Error ? err.message : "Error de red.",
+        toast.error(m.dashboard.toastSwitchDriveErrTitle, {
+          description: err instanceof Error ? err.message : m.dashboard.toastNetworkErr,
         });
         return;
       } finally {
@@ -1512,8 +1512,8 @@ export function CloudDashboard({
       setDatasetPassword("");
       setDatasetConfirmPassword("");
       setModal({ type: "none" });
-      toast.success("Unidad desbloqueada", {
-        description: `Dataset activo: ${target.id}`,
+      toast.success(m.dashboard.toastDriveUnlockedTitle, {
+        description: t(m.dashboard.toastActiveDatasetDesc, { id: target.id }),
       });
     } catch (err: unknown) {
       if (err instanceof DOMException && err.name === "OperationError") {
@@ -2908,7 +2908,7 @@ export function CloudDashboard({
     if (!clipboard || clipboard.items.length === 0) return;
     if (section !== "drive") {
       toast.error("No se puede pegar aquí", {
-        description: "Navega a Mi Nube para pegar elementos.",
+        description: m.dashboard.toastCannotPasteHereDesc,
       });
       return;
     }
@@ -3457,14 +3457,14 @@ export function CloudDashboard({
                   unitsExpanded ? "rotate-0" : "-rotate-90"
                 }`}
               />
-              <span>Unidades</span>
+              <span>{m.dashboard.drivesHeading}</span>
             </button>
             <div className="flex items-center gap-1">
               <button
                 type="button"
                 onClick={() => void refreshDatasets()}
-                title="Actualizar unidades"
-                aria-label="Actualizar unidades"
+                title={m.dashboard.refreshDrivesTitle}
+                aria-label={m.dashboard.refreshDrivesTitle}
                 className="cf-press cf-btn p-1 rounded-md text-[#94A3B8] hover:text-[#F1F5F9] hover:bg-[#151926] cursor-pointer"
               >
                 <RefreshCw
@@ -3476,12 +3476,12 @@ export function CloudDashboard({
               <button
                 type="button"
                 onClick={openCreateDatasetModal}
-                title="Crear nuevo Dataset"
-                aria-label="Crear nuevo Dataset"
+                title={m.dashboard.newDriveTitle}
+                aria-label={m.dashboard.newDriveTitle}
                 className="cf-press cf-btn inline-flex items-center gap-1 rounded-md bg-blue-600/15 hover:bg-blue-600/25 border border-blue-500/30 px-1.5 py-0.5 text-[11px] font-medium text-blue-300 cursor-pointer"
               >
                 <Plus className="w-3 h-3 cf-icon-motion cf-icon-pop" />
-                <span>Nuevo</span>
+                <span>{m.dashboard.newDriveBtn}</span>
               </button>
             </div>
           </div>
@@ -3696,21 +3696,28 @@ export function CloudDashboard({
             <div className="space-y-0.5">
               <p className="text-[11px] text-[#94A3B8] tabular-nums truncate">
                 {hfStorage
-                  ? `${formatBytes(hfStorage.usedBytes)} de ${formatBytes(hfStorage.quotaBytes)} usados`
+                  ? t(m.dashboard.storageUsedOfQuota, {
+                      used: formatBytes(hfStorage.usedBytes),
+                      quota: formatBytes(hfStorage.quotaBytes),
+                    })
                   : hfStorageLoading
-                    ? "Calculando..."
-                    : "No disponible"}
+                    ? m.dashboard.storageCalculating
+                    : m.dashboard.storageUnavailable}
               </p>
               {hfStorage && (
                 <p className="text-[10px] text-[#94A3B8] tabular-nums truncate">
-                  {formatBytes(hfStorage.remainingBytes)} restantes en{" "}
-                  {formatBytes(hfStorage.quotaBytes)}
+                  {t(m.dashboard.storageRemainingInQuota, {
+                    remaining: formatBytes(hfStorage.remainingBytes),
+                    quota: formatBytes(hfStorage.quotaBytes),
+                  })}
                 </p>
               )}
               {hfStorage && settings.quotas.customVaultQuotaGb && (
                 <p className="text-[10px] text-blue-300/90 tabular-nums truncate">
-                  Cuota local: {formatBytes(hfStorage.activeRepoUsedBytes)} /{" "}
-                  {settings.quotas.customVaultQuotaGb} GB
+                  {t(m.dashboard.localQuota, {
+                    used: formatBytes(hfStorage.activeRepoUsedBytes),
+                    quota: settings.quotas.customVaultQuotaGb,
+                  })}
                 </p>
               )}
             </div>
@@ -3726,7 +3733,7 @@ export function CloudDashboard({
           className="cf-press cf-btn w-full flex items-center justify-center gap-1.5 rounded-lg border border-[#23293B] bg-[#151926] hover:bg-[#1C2233] hover:text-[#F1F5F9] hover:border-[#334155] px-2.5 py-2 text-xs font-medium text-[#CBD5E1] cursor-pointer"
         >
           <Settings className="w-3.5 h-3.5 cf-icon-motion cf-icon-spin text-blue-400" />
-          <span>Ajustes</span>
+          <span>{m.dashboard.settingsBtn}</span>
         </button>
       </div>
     </div>
@@ -3968,7 +3975,7 @@ export function CloudDashboard({
                         : "text-[#94A3B8] hover:text-[#F1F5F9]"
                   }`}
                 >
-                  Mi Nube
+                  {m.dashboard.navMyCloud}
                 </button>
                 <AnimatePresence initial={false}>
                   {breadcrumbs.map((folder) => (
@@ -4556,14 +4563,14 @@ export function CloudDashboard({
                       <thead>
                         <tr className="border-b border-[#23293B] text-xs font-medium text-[#94A3B8]">
                           <th className="py-3 px-4 w-10"></th>
-                          <th className="py-3 px-2">Nombre</th>
+                          <th className="py-3 px-2">{m.dashboard.colName}</th>
                           <th className="py-3 px-4 hidden sm:table-cell">
-                            Tamaño
+                            {m.dashboard.colSize}
                           </th>
                           <th className="py-3 px-4 hidden md:table-cell">
-                            Modificado
+                            {m.dashboard.colModified}
                           </th>
-                          <th className="py-3 px-4 text-right">Acciones</th>
+                          <th className="py-3 px-4 text-right">{m.dashboard.colActions}</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-[#23293B]/60 text-sm">
@@ -6675,8 +6682,8 @@ export function CloudDashboard({
                           />
                           <span className="text-xs font-medium text-[#F1F5F9] truncate">
                             {dragMoveState.items.length === 1
-                              ? folder?.name ?? "Carpeta"
-                              : `${dragMoveState.items.length} elementos`}
+                              ? folder?.name ?? m.common.folder
+                              : t(m.dashboard.dragItemsCount, { count: dragMoveState.items.length })}
                           </span>
                         </>
                       );
@@ -6691,8 +6698,8 @@ export function CloudDashboard({
                         />
                         <span className="text-xs font-medium text-[#F1F5F9] truncate">
                           {dragMoveState.items.length === 1
-                            ? file?.name ?? "Archivo"
-                            : `${dragMoveState.items.length} elementos`}
+                            ? file?.name ?? m.common.file
+                            : t(m.dashboard.dragItemsCount, { count: dragMoveState.items.length })}
                         </span>
                       </>
                     );

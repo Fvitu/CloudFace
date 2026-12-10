@@ -296,12 +296,14 @@ export function SpreadsheetViewer({
         <div className="flex items-center gap-2 text-xs text-[#94A3B8]">
           <Table2 className="w-4 h-4 text-emerald-400 shrink-0" />
           <span>
-            {currentSheet?.totalRows ?? 0} filas × {currentSheet?.totalCols ?? 0}{" "}
-            columnas
+            {t(m.preview.spreadsheet.dimensions, {
+              rows: currentSheet?.totalRows ?? 0,
+              cols: currentSheet?.totalCols ?? 0,
+            })}
           </span>
           {currentSheet?.truncated && (
             <span className="rounded-md bg-amber-500/15 px-2 py-0.5 text-[11px] text-amber-300">
-              Vista limitada a 1,000 × 50
+              {m.preview.spreadsheet.truncatedBadge}
             </span>
           )}
         </div>
@@ -311,8 +313,8 @@ export function SpreadsheetViewer({
             <button
               type="button"
               onClick={() => setZoom((z) => Math.max(70, z - 10))}
-              title="Alejar"
-              aria-label="Alejar"
+              title={m.preview.spreadsheet.zoomOut}
+              aria-label={m.preview.spreadsheet.zoomOut}
               className="cf-press cf-btn rounded-lg p-1.5 text-[#CBD5E1] hover:text-white hover:bg-[#1C2233] cursor-pointer"
             >
               <ZoomOut className="w-3.5 h-3.5" />
@@ -323,8 +325,8 @@ export function SpreadsheetViewer({
             <button
               type="button"
               onClick={() => setZoom((z) => Math.min(150, z + 10))}
-              title="Acercar"
-              aria-label="Acercar"
+              title={m.preview.spreadsheet.zoomIn}
+              aria-label={m.preview.spreadsheet.zoomIn}
               className="cf-press cf-btn rounded-lg p-1.5 text-[#CBD5E1] hover:text-white hover:bg-[#1C2233] cursor-pointer"
             >
               <ZoomIn className="w-3.5 h-3.5" />
@@ -337,7 +339,7 @@ export function SpreadsheetViewer({
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Buscar en la hoja..."
+              placeholder={m.preview.spreadsheet.searchPlaceholder}
               className="w-full rounded-lg border border-[#23293B] bg-[#0B0E15] pl-8 pr-3 py-1 text-xs text-[#F1F5F9] placeholder-[#64748B] focus:border-emerald-500 focus:outline-none"
             />
           </div>

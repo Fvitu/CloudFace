@@ -121,7 +121,7 @@ function FilePreviewSession({
   onFileUpdated,
   onSavingChange,
 }: FilePreviewSessionProps) {
-  const { m } = useI18n();
+  const { m, t } = useI18n();
   const category = getFileCategory(file.extension, file.mimeType);
   const previewKind = getPreviewKind(file.extension, file.mimeType);
   const editable = isTextEditable(file.extension, file.mimeType);
@@ -406,7 +406,7 @@ function FilePreviewSession({
               </h2>
               {isDirty && (
                 <span className="inline-flex items-center rounded-md bg-amber-500/15 px-1.5 py-0.5 text-[11px] font-medium text-amber-300 shrink-0">
-                  Sin guardar
+                  {m.preview.unsavedBadge}
                 </span>
               )}
             </div>
@@ -423,7 +423,7 @@ function FilePreviewSession({
               <span className="hidden sm:inline">·</span>
               <span className="hidden sm:inline-flex items-center gap-1 text-emerald-400">
                 <ShieldCheck className="w-3 h-3" />
-                Descifrado en memoria
+                {m.preview.decryptedInMemory}
               </span>
             </p>
           </div>
@@ -573,7 +573,7 @@ function FilePreviewSession({
                 {streamingDownloadPct !== null && (
                   <div className="space-y-1.5">
                     <p className="text-xs text-blue-300 tabular-nums">
-                      Descargando y descifrando en streaming... {streamingDownloadPct}%
+                      {t(m.preview.streamingDecrypting, { progress: streamingDownloadPct })}
                     </p>
                     <div className="w-full h-1.5 rounded-full bg-[#090B10] overflow-hidden">
                       <div
@@ -636,10 +636,10 @@ function FilePreviewSession({
                 <ShieldCheck className="w-8 h-8 text-amber-400 mx-auto" />
                 <div className="space-y-1.5">
                   <p className="text-sm font-semibold text-[#F1F5F9]">
-                    Archivo grande ({formatBytes(file.size)})
+                    {t(m.preview.largeFileTitle, { size: formatBytes(file.size) })}
                   </p>
                   <p className="text-xs text-[#94A3B8] leading-relaxed">
-                    Para previsualizarlo, el navegador descargará y descifrará el archivo completo en memoria RAM.
+                    {m.preview.largeFileDesc}
                   </p>
                 </div>
                 <div className="flex items-center justify-center gap-2.5 pt-1">
@@ -651,14 +651,14 @@ function FilePreviewSession({
                     }}
                     className="cf-press cf-btn rounded-xl bg-blue-600 hover:bg-blue-500 px-4 py-2 text-xs font-medium text-white cursor-pointer"
                   >
-                    Descifrar y previsualizar
+                    {m.preview.decryptAndPreviewBtn}
                   </button>
                   <button
                     type="button"
                     onClick={onClose}
                     className="cf-press cf-btn rounded-xl border border-[#23293B] bg-[#151926] hover:bg-[#1C2233] px-4 py-2 text-xs font-medium text-[#CBD5E1] cursor-pointer"
                   >
-                    Cancelar
+                    {m.common.cancel}
                   </button>
                 </div>
               </div>
@@ -669,7 +669,7 @@ function FilePreviewSession({
               >
                 <div className="w-7 h-7 rounded-full border-2 border-blue-500 border-t-transparent animate-spin" />
                 <p className="text-sm text-[#CBD5E1] tabular-nums">
-                  Descargando y descifrando AES-256-GCM... {progress}%
+                  {t(m.preview.decryptingAesProgress, { progress })}
                 </p>
                 <div className="w-64 h-1.5 rounded-full bg-[#090B10] overflow-hidden">
                   <div

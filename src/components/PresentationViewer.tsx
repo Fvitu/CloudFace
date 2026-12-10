@@ -1099,7 +1099,10 @@ export function PresentationViewer({
         <div className="flex items-center gap-2 text-xs text-[#94A3B8]">
           <Presentation className="w-4 h-4 text-orange-400 shrink-0" />
           <span className="font-mono text-[#F1F5F9]">
-            Diapositiva {currentIdx + 1} / {slides.length}
+            {t(m.preview.presentation.slideOfTotal, {
+              current: currentIdx + 1,
+              total: slides.length,
+            })}
           </span>
         </div>
 
@@ -1166,7 +1169,7 @@ export function PresentationViewer({
                 />
               ) : (
                 <div className="w-full h-full flex items-center justify-center bg-white text-slate-400 text-xs font-mono">
-                  Diapositiva {s.number}
+                  {t(m.preview.presentation.slideHeading, { num: s.number })}
                 </div>
               )}
             </div>
@@ -1176,7 +1179,7 @@ export function PresentationViewer({
         {showNotes && slide.notes && (
           <div className="border-t border-slate-300 bg-[#F8FAFC] px-5 py-3 text-xs text-slate-700 whitespace-pre-wrap max-h-36 overflow-y-auto shrink-0">
             <p className="font-semibold text-[#D24726] mb-1">
-              Notas del orador (Diapositiva {slide.number})
+              {t(m.preview.presentation.speakerNotesHeading, { num: slide.number })}
             </p>
             {slide.notes}
           </div>
