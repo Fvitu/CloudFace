@@ -3,6 +3,7 @@ import { z } from "zod";
 import { toFriendlyApiErrorResponse } from "@/lib/server/api-error";
 import {
   downloadRepoFile,
+  getRepoFileEtag,
   uploadRepoFiles,
   validateOwnedRepoId,
 } from "@/lib/server/hf-client";
@@ -68,12 +69,43 @@ export async function GET(request: Request) {
       );
     }
 
-    if (part === "enc") {
-      const encBlob = await downloadRepoFile(
+    if (part === "etag") {
+      const etag = await getRepoFileEtag(
         session.token,
         targetRepoId,
         "vault.enc"
+      ).catch(() => null);
+      return NextResponse.json(
+        { etag },
+        { headers: { "Cache-Control": "no-store" } }
       );
+    }
+
+    if (part === "enc") {
+      const ifNoneMatch = request.headers.get("if-none-match")?.trim();
+      if (ifNoneMatch) {
+        const remoteEtag = await getRepoFileEtag(
+          session.token,
+          targetRepoId,
+          "vault.enc"
+        ).catch(() => null);
+        if (remoteEtag && remoteEtag === ifNoneMatch) {
+          return new NextResponse(null, {
+            status: 304,
+            headers: {
+              ETag: remoteEtag,
+              "Cache-Control": "no-store",
+            },
+          });
+        }
+      }
+
+      const [encBlob, remoteEtag] = await Promise.all([
+        downloadRepoFile(session.token, targetRepoId, "vault.enc"),
+        getRepoFileEtag(session.token, targetRepoId, "vault.enc").catch(
+          () => null
+        ),
+      ]);
 
       if (!encBlob) {
         return NextResponse.json(
@@ -85,6 +117,9 @@ export async function GET(request: Request) {
       const headers = new Headers();
       headers.set("Content-Type", "application/octet-stream");
       headers.set("Cache-Control", "no-store");
+      if (remoteEtag) {
+        headers.set("ETag", remoteEtag);
+      }
       if (encBlob.size > 0) {
         headers.set("Content-Length", String(encBlob.size));
       }

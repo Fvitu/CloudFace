@@ -286,6 +286,28 @@ export function CloudDashboard({
     seq: initialManifest.seq ?? 0,
     updatedAt: initialManifest.updatedAt,
   });
+  const lastVaultEtagRef = useRef<string | null>(null);
+  const refreshVaultEtag = useCallback(async (repoId?: string) => {
+    try {
+      const q = repoId ? `&repoId=${encodeURIComponent(repoId)}` : "";
+      const res = await fetch(`/api/hf/vault?part=etag${q}`, {
+        cache: "no-store",
+      });
+      if (res.ok) {
+        const data = (await res.json()) as { etag?: string | null };
+        if (data.etag) {
+          lastVaultEtagRef.current = data.etag;
+        }
+      }
+    } catch {
+      // Best-effort ETag cache
+    }
+  }, []);
+
+  useEffect(() => {
+    lastVaultEtagRef.current = null;
+    void refreshVaultEtag(session.repoId);
+  }, [refreshVaultEtag, session.repoId]);
   const pendingMutationCountRef = useRef(0);
   const pendingSaveGenRef = useRef(0);
   const isUnloadingRef = useRef(false);
@@ -728,10 +750,21 @@ export function CloudDashboard({
 
           // Check if another client (e.g., CloudFace Desktop) updated vault.enc concurrently
           if (!options?.skipRemoteMerge) {
+            const checkHeaders: HeadersInit = {};
+            if (lastVaultEtagRef.current) {
+              checkHeaders["If-None-Match"] = lastVaultEtagRef.current;
+            }
             const checkRes = await fetch("/api/hf/vault?part=enc", {
               cache: "no-store",
+              headers: checkHeaders,
             });
-            if (checkRes.ok) {
+            if (checkRes.status === 304) {
+              // Remote vault.enc matches our cached ETag; no download needed.
+            } else if (checkRes.ok) {
+              const newEtag = checkRes.headers.get("etag");
+              if (newEtag) {
+                lastVaultEtagRef.current = newEtag;
+              }
               const remoteEncBytes = new Uint8Array(
                 await checkRes.arrayBuffer()
               );
@@ -788,6 +821,8 @@ export function CloudDashboard({
             seq: manifestToSave.seq ?? 0,
             updatedAt: manifestToSave.updatedAt,
           };
+          lastVaultEtagRef.current = null;
+          void refreshVaultEtag(session.repoId);
           return manifestToSave;
         } catch (err) {
           manifestRef.current = previous;
@@ -821,7 +856,7 @@ export function CloudDashboard({
       );
       return await task;
     },
-    [masterKey, onManifestChange, session.repoId]
+    [masterKey, onManifestChange, refreshVaultEtag, session.repoId]
   );
 
   const handleUndo = useCallback(async () => {
@@ -849,15 +884,15 @@ export function CloudDashboard({
       ) {
         navigateTo("drive", null, { replace: true });
       }
-      toast.info(`Deshecho: ${entry.label}`);
+      toast.info(t(m.dashboard.toastUndone, { label: entry.label }));
     } catch (err: unknown) {
       historyRef.current = prevHistory;
       setHistory(prevHistory);
-      toast.error("Error al deshacer", {
-        description: err instanceof Error ? err.message : "Error de red.",
+      toast.error(m.dashboard.toastUndoErr, {
+        description: err instanceof Error ? err.message : m.dashboard.toastNetworkErr,
       });
     }
-  }, [currentFolderId, navigateTo, persistManifest, settings]);
+  }, [currentFolderId, m.dashboard.toastNetworkErr, m.dashboard.toastUndoErr, m.dashboard.toastUndone, navigateTo, persistManifest, settings, t]);
 
   const handleRedo = useCallback(async () => {
     const prevHistory = historyRef.current;
@@ -884,23 +919,40 @@ export function CloudDashboard({
       ) {
         navigateTo("drive", null, { replace: true });
       }
-      toast.info(`Rehecho: ${entry.label}`);
+      toast.info(t(m.dashboard.toastRedone, { label: entry.label }));
     } catch (err: unknown) {
       historyRef.current = prevHistory;
       setHistory(prevHistory);
-      toast.error("Error al rehacer", {
-        description: err instanceof Error ? err.message : "Error de red.",
+      toast.error(m.dashboard.toastRedoErr, {
+        description: err instanceof Error ? err.message : m.dashboard.toastNetworkErr,
       });
     }
-  }, [currentFolderId, navigateTo, persistManifest, settings]);
+  }, [currentFolderId, m.dashboard.toastNetworkErr, m.dashboard.toastRedoErr, m.dashboard.toastRedone, navigateTo, persistManifest, settings, t]);
 
   async function handleRefreshFromHf() {
     setSyncing(true);
     try {
-      const res = await fetch("/api/hf/vault?part=enc", { cache: "no-store" });
+      const headers: HeadersInit = {};
+      if (lastVaultEtagRef.current) {
+        headers["If-None-Match"] = lastVaultEtagRef.current;
+      }
+      const res = await fetch("/api/hf/vault?part=enc", {
+        cache: "no-store",
+        headers,
+      });
+      if (res.status === 304) {
+        toast.success(m.dashboard.toastVaultSynced, {
+          description: m.dashboard.toastVaultSyncedDesc,
+        });
+        return;
+      }
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
         throw new Error(data.error ?? m.dashboard.errReadRemoteVault);
+      }
+      const newEtag = res.headers.get("etag");
+      if (newEtag) {
+        lastVaultEtagRef.current = newEtag;
       }
       const encBytes = new Uint8Array(await res.arrayBuffer());
       const storedMinSeq = getStoredMinSeq(session.repoId);
@@ -926,8 +978,8 @@ export function CloudDashboard({
         description: m.dashboard.toastVaultSyncedDesc,
       });
     } catch (err: unknown) {
-      toast.error("Error al sincronizar", {
-        description: err instanceof Error ? err.message : "Fallo de red.",
+      toast.error(m.dashboard.toastSyncErr, {
+        description: err instanceof Error ? err.message : m.dashboard.toastNetworkErr,
       });
     } finally {
       setSyncing(false);
@@ -2199,7 +2251,7 @@ export function CloudDashboard({
             )
           );
           if (!cancelledUploadIdsRef.current.has(taskId)) {
-            toast.error(`Error al subir ${file.name}`, {
+            toast.error(t(m.dashboard.toastUploadFileErr, { name: file.name }), {
               description: msg,
             });
           }
@@ -2234,10 +2286,10 @@ export function CloudDashboard({
         highlightNewItem(uploadedRecords[uploadedRecords.length - 1].id);
         toast.success(
           uploadedRecords.length === 1
-            ? "Archivo cifrado y subido"
-            : `${uploadedRecords.length} archivos cifrados y subidos`,
+            ? m.dashboard.toastFileEncryptedUploaded
+            : t(m.dashboard.toastFilesEncryptedUploaded, { count: uploadedRecords.length }),
           {
-            description: "Respaldo actualizado en tu repositorio de Hugging Face.",
+            description: m.dashboard.toastBackupUpdatedDesc,
           }
         );
         void refreshHfStorage();
@@ -2245,7 +2297,7 @@ export function CloudDashboard({
       } catch (err: unknown) {
         toast.error(m.dashboard.toastIndexUpdateErr, {
           description:
-            err instanceof Error ? err.message : "Intenta sincronizar.",
+            err instanceof Error ? err.message : m.dashboard.toastTrySyncDesc,
         });
       }
     }
@@ -2262,11 +2314,11 @@ export function CloudDashboard({
         file.size > STREAM_DOWNLOAD_THRESHOLD_BYTES ||
         file.size > MAX_PREVIEW_SIZE_BYTES
       ) {
-        toast.info("Iniciando descarga en streaming...", {
+        toast.info(m.dashboard.toastStreamDownloadStart, {
           description: file.name,
         });
         await downloadFileStreaming(file, masterKey);
-        toast.success("Descarga completada", { description: file.name });
+        toast.success(m.dashboard.toastDownloadComplete, { description: file.name });
         return;
       }
 
@@ -2274,7 +2326,7 @@ export function CloudDashboard({
       let plainBytes = cached?.plainBytes;
 
       if (!plainBytes) {
-        toast.info("Descifrando archivo...", {
+        toast.info(m.dashboard.toastDecryptingFile, {
           description: file.name,
         });
         const entry = await previewCache.getOrLoad(file, masterKey);
@@ -2295,9 +2347,9 @@ export function CloudDashboard({
       a.remove();
       URL.revokeObjectURL(url);
     } catch (err: unknown) {
-      toast.error("Error al descargar", {
+      toast.error(m.dashboard.toastDownloadErr, {
         description:
-          err instanceof Error ? err.message : "No se pudo descifrar.",
+          err instanceof Error ? err.message : m.dashboard.errCouldNotDecrypt,
       });
     }
   }
@@ -2312,7 +2364,7 @@ export function CloudDashboard({
     e.preventDefault();
     const name = folderNameInput.trim();
     if (!name) {
-      triggerModalValidationError("Ingresa un nombre para la carpeta.");
+      triggerModalValidationError(m.dashboard.errEnterFolderName);
       return;
     }
 
@@ -2321,7 +2373,7 @@ export function CloudDashboard({
       hasDuplicateFolderName(manifestRef.current.folders, name, targetParentId)
     ) {
       triggerModalValidationError(
-        `Ya existe una carpeta llamada "${name}" en este directorio.`
+        t(m.dashboard.errDuplicateFolder, { name })
       );
       return;
     }
@@ -2350,10 +2402,10 @@ export function CloudDashboard({
         formatCommitTitle(settings, "create_folder"),
         "crear carpeta"
       );
-      toast.success("Carpeta creada", { description: name });
+      toast.success(m.dashboard.toastFolderCreated, { description: name });
     } catch (err: unknown) {
-      toast.error("Error al crear carpeta", {
-        description: err instanceof Error ? err.message : "Error de red.",
+      toast.error(m.dashboard.toastCreateFolderErr, {
+        description: err instanceof Error ? err.message : m.dashboard.toastNetworkErr,
       });
     }
   }
@@ -2381,7 +2433,7 @@ export function CloudDashboard({
         )
       ) {
         triggerModalValidationError(
-          `Ya existe una carpeta llamada "${name}" en este directorio.`
+          t(m.dashboard.errDuplicateFolder, { name })
         );
         return;
       }
@@ -2399,7 +2451,7 @@ export function CloudDashboard({
         )
       ) {
         triggerModalValidationError(
-          `Ya existe un archivo llamado "${name}" en este directorio.`
+          t(m.dashboard.errDuplicateFile, { name })
         );
         return;
       }
@@ -2435,10 +2487,10 @@ export function CloudDashboard({
         formatCommitTitle(settings, "rename_item"),
         "renombrar"
       );
-      toast.success("Elemento actualizado");
+      toast.success(m.dashboard.toastItemUpdated);
     } catch (err: unknown) {
-      toast.error("Error al renombrar", {
-        description: err instanceof Error ? err.message : "Error de red.",
+      toast.error(m.dashboard.toastRenameErr, {
+        description: err instanceof Error ? err.message : m.dashboard.toastNetworkErr,
       });
     }
   }
@@ -2470,8 +2522,8 @@ export function CloudDashboard({
         "favorito"
       );
     } catch (err: unknown) {
-      toast.error("Error al actualizar favorito", {
-        description: err instanceof Error ? err.message : "Error de red.",
+      toast.error(m.dashboard.toastStarErr, {
+        description: err instanceof Error ? err.message : m.dashboard.toastNetworkErr,
       });
     }
   }
@@ -2513,8 +2565,8 @@ export function CloudDashboard({
       );
       toast.info(trashed ? m.dashboard.toastMovedToTrash : m.dashboard.toastItemsRestored);
     } catch (err: unknown) {
-      toast.error("Error al actualizar papelera", {
-        description: err instanceof Error ? err.message : "Error de red.",
+      toast.error(m.dashboard.toastTrashErr, {
+        description: err instanceof Error ? err.message : m.dashboard.toastNetworkErr,
       });
     }
   }
@@ -2631,16 +2683,16 @@ export function CloudDashboard({
         }),
         formatCommitTitle(settings, "permanent_delete")
       );
-      toast.success("Eliminado definitivamente", {
-        description: "Los bloques cifrados fueron borrados de Hugging Face.",
+      toast.success(m.dashboard.toastPermDeleted, {
+        description: m.dashboard.toastPermDeletedDesc,
       });
       if (blobIdsToDelete.length > 0) {
         void refreshHfStorage();
         void refreshDatasets();
       }
     } catch (err: unknown) {
-      toast.error("Error al eliminar", {
-        description: err instanceof Error ? err.message : "Error de red.",
+      toast.error(m.dashboard.toastDeleteErr, {
+        description: err instanceof Error ? err.message : m.dashboard.toastNetworkErr,
       });
     }
   }
@@ -2655,7 +2707,7 @@ export function CloudDashboard({
       targetId
     );
     if (!validation.valid) {
-      toast.error("Movimiento inválido", {
+      toast.error(m.dashboard.toastInvalidMove, {
         description: validation.error,
       });
       return false;
@@ -2688,8 +2740,8 @@ export function CloudDashboard({
       toast.success(m.dashboard.toastItemsMoved);
       return true;
     } catch (err: unknown) {
-      toast.error("Error al mover", {
-        description: err instanceof Error ? err.message : "Error de red.",
+      toast.error(m.dashboard.toastMoveErr, {
+        description: err instanceof Error ? err.message : m.dashboard.toastNetworkErr,
       });
       return false;
     }
@@ -2891,23 +2943,23 @@ export function CloudDashboard({
   function handleCopyItems(items: Array<{ kind: "file" | "folder"; id: string }>) {
     if (items.length === 0) return;
     setClipboard({ mode: "copy", items });
-    toast.info(`${items.length} elemento(s) copiado(s)`, {
-      description: `Usa ${formatShortcut("paste", isMac)} en una carpeta para pegar.`,
+    toast.info(t(m.dashboard.toastCopiedItems, { count: items.length }), {
+      description: t(m.dashboard.toastCopiedItemsDesc, { shortcut: formatShortcut("paste", isMac) }),
     });
   }
 
   function handleCutItems(items: Array<{ kind: "file" | "folder"; id: string }>) {
     if (items.length === 0 || section === "trash") return;
     setClipboard({ mode: "cut", items });
-    toast.info(`${items.length} elemento(s) cortado(s)`, {
-      description: `Usa ${formatShortcut("paste", isMac)} en una carpeta para mover.`,
+    toast.info(t(m.dashboard.toastCutItems, { count: items.length }), {
+      description: t(m.dashboard.toastCutItemsDesc, { shortcut: formatShortcut("paste", isMac) }),
     });
   }
 
   async function handlePasteItems() {
     if (!clipboard || clipboard.items.length === 0) return;
     if (section !== "drive") {
-      toast.error("No se puede pegar aquí", {
+      toast.error(m.dashboard.toastCannotPasteHere, {
         description: m.dashboard.toastCannotPasteHereDesc,
       });
       return;
@@ -2921,7 +2973,7 @@ export function CloudDashboard({
         currentFolderId
       );
       if (!validation.valid) {
-        toast.error("No se pudo mover", {
+        toast.error(m.dashboard.toastCouldNotMove, {
           description: validation.error,
         });
         return;
@@ -2955,8 +3007,8 @@ export function CloudDashboard({
         );
         toast.success(m.dashboard.toastItemsMoved);
       } catch (err: unknown) {
-        toast.error("Error al mover", {
-          description: err instanceof Error ? err.message : "Error de red.",
+        toast.error(m.dashboard.toastMoveErr, {
+          description: err instanceof Error ? err.message : m.dashboard.toastNetworkErr,
         });
       }
       return;
@@ -2977,10 +3029,10 @@ export function CloudDashboard({
         formatCommitTitle(settings, "copy_items"),
         "pegar"
       );
-      toast.success(`${createdKeys.length} elemento(s) pegado(s)`);
+      toast.success(t(m.dashboard.toastPastedItems, { count: createdKeys.length }));
     } catch (err: unknown) {
-      toast.error("Error al pegar", {
-        description: err instanceof Error ? err.message : "Error de red.",
+      toast.error(m.dashboard.toastPasteErr, {
+        description: err instanceof Error ? err.message : m.dashboard.toastNetworkErr,
       });
     }
   }
@@ -3018,8 +3070,8 @@ export function CloudDashboard({
         "favorito"
       );
     } catch (err: unknown) {
-      toast.error("Error al actualizar favorito", {
-        description: err instanceof Error ? err.message : "Error de red.",
+      toast.error(m.dashboard.toastStarErr, {
+        description: err instanceof Error ? err.message : m.dashboard.toastNetworkErr,
       });
     }
   }
@@ -4906,7 +4958,7 @@ export function CloudDashboard({
 
             const check = doesFileMatchUploadSession(file, target);
             if (!check.matches) {
-              toast.error("Archivo no compatible para reanudar", {
+              toast.error(m.dashboard.toastResumeIncompatibleTitle, {
                 description: check.reason,
               });
               return;
@@ -4929,7 +4981,7 @@ export function CloudDashboard({
               <div className="flex items-center justify-between gap-2 text-xs font-medium text-[#F1F5F9]">
                 <span className="flex items-center gap-2 min-w-0">
                   <ShieldCheck className="w-4 h-4 shrink-0 text-blue-400" />
-                  <span className="truncate">Cola de cifrado y subida</span>
+                  <span className="truncate">{m.dashboard.uploadQueueTitle}</span>
                 </span>
                 <div className="flex items-center gap-1 shrink-0">
                   <span className="rounded-full bg-[#090B10] px-2 py-0.5 text-[11px] font-mono text-[#94A3B8] tabular-nums">
@@ -4956,11 +5008,15 @@ export function CloudDashboard({
                   <button
                     type="button"
                     onClick={() => setUploadQueueMinimized((prev) => !prev)}
-                    title={uploadQueueMinimized ? "Expandir cola" : "Minimizar cola"}
+                    title={
+                      uploadQueueMinimized
+                        ? m.dashboard.uploadQueueExpandTitle
+                        : m.dashboard.uploadQueueMinimizeTitle
+                    }
                     aria-label={
                       uploadQueueMinimized
-                        ? "Expandir cola de subida"
-                        : "Minimizar cola de subida"
+                        ? m.dashboard.uploadQueueExpandAria
+                        : m.dashboard.uploadQueueMinimizeAria
                     }
                     className="rounded-md p-1 text-[#94A3B8] hover:text-[#F1F5F9] hover:bg-[#1C2233] transition-colors cursor-pointer"
                   >
@@ -4980,10 +5036,10 @@ export function CloudDashboard({
                           t.stage === "uploading" ||
                           t.stage === "syncing"
                       )
-                        ? "Minimizar y limpiar finalizadas"
-                        : "Descartar cola"
+                        ? m.dashboard.uploadQueueMinimizeClearTitle
+                        : m.dashboard.uploadQueueDismissTitle
                     }
-                    aria-label="Descartar cola de subida"
+                    aria-label={m.dashboard.uploadQueueDismissAria}
                     className="rounded-md p-1 text-[#94A3B8] hover:text-red-400 hover:bg-red-500/10 transition-colors cursor-pointer"
                   >
                     <X className="w-3.5 h-3.5" />
@@ -5025,22 +5081,35 @@ export function CloudDashboard({
                             )}
                             {task.stage === "encrypting" &&
                               (task.totalParts && task.totalParts > 1
-                                ? `Cifrando parte ${task.currentPart ?? 1}/${task.totalParts}...`
-                                : `Cifrando... ${task.progress}%`)}
+                                ? t(m.dashboard.uploadStageEncryptingPart, {
+                                    current: task.currentPart ?? 1,
+                                    total: task.totalParts,
+                                  })
+                                : t(m.dashboard.uploadStageEncrypting, {
+                                    progress: task.progress,
+                                  }))}
                             {task.stage === "uploading" &&
                               (task.totalParts && task.totalParts > 1
-                                ? `Parte ${task.currentPart ?? 1}/${task.totalParts} · ${task.progress}%`
-                                : `Subiendo... ${task.progress}%`)}
-                            {task.stage === "syncing" && "Sincronizando..."}
-                            {task.stage === "done" && "Listo"}
-                            {task.stage === "error" && "Error"}
+                                ? t(m.dashboard.uploadStageUploadingPart, {
+                                    current: task.currentPart ?? 1,
+                                    total: task.totalParts,
+                                    progress: task.progress,
+                                  })
+                                : t(m.dashboard.uploadStageUploading, {
+                                    progress: task.progress,
+                                  }))}
+                            {task.stage === "syncing" && m.dashboard.uploadStageSyncing}
+                            {task.stage === "done" && m.dashboard.uploadStageDone}
+                            {task.stage === "error" && m.dashboard.uploadStageError}
                             {(task.stage === "encrypting" ||
                               task.stage === "uploading") && (
                               <button
                                 type="button"
                                 onClick={() => cancelUploadTask(task.id)}
-                                title="Cancelar subida"
-                                aria-label={`Cancelar subida de ${task.fileName}`}
+                                title={m.dashboard.cancelUploadTitle}
+                                aria-label={t(m.dashboard.cancelUploadAria, {
+                                  name: task.fileName,
+                                })}
                                 className="ml-1 rounded p-0.5 text-[#94A3B8] hover:text-red-400 hover:bg-red-500/10 transition-colors cursor-pointer"
                               >
                                 <X className="w-3 h-3" />
@@ -5051,8 +5120,10 @@ export function CloudDashboard({
                               <button
                                 type="button"
                                 onClick={() => dismissUploadTask(task.id)}
-                                title="Descartar"
-                                aria-label={`Descartar ${task.fileName}`}
+                                title={m.dashboard.uploadDismissBtn}
+                                aria-label={t(m.dashboard.uploadDismissAria, {
+                                  name: task.fileName,
+                                })}
                                 className="ml-1 rounded p-0.5 text-[#94A3B8] hover:text-[#F1F5F9] hover:bg-[#1C2233] transition-colors cursor-pointer"
                               >
                                 <X className="w-3 h-3" />
@@ -5112,7 +5183,7 @@ export function CloudDashboard({
                                 }}
                                 className="rounded-md bg-blue-600/90 hover:bg-blue-500 px-2 py-1 text-[11px] font-medium text-white cursor-pointer"
                               >
-                                Reanudar
+                                {m.dashboard.uploadResumeBtn}
                               </button>
                               <button
                                 type="button"
@@ -5122,7 +5193,7 @@ export function CloudDashboard({
                                 }}
                                 className="rounded-md border border-[#23293B] bg-[#151926] hover:bg-[#1C2233] px-2 py-1 text-[11px] text-[#94A3B8] hover:text-red-400 cursor-pointer"
                               >
-                                Descartar
+                                {m.dashboard.uploadDismissBtn}
                               </button>
                             </div>
                           </div>

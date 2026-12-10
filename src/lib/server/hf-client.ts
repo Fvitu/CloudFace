@@ -95,6 +95,36 @@ export async function verifyAndPrepareRepo(
   return { username, repoId, isNewRepo, isPrivate };
 }
 
+export async function getRepoFileEtag(
+  accessToken: string,
+  repoId: string,
+  filePath: string
+): Promise<string | null> {
+  const encodedPath = filePath
+    .split("/")
+    .map((seg) => encodeURIComponent(seg))
+    .join("/");
+  const url = `https://huggingface.co/datasets/${repoId}/resolve/main/${encodedPath}`;
+  const res = await fetch(url, {
+    method: "HEAD",
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+    },
+    redirect: "manual",
+  });
+  if (res.status === 404) {
+    return null;
+  }
+  if (!res.ok && res.status !== 302 && res.status !== 307) {
+    return null;
+  }
+  const raw =
+    res.headers.get("x-linked-etag") ??
+    res.headers.get("etag") ??
+    res.headers.get("x-repo-commit");
+  return raw ? raw.trim() : null;
+}
+
 export async function downloadRepoFile(
   accessToken: string,
   repoId: string,
