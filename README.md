@@ -1,102 +1,199 @@
+<div align="center">
+
+<img src="public/logo.svg" alt="CloudFace logo" width="76" height="76" />
+
 # CloudFace
 
-CloudFace is a personal project for storing and organizing files with client-side encryption. It uses Hugging Face Datasets as the storage backend, so each user keeps vault data in their own Hugging Face account. Files and the vault index are encrypted in the browser before upload; the master password and derived key remain on the client.
+### Your Zero-Knowledge Encrypted Cloud Drive — Powered by Hugging Face Datasets
 
-## Features
+**Up to 100 GB of free private cloud storage (1 TB on Pro, multi-TB across datasets) with no database, no storage subscriptions, and true client-side AES-256-GCM encryption.**
 
-- Connects to a Hugging Face account with an access token and stores vault data in the user's own Dataset repositories.
-- Creates, switches between, renames, and manages the visibility of multiple vault datasets.
-- Encrypts files in the browser, then uploads ciphertext through the CloudFace server to Hugging Face.
-- Encrypts the file and folder index, including names and organization, before syncing it.
-- Provides folders, search, sorting, grid/list/preview views, favorites, recent files, trash, drag-and-drop, multi-select, and file operations.
-- Shows upload progress and supports cancelling an active upload.
-- Previews common images, audio, video, PDF, text/code, DOCX, ODT, RTF, spreadsheets, PPTX presentations, and ZIP/JAR/EPUB archives. Text and code files can be edited and saved back to the vault.
-- Displays Hugging Face storage and API/commit usage, and includes configurable explorer, cache, notification, and session settings.
+[![License: MIT](https://img.shields.io/badge/License-MIT-3B82F6?style=for-the-badge)](LICENSE)
+[![Next.js 16](https://img.shields.io/badge/Next.js-16-090B10?style=for-the-badge&logo=nextdotjs&logoColor=white)](https://nextjs.org/)
+[![TypeScript](https://img.shields.io/badge/TypeScript-5-3178C6?style=for-the-badge&logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
+[![Web Crypto E2EE](https://img.shields.io/badge/E2EE-AES--256--GCM-10B981?style=for-the-badge&logo=letsencrypt&logoColor=white)](#-zero-knowledge-security-model)
+[![Hugging Face Hub](https://img.shields.io/badge/Storage-Hugging_Face_Datasets-F59E0B?style=for-the-badge&logo=huggingface&logoColor=black)](https://huggingface.co/)
 
-## Security Model
+<br />
 
-CloudFace is designed around client-side encryption. This is the intended data flow:
+<img src="docs/images/1-CloudFace.png" alt="CloudFace responsive web and mobile explorer interface" width="100%" />
 
-1. The browser derives a non-exportable AES-256-GCM key from the master password using PBKDF2-SHA256. New vaults use 600,000 iterations and a random salt.
-2. The browser encrypts each file in 8 MiB chunks using the CF02 format. Authenticated additional data binds chunks to their blob ID, position, total chunk count, and final-chunk state. Legacy CF01 blobs remain readable.
-3. The browser encrypts the manifest. Current manifest writes bind the encrypted payload to the repository ID and a sequence number; older manifest data remains supported.
-4. The Next.js server proxies encrypted data to and from Hugging Face. It does not receive the master password or browser-derived key. The Hugging Face token is sealed in an HttpOnly, AES-GCM-protected session cookie.
+<br />
 
-Keep these limitations in mind:
+*Seamless across desktop and mobile — browse, search, preview, and organize end-to-end encrypted vaults stored inside your own private Hugging Face repository.*
 
-- **There is no password recovery.** If the master password is lost, the encrypted vault cannot be recovered. Back up the password securely before relying on a vault.
-- Hugging Face can still observe repository identity and visibility, ciphertext sizes and transfer times, and Git commit activity. Commit-message detail is configurable; the default is minimal.
-- A public Dataset makes its ciphertext and repository history publicly accessible. Use a private Dataset unless public distribution is intentional, and use a strong, unique master password.
-- Client-side encryption does not protect against a compromised browser or device, a malicious/compromised CloudFace deployment, or someone who obtains the unlocked device.
-- The session cookie encryption key must remain stable across production restarts. Configure `CLOUDFACE_SESSION_SECRET` in production rather than relying on a generated local key.
+</div>
 
-## Requirements
+---
 
-- Node.js 22.x and npm.
-- A Hugging Face account and an access token with permission to create/manage the target Dataset and write its contents.
-- A modern browser with Web Crypto support. Web Crypto requires a secure context: use `localhost` for local development and HTTPS for deployed instances.
+## Why CloudFace?
 
-## Local Development
+Most "free" cloud storage tiers cap you at 5–15 GB, lock your files behind proprietary servers, or scan your unencrypted data. Self-hosted alternatives usually demand databases, object-storage bills, and complex infrastructure.
+
+**CloudFace flips the model:**
+
+- **Generous Free Cloud Storage, Zero Storage Bills** — Use your own Hugging Face account as the storage backend (**100 GiB free private storage**, **1 TiB on Hugging Face Pro**, and multi-terabyte capacity across datasets) with unlimited encrypted vaults.
+- **No Database Required** — No PostgreSQL, MySQL, or Redis. Your encrypted index (`vault.enc`) and encrypted blobs live directly inside your Hugging Face Dataset repository.
+- **True Zero-Knowledge Privacy** — Your master password and derived `CryptoKey` never leave browser memory. Neither the CloudFace server nor Hugging Face ever sees your password, file contents, file names, or folder structure.
+- **Built for Speed & Large Files** — Client-side Web Workers encrypt files off the main thread and stream uploads directly to Hugging Face S3/LFS via presigned URLs with multipart checkpoints and streaming decryption.
+- **Native-Feeling Dark UI** — An Obsidian & Sapphire workspace designed for both desktop and mobile browsers, complete with drag-and-drop folder uploads, keyboard shortcuts, undo history, and instant in-memory previews.
+
+---
+
+## Core Capabilities
+
+### Encrypted Cloud Explorer
+- **Multi-Vault Drives** — Create, switch between, rename, and manage visibility (`Private` / `Public`) across multiple Hugging Face Dataset vaults from one sidebar.
+- **Drag-and-Drop Folder Uploads** — Import entire directory trees via file picker or drag-and-drop while preserving folder hierarchy.
+- **Complete File Management** — Nested colored folders, grid / list / preview layouts, real-time encrypted search, sorting, multi-select, copy/cut/paste, undo history, favorites, recent files, and trash with batch cleanup.
+- **Large-File Streaming & Resume** — Files over 3.5 MiB upload directly via S3 LFS presigned URLs; massive files split into encrypted **256 MiB** `CF03` multipart chunks with automatic checkpoint recovery and streaming download decryption.
+- **Live Quota & Commit Telemetry** — Track private/public Hugging Face storage usage and hourly Git commit rate limits right in the dashboard.
+- **Bilingual Interface** — Full **English & Spanish** support with automatic device language detection and instant toggle.
+
+### In-Memory Preview & Live Code Editor
+
+Preview files without writing unencrypted data to disk. Everything is decrypted on the fly inside isolated browser memory, and code or text files can be edited, re-encrypted, and saved straight back to your vault.
+
+<div align="center">
+  <img src="docs/images/2-CloudFace.png" alt="CloudFace in-memory code editor previewing Package.swift" width="92%" />
+</div>
+
+<br />
+
+| Category | Supported Formats & Capabilities |
+| :--- | :--- |
+| **Code & Text** | Live in-memory text/code editor with save-back re-encryption, print, and download (`.ts`, `.swift`, `.py`, `.json`, `.md`, etc.) |
+| **Documents** | Sandboxed high-fidelity viewers for **PDF**, **DOCX**, **ODT**, and **RTF** with print support |
+| **Office Suites** | Multi-sheet **XLSX / CSV** spreadsheet viewer and **PPTX** presentation slide viewer |
+| **Media** | Fluid image viewer (zoom, pan, rotate) + custom **Audio** (spectrum visualizer) & **Video** players |
+| **Archives** | Inspect contents inside **ZIP**, **JAR**, and **EPUB** archives safely with zip-bomb protection |
+
+---
+
+## Zero-Knowledge Security Model
+
+<div align="center">
+  <img src="docs/images/3-CloudFace.png" alt="CloudFace zero-knowledge master password vault unlock screen" width="92%" />
+</div>
+
+<br />
+
+CloudFace is architected so that **cryptographic trust stays strictly in your browser**:
+
+```mermaid
+flowchart LR
+    A["Browser (Web Crypto API)"] -->|"1. PBKDF2-SHA256 (600k iters)"| B["Non-extractable AES-256-GCM Key (RAM only)"]
+    B -->|"2. Encrypts vault.enc (CFM2) & blobs (CF02/CF03)"| C["Ciphertext + Auth Tags"]
+    C -->|"3. Next.js Stateless Proxy / Direct S3 LFS"| D["Private Hugging Face Dataset"]
+```
+
+1. **Key Derivation (`PBKDF2-SHA256`)** — New vaults derive a **256-bit `AES-GCM` `CryptoKey`** using **600,000 iterations** and a random 16+ byte salt. The key is created with `extractable: false` and lives strictly in browser memory — never sent to the server and never written to cookies, `localStorage`, or `sessionStorage`.
+2. **Authenticated Chunked Encryption (`CF02` / `CF03`)** — Files are encrypted in **8 MiB** blocks with random 96-bit IVs and per-chunk Additional Authenticated Data (AAD) binding the `blobId`, chunk index, total chunks, and final-chunk flag to prevent tampering, reordering, or silent truncation. Legacy `CF01` blobs remain readable.
+3. **Encrypted Vault Manifest (`CFM2`)** — All file names, extensions, MIME types, sizes, and folder trees are compressed (when > 8 KiB) and encrypted into `vault.enc`, bound via AAD to the repository ID and monotonic sequence number to protect against cross-repo swapping and rollback.
+4. **Sealed Stateless Proxy** — Your Hugging Face access token is validated server-side and sealed with `AES-256-GCM` inside an `HttpOnly`, `SameSite=Strict` cookie (`__Host-` in HTTPS production). It is never exposed to client-side JavaScript.
+5. **Hardened Browser Isolation** — Strict Content-Security-Policy (`frame-ancestors 'none'`, `object-src 'none'`), sandboxed document rendering, zip-bomb/recursion bounds, CSRF `Origin` checks, and automatic preview-cache purge on vault lock.
+
+### Important Security Notes
+- **No password recovery exists.** Because CloudFace never stores or transmits your master password, losing it means your encrypted vault cannot be decrypted. Always back up your master password in a password manager.
+- **Metadata visibility on Hugging Face:** Hugging Face cannot read your file contents or file names, but it can observe your repository name/visibility, ciphertext blob sizes, transfer timestamps, and Git commit frequency. Commit-message verbosity is configurable (defaulting to minimal).
+- **Keep vaults private:** Always use a **Private** Dataset unless intentional public sharing is desired, and run CloudFace over **HTTPS** in production (`http://localhost:3000` for local development, as required by Web Crypto API).
+
+---
+
+## Quick Start
+
+### Prerequisites
+- **Node.js 22.x** and `npm`
+- A **Hugging Face account** and an access token with **Write** permissions (`https://huggingface.co/settings/tokens`)
+- A modern browser with Web Crypto support (`http://localhost:3000` locally or **HTTPS** in production)
+
+### Option 1 — Run Locally
 
 ```bash
-# From the repository root
+# 1. Clone the repository
+git clone https://github.com/Fvitu/CloudFace.git
+cd CloudFace
+
+# 2. Install dependencies
 npm ci
+
+# 3. (Optional) Configure a persistent session secret for local restarts
+echo "CLOUDFACE_SESSION_SECRET=$(openssl rand -hex 32)" > .env.local
+
+# 4. Start the development server
 npm run dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000). Connect a Hugging Face token in the app, choose or create a Dataset, then create a vault or unlock an existing one with its master password.
+Open **[http://localhost:3000](http://localhost:3000)**, paste your Hugging Face token, pick or create a private Dataset repository, and initialize or unlock your encrypted vault.
 
-For repeatable local sessions, create `.env.local` in the project root and set a stable random secret. `.env*` files are ignored by Git.
+### Option 2 — Run with Docker
 
-```dotenv
-CLOUDFACE_SESSION_SECRET=<random-secret-at-least-32-bytes>
-```
-
-For example, generate a value with `openssl rand -hex 32`. Do not commit the generated secret.
-
-## Configuration
-
-| Variable | Purpose | Default |
-| --- | --- | --- |
-| `CLOUDFACE_SESSION_SECRET` | Stable secret used to seal the Hugging Face session cookie. Set this in production; use a random value of at least 32 bytes. | A local key file is generated when possible. |
-| `CLOUDFACE_SESSION_SECRET_PREVIOUS` | Optional previous secret accepted while rotating the session secret. | Not set |
-| `CLOUDFACE_TMP_DIR` | Writable directory for temporary encrypted upload files. | `<project-root>/tmp`; `/app/tmp` in the Docker image |
-
-The Hugging Face access token is entered in the application, not configured as a server environment variable. The server stores it only in the sealed HttpOnly session cookie.
-
-## Development Checks
-
-```bash
-npm test       # Vitest unit tests
-npm run lint   # ESLint
-npm run build  # Production build and Next.js checks
-```
-
-The GitHub Actions workflow also runs `npm audit --audit-level=high`, builds and publishes the Docker image, and triggers the configured Coolify deployment when changes are pushed to `main`.
-
-## Docker
-
-The multi-stage `Dockerfile` builds a standalone production image on Node.js 22. Supply the same session secret across restarts and ensure the temporary upload directory is writable.
+CloudFace ships with a multi-stage standalone `Dockerfile` on Node.js 22 with a built-in container health check:
 
 ```bash
 docker build -t cloudface .
 docker run --rm -p 3000:3000 \
-  -e CLOUDFACE_SESSION_SECRET="$CLOUDFACE_SESSION_SECRET" \
+  -e CLOUDFACE_SESSION_SECRET="$(openssl rand -hex 32)" \
   -v cloudface-tmp:/app/tmp \
   cloudface
 ```
 
-Set `CLOUDFACE_SESSION_SECRET` in the host or container platform's secret manager before running this command. Serve deployed instances over HTTPS. The image exposes port `3000` and includes a container health check.
+> **Production tip:** Always provide a stable `CLOUDFACE_SESSION_SECRET` (at least 32 random bytes) across restarts and serve behind HTTPS so `__Host-` `Secure` session cookies and Web Crypto API work properly.
 
-## Project Structure
+---
+
+## Configuration
+
+| Variable | Description | Default |
+| :--- | :--- | :--- |
+| `CLOUDFACE_SESSION_SECRET` | Secret used to seal the Hugging Face `HttpOnly` session cookie with `AES-256-GCM`. **Required in production** (32+ random bytes). | Local generated `.cloudface.session.key` in dev |
+| `CLOUDFACE_SESSION_SECRET_PREVIOUS` | Optional previous secret accepted during zero-downtime key rotation. | Unset |
+| `CLOUDFACE_TMP_DIR` | Writable temporary directory used when streaming encrypted upload parts. | `<project-root>/tmp` (`/app/tmp` in Docker) |
+
+> Your Hugging Face token is **not** set via environment variables — each user signs in directly from the browser UI, and the server keeps it sealed only in their encrypted session cookie.
+
+---
+
+## Tech Stack & Project Structure
+
+- **Framework**: Next.js `16.4.6` (App Router, Turbopack, `cacheComponents`, `partialPrefetching`)
+- **Frontend**: React `19.3`, TypeScript `5`, Tailwind CSS `4.3`, Motion (`motion/react`), Lucide Icons, Sonner
+- **Security & Parsing**: Web Crypto API (Workers), Zod v4, DOMPurify, `pdfjs-dist`, `docx-preview`, JSZip
+- **Storage SDK**: `@huggingface/hub` + direct S3 LFS presigned transfers
+- **Testing**: Vitest (`vitest.config.ts`)
 
 ```text
 src/
-  app/                 Next.js application pages and Hugging Face API routes
-  components/          Vault setup, explorer, settings, and file preview UI
-  lib/crypto/           Browser encryption, workers, and manifest handling
-  lib/server/           Hugging Face client, sealed sessions, and upload helpers
-  lib/vault/            Vault schemas, operations, settings, and preview parsers
-public/                 Static assets and preview service worker
-docs/                   Project audit and supporting documentation
+├── app/
+│   ├── api/hf/            # Stateless authenticated HF & S3 LFS proxy endpoints
+│   ├── preview/           # Isolated preview tab route
+│   └── [[...slug]]/       # App Router entry point
+├── components/            # Vault setup, cloud explorer, custom media & office viewers, settings
+└── lib/
+    ├── crypto/            # Web Crypto engine (PBKDF2, CF01/CF02/CF03, CFM2) & Web Workers
+    ├── i18n/              # English & Spanish localization dictionaries
+    ├── server/            # Sealed session cookies, CSRF guards, HF client, rate/concurrency control
+    └── vault/             # Zod schemas, multipart upload, streaming download, safe parsers & state
 ```
+
+---
+
+## Development & Verification
+
+```bash
+npm test       # Run Vitest unit test suite
+npm run lint   # Run ESLint & React 19 checks
+npm run build  # Strict TypeScript & Next.js production build
+```
+
+---
+
+## Contributing
+
+Contributions, bug reports, and security feedback are welcome! Please open an issue before submitting large architectural changes, and ensure `npm test && npm run lint && npm run build` passes locally before opening a pull request.
+
+---
+
+## License
+
+Distributed under the **MIT License**. See [`LICENSE`](LICENSE) for full details.
