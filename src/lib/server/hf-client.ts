@@ -51,7 +51,7 @@ export function validateOwnedRepoId(
 export async function verifyAndPrepareRepo(
   accessToken: string,
   rawRepoName: string,
-  options?: { isPrivate?: boolean }
+  options?: { isPrivate?: boolean; skipPrefixCheck?: boolean }
 ): Promise<{
   username: string;
   repoId: string;
@@ -59,7 +59,10 @@ export async function verifyAndPrepareRepo(
   isPrivate: boolean;
 }> {
   const trimmedToken = accessToken.trim();
-  if (!trimmedToken.startsWith("hf_") || trimmedToken.length < 16) {
+  if (
+    !options?.skipPrefixCheck &&
+    (!trimmedToken.startsWith("hf_") || trimmedToken.length < 16)
+  ) {
     throw new Error("El token de Hugging Face debe comenzar con 'hf_'.");
   }
 

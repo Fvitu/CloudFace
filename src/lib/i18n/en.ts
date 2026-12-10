@@ -151,6 +151,19 @@ export const en = {
       "Browsers block Web Crypto API (AES-256-GCM) on local network IPs without HTTPS. Open the app at",
     secureContextBodySuffix: "or over HTTPS.",
     step1Title: "Step 1 · Connect Hugging Face",
+    oauthContinueBtn: "Continue with Hugging Face",
+    oauthRedirecting: "Redirecting to Hugging Face...",
+    oauthNotConfigured:
+      "Hugging Face sign-in is not configured on this server. Use a manual token.",
+    oauthErrAccessDenied:
+      "Authorization was canceled on Hugging Face. You can try again or use a manual token.",
+    oauthErrInvalidState:
+      "The authorization session expired or is invalid. Please try again.",
+    oauthErrTokenExchange:
+      "Could not complete Hugging Face sign-in. Please try again.",
+    oauthErrNotConfigured:
+      "OAuth is not configured on this server. Use a manual token.",
+    manualTokenToggle: "Use manual / Fine-grained token",
     createToken: "Create token",
     accessTokenLabel: "Access token (Write permission)",
     hideToken: "Hide token",

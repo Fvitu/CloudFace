@@ -57,8 +57,13 @@ export function proxy(request: NextRequest) {
   }
 
   const ip = getClientIp(request);
-  if (pathname === "/api/hf/connect" && request.method === "POST") {
-    const rl = checkRateLimit(`connect:${ip}`, 12, 5 * 60_000);
+  if (
+    (pathname === "/api/hf/connect" && request.method === "POST") ||
+    ((pathname === "/api/hf/oauth/start" ||
+      pathname === "/api/hf/oauth/callback") &&
+      request.method === "GET")
+  ) {
+    const rl = checkRateLimit(`connect:${ip}`, 20, 5 * 60_000);
     if (!rl.allowed) {
       return NextResponse.json(
         { error: "Demasiados intentos de conexión. Esperá unos minutos." },

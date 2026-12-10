@@ -19,7 +19,7 @@ function getActiveCookieName(): string {
     : LEGACY_COOKIE_NAME;
 }
 
-function getActiveKeyCookieName(): string {
+export function getActiveKeyCookieName(): string {
   return process.env.NODE_ENV === "production"
     ? PROD_KEY_COOKIE_NAME
     : LEGACY_KEY_COOKIE_NAME;
@@ -40,7 +40,7 @@ function deriveKeyFromSecret(secret: string): Buffer {
   return crypto.createHash("sha256").update(secret).digest();
 }
 
-function getPersistentServerKey(): Buffer | null {
+export function getPersistentServerKey(): Buffer | null {
   const envSecret = process.env.CLOUDFACE_SESSION_SECRET;
   if (envSecret && envSecret.length >= 16) {
     return deriveKeyFromSecret(envSecret);
@@ -72,7 +72,7 @@ function getSessionKey(): Buffer {
   return getPersistentServerKey() ?? crypto.randomBytes(32);
 }
 
-function getVerificationKeys(extraKeys: Buffer[] = []): Buffer[] {
+export function getVerificationKeys(extraKeys: Buffer[] = []): Buffer[] {
   const keys: Buffer[] = [];
   const persistent = getPersistentServerKey();
   if (persistent) {
@@ -161,7 +161,7 @@ export function unsealSession(
   }
 }
 
-function getCookieKeyFromStore(
+export function getCookieKeyFromStore(
   cookieStore: Awaited<ReturnType<typeof cookies>>
 ): Buffer | null {
   const activeKeyName = getActiveKeyCookieName();

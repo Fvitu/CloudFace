@@ -153,6 +153,19 @@ export const es: TranslationMessages = {
       "Los navegadores bloquean Web Crypto API (AES-256-GCM) en IPs de red local sin HTTPS. Abre la aplicación en",
     secureContextBodySuffix: "o mediante HTTPS.",
     step1Title: "Paso 1 · Conectar Hugging Face",
+    oauthContinueBtn: "Continuar con Hugging Face",
+    oauthRedirecting: "Redirigiendo a Hugging Face...",
+    oauthNotConfigured:
+      "El inicio de sesión con Hugging Face no está configurado en este servidor. Usá un token manual.",
+    oauthErrAccessDenied:
+      "Autorización cancelada en Hugging Face. Podés volver a intentarlo o usar un token manual.",
+    oauthErrInvalidState:
+      "La sesión de autorización expiró o no es válida. Volvé a intentarlo.",
+    oauthErrTokenExchange:
+      "No se pudo completar el inicio de sesión con Hugging Face. Intentá de nuevo.",
+    oauthErrNotConfigured:
+      "OAuth no está configurado en este servidor. Usá un token manual.",
+    manualTokenToggle: "Usar token manual / Fine-grained",
     createToken: "Crear token",
     accessTokenLabel: "Token de acceso (permiso Write)",
     hideToken: "Ocultar token",

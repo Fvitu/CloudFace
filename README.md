@@ -154,6 +154,17 @@ docker run --rm -p 3000:3000 \
 | `CLOUDFACE_SESSION_SECRET` | Secret used to seal the Hugging Face `HttpOnly` session cookie with `AES-256-GCM`. **Required in production** (32+ random bytes). | Local generated `.cloudface.session.key` in dev |
 | `CLOUDFACE_SESSION_SECRET_PREVIOUS` | Optional previous secret accepted during zero-downtime key rotation. | Unset |
 | `CLOUDFACE_TMP_DIR` | Writable temporary directory used when streaming encrypted upload parts. | `<project-root>/tmp` (`/app/tmp` in Docker) |
+| `HF_OAUTH_CLIENT_ID` | Hugging Face OAuth 2.0 App Client ID (enables **"Continue with Hugging Face"**). | Unset (manual token only) |
+| `HF_OAUTH_CLIENT_SECRET` | Hugging Face OAuth 2.0 App Client Secret. | Unset (manual token only) |
+| `HF_OAUTH_REDIRECT_URI` | Optional explicit OAuth callback URL override (useful behind reverse proxies). | `<origin>/api/hf/oauth/callback` |
+
+### Setting up Hugging Face OAuth 2.0 (Optional)
+1. Create an OAuth App in your Hugging Face account settings (`https://huggingface.co/settings/applications` → **New OAuth App**).
+2. Add the callback URL:
+   - Local development: `http://localhost:3000/api/hf/oauth/callback`
+   - Production: `https://<your-domain>/api/hf/oauth/callback`
+3. Enable scopes: `openid`, `profile`, `read-repos`, `write-repos`, `manage-repos`.
+4. Set `HF_OAUTH_CLIENT_ID` and `HF_OAUTH_CLIENT_SECRET` in `.env.local` (or your hosting environment). Users can always fall back to a manual/fine-grained `hf_...` token if OAuth is not configured.
 
 > Your Hugging Face token is **not** set via environment variables — each user signs in directly from the browser UI, and the server keeps it sealed only in their encrypted session cookie.
 

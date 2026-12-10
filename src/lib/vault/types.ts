@@ -118,6 +118,7 @@ export interface HfSessionInfo {
   username?: string;
   repoId?: string;
   repoPrivate?: boolean;
+  oauthEnabled?: boolean;
 }
 
 export interface HfAccountStorageInfo {

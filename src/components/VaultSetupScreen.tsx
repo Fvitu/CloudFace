@@ -10,6 +10,7 @@ import React, {
 import { AnimatePresence, motion } from "motion/react";
 import {
   ArrowRight,
+  ChevronDown,
   Cloud,
   Database,
   ExternalLink,
@@ -18,6 +19,7 @@ import {
   Globe,
   KeyRound,
   Lock,
+  LogIn,
   LogOut,
   ShieldCheck,
   Sparkles,
@@ -163,6 +165,10 @@ export function VaultSetupScreen({
   const [repoVisibility, setRepoVisibility] =
     useState<RepoVisibility>("private");
   const [connecting, setConnecting] = useState(false);
+  const [oauthRedirecting, setOauthRedirecting] = useState(false);
+  const [showManualToken, setShowManualToken] = useState(
+    session.oauthEnabled === false
+  );
 
   // Step 2: E2EE Vault & dataset switcher
   const [accountDatasets, setAccountDatasets] = useState<HfDatasetSummary[]>([]);
@@ -184,7 +190,20 @@ export function VaultSetupScreen({
   const [ackNoRecovery, setAckNoRecovery] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [unlocking, setUnlocking] = useState(false);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(() => {
+    if (typeof window === "undefined") return null;
+    const oauthErr = new URLSearchParams(window.location.search).get(
+      "oauth_error"
+    );
+    if (!oauthErr) return null;
+    const errorMap: Record<string, string> = {
+      access_denied: m.setup.oauthErrAccessDenied,
+      invalid_state: m.setup.oauthErrInvalidState,
+      token_exchange_failed: m.setup.oauthErrTokenExchange,
+      oauth_not_configured: m.setup.oauthErrNotConfigured,
+    };
+    return errorMap[oauthErr] ?? m.setup.oauthErrTokenExchange;
+  });
   const [showRenamedRepoHelp, setShowRenamedRepoHelp] = useState(false);
   const [previousRepoName, setPreviousRepoName] = useState("");
 
@@ -195,6 +214,27 @@ export function VaultSetupScreen({
   );
 
   const strength = getPasswordStrength(password, locale);
+
+  const isManualTokenOpen = showManualToken || session.oauthEnabled === false;
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.has("oauth_error")) {
+      window.history.replaceState(null, "", "/");
+    }
+  }, []);
+
+  function handleOAuthConnect() {
+    if (session.oauthEnabled === false || oauthRedirecting || connecting) return;
+    setErrorMsg(null);
+    setOauthRedirecting(true);
+    const params = new URLSearchParams({
+      repoName: repoName.trim() || "cloudface-vault",
+      visibility: repoVisibility,
+    });
+    window.location.href = `/api/hf/oauth/start?${params.toString()}`;
+  }
 
   const startBackgroundEncPrefetch = useCallback(
     (controller: AbortController) => {
@@ -638,48 +678,6 @@ export function VaultSetupScreen({
                   <KeyRound className="w-4 h-4 text-amber-400" />
                   <span>{m.setup.step1Title}</span>
                 </div>
-                <a
-                  href="https://huggingface.co/settings/tokens"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 text-xs text-blue-400 hover:text-blue-300 transition-colors"
-                >
-                  {m.setup.createToken}
-                  <ExternalLink className="w-3 h-3" />
-                </a>
-              </div>
-
-              <div className="space-y-1.5">
-                <label
-                  htmlFor="hf-token"
-                  className="block text-xs font-medium text-[#CBD5E1]"
-                >
-                  {m.setup.accessTokenLabel}
-                </label>
-                <div className="relative">
-                  <input
-                    id="hf-token"
-                    type={showToken ? "text" : "password"}
-                    value={token}
-                    onChange={(e) => setToken(e.target.value)}
-                    placeholder="hf_xxxxxxxxxxxxxxxxxxxxxxxxxxxx"
-                    autoComplete="off"
-                    required
-                    className="w-full rounded-xl border border-[#23293B] bg-[#090B10] px-3.5 py-2.5 pr-10 text-sm font-mono text-[#F1F5F9] placeholder:text-[#475569] focus:border-blue-500 focus:outline-none transition-colors"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowToken((v) => !v)}
-                    aria-label={showToken ? m.setup.hideToken : m.setup.showToken}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-[#94A3B8] hover:text-[#F1F5F9] cursor-pointer"
-                  >
-                    {showToken ? (
-                      <EyeOff className="w-4 h-4" />
-                    ) : (
-                      <Eye className="w-4 h-4" />
-                    )}
-                  </button>
-                </div>
               </div>
 
               <div className="space-y-1.5">
@@ -743,20 +741,114 @@ export function VaultSetupScreen({
                 </div>
               )}
 
-              <button
-                type="submit"
-                disabled={connecting}
-                className="cf-press cf-btn w-full flex items-center justify-center gap-2 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-50 px-4 py-2.5 text-sm font-medium text-white cursor-pointer"
-              >
-                {connecting ? (
-                  <span>{m.setup.verifyingAccount}</span>
-                ) : (
-                  <>
-                    <span>{m.setup.continueBtn}</span>
+              <div className="space-y-2">
+                <button
+                  type="button"
+                  onClick={handleOAuthConnect}
+                  disabled={
+                    session.oauthEnabled === false ||
+                    oauthRedirecting ||
+                    connecting
+                  }
+                  className="cf-press cf-btn w-full flex items-center justify-center gap-2 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-50 disabled:cursor-not-allowed px-4 py-2.5 text-sm font-medium text-white cursor-pointer"
+                >
+                  <LogIn className="w-4 h-4" />
+                  <span>
+                    {oauthRedirecting
+                      ? m.setup.oauthRedirecting
+                      : m.setup.oauthContinueBtn}
+                  </span>
+                  {!oauthRedirecting && (
                     <ArrowRight className="w-4 h-4 cf-icon-motion cf-icon-right" />
-                  </>
+                  )}
+                </button>
+                {session.oauthEnabled === false && (
+                  <p className="text-xs text-[#94A3B8] text-center">
+                    {m.setup.oauthNotConfigured}
+                  </p>
                 )}
-              </button>
+              </div>
+
+              <div className="border-t border-[#23293B] pt-3">
+                <button
+                  type="button"
+                  onClick={() => setShowManualToken((v) => !v)}
+                  aria-expanded={isManualTokenOpen}
+                  className="w-full flex items-center justify-between text-xs font-medium text-[#94A3B8] hover:text-[#F1F5F9] transition-colors cursor-pointer py-1"
+                >
+                  <span>{m.setup.manualTokenToggle}</span>
+                  <ChevronDown
+                    className={`w-4 h-4 transition-transform duration-200 ${
+                      isManualTokenOpen ? "rotate-180" : ""
+                    }`}
+                  />
+                </button>
+
+                {isManualTokenOpen && (
+                  <div className="mt-3 space-y-3">
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between">
+                        <label
+                          htmlFor="hf-token"
+                          className="block text-xs font-medium text-[#CBD5E1]"
+                        >
+                          {m.setup.accessTokenLabel}
+                        </label>
+                        <a
+                          href="https://huggingface.co/settings/tokens"
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 text-xs text-blue-400 hover:text-blue-300 transition-colors"
+                        >
+                          {m.setup.createToken}
+                          <ExternalLink className="w-3 h-3" />
+                        </a>
+                      </div>
+                      <div className="relative">
+                        <input
+                          id="hf-token"
+                          type={showToken ? "text" : "password"}
+                          value={token}
+                          onChange={(e) => setToken(e.target.value)}
+                          placeholder="hf_xxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+                          autoComplete="off"
+                          required
+                          className="w-full rounded-xl border border-[#23293B] bg-[#090B10] px-3.5 py-2.5 pr-10 text-sm font-mono text-[#F1F5F9] placeholder:text-[#475569] focus:border-blue-500 focus:outline-none transition-colors"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowToken((v) => !v)}
+                          aria-label={
+                            showToken ? m.setup.hideToken : m.setup.showToken
+                          }
+                          className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-[#94A3B8] hover:text-[#F1F5F9] cursor-pointer"
+                        >
+                          {showToken ? (
+                            <EyeOff className="w-4 h-4" />
+                          ) : (
+                            <Eye className="w-4 h-4" />
+                          )}
+                        </button>
+                      </div>
+                    </div>
+
+                    <button
+                      type="submit"
+                      disabled={connecting || oauthRedirecting}
+                      className="cf-press cf-btn w-full flex items-center justify-center gap-2 rounded-xl border border-[#23293B] bg-[#151926] hover:bg-[#1C2233] disabled:opacity-50 px-4 py-2.5 text-sm font-medium text-[#F1F5F9] cursor-pointer"
+                    >
+                      {connecting ? (
+                        <span>{m.setup.verifyingAccount}</span>
+                      ) : (
+                        <>
+                          <span>{m.setup.continueBtn}</span>
+                          <ArrowRight className="w-4 h-4 cf-icon-motion cf-icon-right" />
+                        </>
+                      )}
+                    </button>
+                  </div>
+                )}
+              </div>
             </motion.form>
           ) : (
             <motion.div
