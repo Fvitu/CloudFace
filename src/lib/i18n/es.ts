@@ -432,6 +432,7 @@ export const es: TranslationMessages = {
     decryptedLocallyBanner: "Descifrado localmente en memoria",
     loadingFile: "Cargando archivo...",
     emptyFileSnippet: "(Archivo vacío)",
+    noThumbnail: "Sin miniatura",
     archive: {
       errExtractTitle: "Error al extraer archivo",
       errExtractDesc: "No se pudo extraer el elemento del comprimido.",

@@ -375,7 +375,7 @@ export function FilePreviewThumbnailCard({
               />
               <span className="text-[10px] font-mono uppercase text-[#94A3B8]">
                 {failed
-                  ? "Sin miniatura"
+                  ? m.preview.noThumbnail
                   : file.extension.replace(/^\./, "") || "Archivo"}
               </span>
             </div>

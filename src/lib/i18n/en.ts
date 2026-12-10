@@ -430,6 +430,7 @@ export const en = {
     decryptedLocallyBanner: "Decrypted locally in memory",
     loadingFile: "Loading file...",
     emptyFileSnippet: "(Empty file)",
+    noThumbnail: "No thumbnail",
     archive: {
       errExtractTitle: "Error extracting file",
       errExtractDesc: "Could not extract the item from the archive.",
