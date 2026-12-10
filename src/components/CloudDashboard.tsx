@@ -24,6 +24,7 @@ import {
   Folder,
   FolderInput,
   FolderPlus,
+  FolderUp,
   Globe,
   HardDrive,
   Images,
@@ -80,6 +81,14 @@ import {
   hasDuplicateFolderName,
   validateMoveOperation,
 } from "@/lib/vault/operations";
+import {
+  buildFolderUploadPlan,
+  captureDroppedEntries,
+  DroppedUploadScan,
+  extractFolderUploadFromFileList,
+  scanDroppedEntries,
+  selectFoldersToPersist,
+} from "@/lib/vault/folder-upload";
 import {
   DecryptedPreviewCache,
   MAX_PREVIEW_SIZE_BYTES,
@@ -413,6 +422,7 @@ export function CloudDashboard({
   const [dragMoveState, setDragMoveState] = useState<DragMoveState | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const folderInputRef = useRef<HTMLInputElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const renameInputRef = useRef<HTMLInputElement>(null);
   const mainScrollRef = useRef<HTMLElement>(null);
@@ -1903,60 +1913,53 @@ export function CloudDashboard({
   }, []);
 
   async function handleUploadFiles(fileList: FileList | File[]) {
-    const filesArray = Array.from(fileList);
-    if (filesArray.length === 0) return;
+    const scan = extractFolderUploadFromFileList(fileList);
+    await executeUploadScan(scan);
+  }
+
+  async function handleDropUpload(
+    entries: FileSystemEntry[],
+    fallbackFiles: File[]
+  ) {
+    try {
+      const scan = await scanDroppedEntries(entries, fallbackFiles);
+      await executeUploadScan(scan);
+    } catch (err: unknown) {
+      toast.error(m.dashboard.toastDropScanErr, {
+        description:
+          err instanceof Error ? err.message : m.dashboard.toastNetworkErr,
+      });
+    }
+  }
+
+  async function executeUploadScan(scan: DroppedUploadScan) {
+    if (scan.files.length === 0 && scan.directories.length === 0) return;
 
     const targetFolderId = section === "drive" ? currentFolderId : null;
-    const uploadedRecords: VaultFile[] = [];
-    const knownFiles: VaultFile[] = [...manifestRef.current.files];
-
-    function getUniqueFileName(rawName: string): string {
-      if (!hasDuplicateFileName(knownFiles, rawName, targetFolderId)) {
-        return rawName;
-      }
-      const lastDot = rawName.lastIndexOf(".");
-      const base = lastDot > 0 ? rawName.slice(0, lastDot) : rawName;
-      const ext = lastDot > 0 ? rawName.slice(lastDot) : "";
-      let counter = 1;
-      let candidate = `${base} (${counter})${ext}`;
-      while (hasDuplicateFileName(knownFiles, candidate, targetFolderId)) {
-        counter += 1;
-        candidate = `${base} (${counter})${ext}`;
-      }
-      return candidate;
-    }
-
-    const queuedEntries = filesArray.map((file) => {
-      const uniqueName = getUniqueFileName(file.name);
-      const taskId = crypto.randomUUID();
-      knownFiles.push({
-        id: taskId,
-        blobId: taskId,
-        name: uniqueName,
-        extension: "",
-        mimeType: file.type || "application/octet-stream",
-        size: file.size,
-        encryptedSize: file.size,
-        folderId: targetFolderId,
-        starred: false,
-        trashed: false,
-        createdAt: "",
-        updatedAt: "",
-      });
-      return { file, uniqueName, taskId };
+    const plan = buildFolderUploadPlan({
+      scan,
+      existingFolders: manifestRef.current.folders,
+      existingFiles: manifestRef.current.files,
+      targetFolderId,
+      defaultFolderColor: FOLDER_COLORS[0].value,
     });
 
-    setUploadQueueMinimized(false);
-    setUploadTasks((prev) => [
-      ...prev,
-      ...queuedEntries.map(({ file, uniqueName, taskId }) => ({
-        id: taskId,
-        fileName: uniqueName,
-        size: file.size,
-        stage: "encrypting" as const,
-        progress: 0,
-      })),
-    ]);
+    const queuedEntries = plan.queuedFiles;
+    const uploadedRecords: VaultFile[] = [];
+
+    if (queuedEntries.length > 0) {
+      setUploadQueueMinimized(false);
+      setUploadTasks((prev) => [
+        ...prev,
+        ...queuedEntries.map(({ file, displayPath, taskId }) => ({
+          id: taskId,
+          fileName: displayPath,
+          size: file.size,
+          stage: "encrypting" as const,
+          progress: 0,
+        })),
+      ]);
+    }
 
     const UPLOAD_CONCURRENCY = 2;
     let nextQueueIdx = 0;
@@ -1965,7 +1968,8 @@ export function CloudDashboard({
       while (true) {
         const idx = nextQueueIdx++;
         if (idx >= queuedEntries.length) break;
-        const { file, uniqueName, taskId } = queuedEntries[idx];
+        const { file, uniqueName, folderId: fileFolderId, taskId } =
+          queuedEntries[idx];
 
         if (cancelledUploadIdsRef.current.has(taskId)) {
           cancelledUploadIdsRef.current.delete(taskId);
@@ -2000,7 +2004,7 @@ export function CloudDashboard({
               file,
               repoId,
               uniqueName: matchingSession?.fileName ?? uniqueName,
-              folderId: matchingSession?.folderId ?? targetFolderId,
+              folderId: matchingSession?.folderId ?? fileFolderId,
               masterKey,
               commitTitle,
               existingSession: matchingSession,
@@ -2036,7 +2040,7 @@ export function CloudDashboard({
             const record = await uploadSingleBlobDirectToS3({
               file,
               uniqueName,
-              folderId: targetFolderId,
+              folderId: fileFolderId,
               masterKey,
               commitTitle,
               signal: abortController.signal,
@@ -2229,7 +2233,7 @@ export function CloudDashboard({
               mimeType: file.type || "application/octet-stream",
               size: file.size,
               encryptedSize: encryptedBlob.size,
-              folderId: targetFolderId,
+              folderId: fileFolderId,
               starred: false,
               trashed: false,
               createdAt: now,
@@ -2262,36 +2266,80 @@ export function CloudDashboard({
       }
     }
 
-    await Promise.all(
-      Array.from(
-        { length: Math.min(UPLOAD_CONCURRENCY, queuedEntries.length) },
-        () => processOneUpload()
-      )
-    );
+    if (queuedEntries.length > 0) {
+      await Promise.all(
+        Array.from(
+          { length: Math.min(UPLOAD_CONCURRENCY, queuedEntries.length) },
+          () => processOneUpload()
+        )
+      );
+    }
 
-    if (uploadedRecords.length > 0) {
+    const foldersToPersist = selectFoldersToPersist(plan, uploadedRecords);
+    const shouldPersist =
+      uploadedRecords.length > 0 ||
+      (queuedEntries.length === 0 && foldersToPersist.length > 0);
+
+    if (shouldPersist) {
       try {
         await persistManifest(
           (curr) => ({
             ...curr,
-            files: [...curr.files, ...uploadedRecords],
+            folders:
+              foldersToPersist.length > 0
+                ? [...curr.folders, ...foldersToPersist]
+                : curr.folders,
+            files:
+              uploadedRecords.length > 0
+                ? [...curr.files, ...uploadedRecords]
+                : curr.files,
           }),
           formatCommitTitle(
             settings,
             "add_files",
-            `${uploadedRecords.length} archivo(s)`
+            foldersToPersist.length > 0
+              ? `${foldersToPersist.length} carpeta(s), ${uploadedRecords.length} archivo(s)`
+              : `${uploadedRecords.length} archivo(s)`
           ),
-          uploadedRecords.length === 1 ? "subir archivo" : "subir archivos"
+          foldersToPersist.length > 0
+            ? "importar carpeta"
+            : uploadedRecords.length === 1
+              ? "subir archivo"
+              : "subir archivos"
         );
-        highlightNewItem(uploadedRecords[uploadedRecords.length - 1].id);
-        toast.success(
-          uploadedRecords.length === 1
-            ? m.dashboard.toastFileEncryptedUploaded
-            : t(m.dashboard.toastFilesEncryptedUploaded, { count: uploadedRecords.length }),
-          {
-            description: m.dashboard.toastBackupUpdatedDesc,
-          }
-        );
+        if (foldersToPersist.length > 0) {
+          highlightNewItem(foldersToPersist[0].id);
+        } else if (uploadedRecords.length > 0) {
+          highlightNewItem(uploadedRecords[uploadedRecords.length - 1].id);
+        }
+
+        if (foldersToPersist.length > 0 && uploadedRecords.length > 0) {
+          toast.success(
+            t(m.dashboard.toastFolderAndFilesUploaded, {
+              folders: foldersToPersist.length,
+              files: uploadedRecords.length,
+            }),
+            { description: m.dashboard.toastBackupUpdatedDesc }
+          );
+        } else if (foldersToPersist.length > 0) {
+          toast.success(
+            t(m.dashboard.toastFoldersImported, {
+              folders: foldersToPersist.length,
+            }),
+            { description: m.dashboard.toastBackupUpdatedDesc }
+          );
+        } else {
+          toast.success(
+            uploadedRecords.length === 1
+              ? m.dashboard.toastFileEncryptedUploaded
+              : t(m.dashboard.toastFilesEncryptedUploaded, {
+                  count: uploadedRecords.length,
+                }),
+            {
+              description: m.dashboard.toastBackupUpdatedDesc,
+            }
+          );
+        }
         void refreshHfStorage();
         void refreshDatasets();
       } catch (err: unknown) {
@@ -3421,8 +3469,9 @@ export function CloudDashboard({
     e.preventDefault();
     dragCounterRef.current = 0;
     setIsDraggingOver(false);
-    if (e.dataTransfer.files?.length) {
-      handleUploadFiles(e.dataTransfer.files);
+    const { entries, fallbackFiles } = captureDroppedEntries(e.dataTransfer);
+    if (entries.length > 0 || fallbackFiles.length > 0) {
+      void handleDropUpload(entries, fallbackFiles);
     }
   }
 
@@ -3814,6 +3863,23 @@ export function CloudDashboard({
           }
         }}
       />
+      {/* Hidden Folder Input */}
+      <input
+        ref={folderInputRef}
+        type="file"
+        multiple
+        className="hidden"
+        {...({
+          webkitdirectory: "",
+          directory: "",
+        } as React.InputHTMLAttributes<HTMLInputElement>)}
+        onChange={(e) => {
+          if (e.target.files?.length) {
+            handleUploadFiles(e.target.files);
+            e.target.value = "";
+          }
+        }}
+      />
 
       {/* Desktop Sidebar */}
       <aside className="hidden lg:flex">{SidebarContent}</aside>
@@ -4141,6 +4207,16 @@ export function CloudDashboard({
                 </button>
                 <button
                   type="button"
+                  onClick={() => folderInputRef.current?.click()}
+                  aria-label={m.dashboard.uploadFolderBtn}
+                  title={m.dashboard.uploadFolderTitle}
+                  className="cf-press cf-btn inline-flex items-center gap-1.5 rounded-lg border border-[#23293B] bg-[#151926] hover:bg-[#1C2233] px-2.5 py-1.5 text-xs font-medium text-[#CBD5E1] cursor-pointer"
+                >
+                  <FolderUp className="w-3.5 h-3.5 text-blue-400 cf-icon-motion cf-icon-lift" />
+                  <span className="hidden sm:inline">{m.dashboard.uploadFolderBtn}</span>
+                </button>
+                <button
+                  type="button"
                   onClick={() => fileInputRef.current?.click()}
                   aria-label={m.dashboard.uploadFilesBtn}
                   title={t(m.dashboard.uploadFilesTitle, {
@@ -4237,14 +4313,24 @@ export function CloudDashboard({
                           : m.dashboard.emptyFolderDesc}
                     </p>
                     {!searchQuery && section === "drive" && (
-                      <button
-                        type="button"
-                        onClick={() => fileInputRef.current?.click()}
-                        className="cf-press cf-btn mt-5 inline-flex items-center gap-2 rounded-xl bg-blue-600 hover:bg-blue-500 px-4 py-2 text-sm font-medium text-white cursor-pointer"
-                      >
-                        <Upload className="w-4 h-4 cf-icon-motion cf-icon-lift" />
-                        <span>{m.dashboard.uploadFirstFileBtn}</span>
-                      </button>
+                      <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
+                        <button
+                          type="button"
+                          onClick={() => fileInputRef.current?.click()}
+                          className="cf-press cf-btn inline-flex items-center gap-2 rounded-xl bg-blue-600 hover:bg-blue-500 px-4 py-2 text-sm font-medium text-white cursor-pointer"
+                        >
+                          <Upload className="w-4 h-4 cf-icon-motion cf-icon-lift" />
+                          <span>{m.dashboard.uploadFirstFileBtn}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => folderInputRef.current?.click()}
+                          className="cf-press cf-btn inline-flex items-center gap-2 rounded-xl border border-[#23293B] bg-[#151926] hover:bg-[#1C2233] px-4 py-2 text-sm font-medium text-[#CBD5E1] cursor-pointer"
+                        >
+                          <FolderUp className="w-4 h-4 text-blue-400 cf-icon-motion cf-icon-lift" />
+                          <span>{m.dashboard.uploadFolderBtn}</span>
+                        </button>
+                      </div>
                     )}
                   </div>
                 ) : viewMode === "grid" || viewMode === "preview" ? (
@@ -6586,6 +6672,19 @@ export function CloudDashboard({
                     <kbd className="font-mono text-[10px] text-[#94A3B8]">
                       {formatShortcut("upload", isMac)}
                     </kbd>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setContextMenu(null);
+                      folderInputRef.current?.click();
+                    }}
+                    className="w-full flex items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-[#F1F5F9] hover:bg-[#1C2233] cursor-pointer"
+                  >
+                    <span className="flex items-center gap-2">
+                      <FolderUp className="w-3.5 h-3.5 text-blue-400" />
+                      <span>{m.dashboard.uploadFolderBtn}</span>
+                    </span>
                   </button>
                   {clipboard && (
                     <button
