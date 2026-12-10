@@ -6,6 +6,8 @@ import { z } from "zod";
 
 const PROD_COOKIE_NAME = "__Host-cloudface_hf_session";
 const LEGACY_COOKIE_NAME = "cloudface_hf_session";
+const PROD_KEY_COOKIE_NAME = "__Host-cloudface_hf_key";
+const LEGACY_KEY_COOKIE_NAME = "cloudface_hf_key";
 const SESSION_AAD = Buffer.from("cloudface_hf_session_v1", "utf8");
 const SESSION_MAX_AGE_SECONDS = 60 * 60 * 24 * 30; // 30 days
 const SESSION_MAX_AGE_MS = SESSION_MAX_AGE_SECONDS * 1000;
@@ -15,6 +17,12 @@ function getActiveCookieName(): string {
   return process.env.NODE_ENV === "production"
     ? PROD_COOKIE_NAME
     : LEGACY_COOKIE_NAME;
+}
+
+function getActiveKeyCookieName(): string {
+  return process.env.NODE_ENV === "production"
+    ? PROD_KEY_COOKIE_NAME
+    : LEGACY_KEY_COOKIE_NAME;
 }
 
 const SessionPayloadSchema = z.object({
@@ -32,7 +40,7 @@ function deriveKeyFromSecret(secret: string): Buffer {
   return crypto.createHash("sha256").update(secret).digest();
 }
 
-function getSessionKey(): Buffer {
+function getPersistentServerKey(): Buffer | null {
   const envSecret = process.env.CLOUDFACE_SESSION_SECRET;
   if (envSecret && envSecret.length >= 16) {
     return deriveKeyFromSecret(envSecret);
@@ -53,23 +61,39 @@ function getSessionKey(): Buffer {
     cachedFileKey = generated;
     return cachedFileKey;
   } catch {
-    // Fallback to ephemeral in-memory key if filesystem is read-only
-    cachedFileKey = crypto.randomBytes(32);
-    return cachedFileKey;
+    // Read-only filesystem (e.g., Vercel serverless) without CLOUDFACE_SESSION_SECRET:
+    // never cache an ephemeral per-instance key, because other serverless instances
+    // will not be able to unseal cookies sealed by this instance.
+    return null;
   }
 }
 
-function getVerificationKeys(): Buffer[] {
-  const keys = [getSessionKey()];
+function getSessionKey(): Buffer {
+  return getPersistentServerKey() ?? crypto.randomBytes(32);
+}
+
+function getVerificationKeys(extraKeys: Buffer[] = []): Buffer[] {
+  const keys: Buffer[] = [];
+  const persistent = getPersistentServerKey();
+  if (persistent) {
+    keys.push(persistent);
+  }
   const prevSecret = process.env.CLOUDFACE_SESSION_SECRET_PREVIOUS;
   if (prevSecret && prevSecret.length >= 16) {
     keys.push(deriveKeyFromSecret(prevSecret));
   }
+  for (const extra of extraKeys) {
+    if (extra.length === 32) {
+      keys.push(extra);
+    }
+  }
   return keys;
 }
 
-export function sealSession(payload: HfSessionPayload): string {
-  const key = getSessionKey();
+export function sealSessionWithKey(
+  payload: HfSessionPayload,
+  key: Buffer
+): string {
   const iv = crypto.randomBytes(12);
   const cipher = crypto.createCipheriv("aes-256-gcm", key, iv);
   cipher.setAAD(SESSION_AAD);
@@ -80,6 +104,10 @@ export function sealSession(payload: HfSessionPayload): string {
   ]);
   const tag = cipher.getAuthTag();
   return Buffer.concat([iv, tag, encrypted]).toString("base64url");
+}
+
+export function sealSession(payload: HfSessionPayload): string {
+  return sealSessionWithKey(payload, getSessionKey());
 }
 
 function tryDecryptSession(
@@ -111,20 +139,41 @@ function tryDecryptSession(
   }
 }
 
-export function unsealSession(sealed: string): HfSessionPayload | null {
+export function unsealSession(
+  sealed: string,
+  extraKeys: Buffer[] = []
+): HfSessionPayload | null {
   try {
     const buf = Buffer.from(sealed, "base64url");
     if (buf.length < 29) return null;
     const iv = buf.subarray(0, 12);
     const tag = buf.subarray(12, 28);
     const encrypted = buf.subarray(28);
-    const keys = getVerificationKeys();
+    const keys = getVerificationKeys(extraKeys);
 
     for (const key of keys) {
       const payload = tryDecryptSession(iv, tag, encrypted, key, true);
       if (payload) return payload;
     }
     return null;
+  } catch {
+    return null;
+  }
+}
+
+function getCookieKeyFromStore(
+  cookieStore: Awaited<ReturnType<typeof cookies>>
+): Buffer | null {
+  const activeKeyName = getActiveKeyCookieName();
+  const rawKey =
+    cookieStore.get(activeKeyName)?.value ??
+    (activeKeyName !== LEGACY_KEY_COOKIE_NAME
+      ? cookieStore.get(LEGACY_KEY_COOKIE_NAME)?.value
+      : undefined);
+  if (!rawKey) return null;
+  try {
+    const keyBuf = Buffer.from(rawKey, "base64url");
+    return keyBuf.length === 32 ? keyBuf : null;
   } catch {
     return null;
   }
@@ -139,16 +188,44 @@ export async function getHfSession(): Promise<HfSessionPayload | null> {
       ? cookieStore.get(LEGACY_COOKIE_NAME)?.value
       : undefined);
   if (!raw) return null;
-  return unsealSession(raw);
+  const cookieKey = getCookieKeyFromStore(cookieStore);
+  return unsealSession(raw, cookieKey ? [cookieKey] : []);
 }
 
 export async function setHfSessionCookie(payload: HfSessionPayload): Promise<void> {
   const cookieStore = await cookies();
-  const sealed = sealSession(payload);
+  const isProd = process.env.NODE_ENV === "production";
+  const persistentKey = getPersistentServerKey();
+
+  if (persistentKey) {
+    const sealed = sealSessionWithKey(payload, persistentKey);
+    cookieStore.set(getActiveCookieName(), sealed, {
+      httpOnly: true,
+      sameSite: "strict",
+      secure: isProd,
+      path: "/",
+      maxAge: SESSION_MAX_AGE_SECONDS,
+    });
+    return;
+  }
+
+  // Stateless serverless fallback (no CLOUDFACE_SESSION_SECRET and read-only FS):
+  // store a per-browser 256-bit wrapping key in a companion HttpOnly cookie so
+  // every serverless instance can unseal the session without server-side state.
+  const key = getCookieKeyFromStore(cookieStore) ?? crypto.randomBytes(32);
+  const sealed = sealSessionWithKey(payload, key);
+
   cookieStore.set(getActiveCookieName(), sealed, {
     httpOnly: true,
     sameSite: "strict",
-    secure: process.env.NODE_ENV === "production",
+    secure: isProd,
+    path: "/",
+    maxAge: SESSION_MAX_AGE_SECONDS,
+  });
+  cookieStore.set(getActiveKeyCookieName(), key.toString("base64url"), {
+    httpOnly: true,
+    sameSite: "strict",
+    secure: isProd,
     path: "/",
     maxAge: SESSION_MAX_AGE_SECONDS,
   });
@@ -157,18 +234,18 @@ export async function setHfSessionCookie(payload: HfSessionPayload): Promise<voi
 export async function clearHfSessionCookie(): Promise<void> {
   const cookieStore = await cookies();
   const isProd = process.env.NODE_ENV === "production";
-  cookieStore.set(PROD_COOKIE_NAME, "", {
-    httpOnly: true,
-    sameSite: "strict",
-    secure: isProd,
-    path: "/",
-    maxAge: 0,
-  });
-  cookieStore.set(LEGACY_COOKIE_NAME, "", {
-    httpOnly: true,
-    sameSite: "strict",
-    secure: isProd,
-    path: "/",
-    maxAge: 0,
-  });
+  for (const name of [
+    PROD_COOKIE_NAME,
+    LEGACY_COOKIE_NAME,
+    PROD_KEY_COOKIE_NAME,
+    LEGACY_KEY_COOKIE_NAME,
+  ]) {
+    cookieStore.set(name, "", {
+      httpOnly: true,
+      sameSite: "strict",
+      secure: isProd,
+      path: "/",
+      maxAge: 0,
+    });
+  }
 }
