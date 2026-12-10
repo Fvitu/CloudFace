@@ -5,8 +5,8 @@ describe("HF Session Cookie Sealing", () => {
   it("seals and unseals session payload and rejects tampering", () => {
     const payload = {
       token: "hf_testtoken1234567890",
-      username: "fede",
-      repoId: "fede/cloudface-vault",
+      username: "alice",
+      repoId: "alice/cloudface-vault",
       iat: Date.now(),
     };
 
@@ -23,8 +23,8 @@ describe("HF Session Cookie Sealing", () => {
   it("rejects expired sessions and supports secret rotation", () => {
     const expired = sealSession({
       token: "hf_testtoken1234567890",
-      username: "fede",
-      repoId: "fede/cloudface-vault",
+      username: "alice",
+      repoId: "alice/cloudface-vault",
       iat: Date.now() - 31 * 24 * 60 * 60 * 1000,
     });
     expect(unsealSession(expired)).toBeNull();
@@ -36,8 +36,8 @@ describe("HF Session Cookie Sealing", () => {
       delete process.env.CLOUDFACE_SESSION_SECRET_PREVIOUS;
       const sealedWithOld = sealSession({
         token: "hf_testtoken1234567890",
-        username: "fede",
-        repoId: "fede/cloudface-vault",
+        username: "alice",
+        repoId: "alice/cloudface-vault",
         iat: Date.now(),
       });
 
@@ -45,7 +45,7 @@ describe("HF Session Cookie Sealing", () => {
       expect(unsealSession(sealedWithOld)).toBeNull();
 
       process.env.CLOUDFACE_SESSION_SECRET_PREVIOUS = "old-secret-key-material-1234";
-      expect(unsealSession(sealedWithOld)?.username).toBe("fede");
+      expect(unsealSession(sealedWithOld)?.username).toBe("alice");
     } finally {
       if (prevEnv === undefined) delete process.env.CLOUDFACE_SESSION_SECRET;
       else process.env.CLOUDFACE_SESSION_SECRET = prevEnv;

@@ -35,7 +35,7 @@ Reglas críticas de arquitectura y seguridad que **siempre** deben respetarse:
 
 ### Notas importantes de Next.js 16 en este proyecto
 - `next.config.ts` tiene `cacheComponents: true`. **No** exportar `export const runtime = "nodejs"` en Route Handlers (`route.ts`), ya que es incompatible con `cacheComponents` y rompe `next build` (Node.js ya es el runtime por defecto).
-- `allowedDevOrigins` en `next.config.ts` incluye `192.168.1.24`, `localhost` y `127.0.0.1` para desarrollo local. Sin embargo, **Web Crypto API (`crypto.subtle`) requiere contexto seguro (`http://localhost:3000` o `HTTPS`)** en los navegadores.
+- `allowedDevOrigins` en `next.config.ts` incluye `localhost` y `127.0.0.1` para desarrollo local. Sin embargo, **Web Crypto API (`crypto.subtle`) requiere contexto seguro (`http://localhost:3000` o `HTTPS`)** en los navegadores.
 
 ---
 

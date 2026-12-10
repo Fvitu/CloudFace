@@ -4,7 +4,7 @@ import { classifyError, getFriendlyErrorMessage } from "./errors";
 describe("classifyError", () => {
   it("translates Hugging Face hourly commit rate limit into a friendly message without URLs or Request IDs", () => {
     const raw =
-      "You have exceeded the rate limit for repository commit creation (128 per hour). You can retry this action in about 1 hour. To reduce the number of commits, you can upload entire folders at once using the Hub Python library: https://huggingface.co/docs/huggingface_hub/guides/upload#upload-a-folder or for large folders: https://huggingface.co/docs/huggingface_hub/guides/upload#upload-a-large-folder. To increase your rate limit for this action, you can upgrade to a paid plan at https://huggingface.co/pricing.. URL: https://huggingface.co/api/datasets/fedevitu/cloudface-vault/commit/main. Request ID: Root=1-6b10d65b-132c277b66ae27de12e4a847";
+      "You have exceeded the rate limit for repository commit creation (128 per hour). You can retry this action in about 1 hour. To reduce the number of commits, you can upload entire folders at once using the Hub Python library: https://huggingface.co/docs/huggingface_hub/guides/upload#upload-a-folder or for large folders: https://huggingface.co/docs/huggingface_hub/guides/upload#upload-a-large-folder. To increase your rate limit for this action, you can upgrade to a paid plan at https://huggingface.co/pricing.. URL: https://huggingface.co/api/datasets/alice/cloudface-vault/commit/main. Request ID: Root=1-6b10d65b-132c277b66ae27de12e4a847";
 
     const result = classifyError(new Error(raw), undefined, "es");
 

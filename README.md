@@ -6,9 +6,10 @@
 
 ### Your Zero-Knowledge Encrypted Cloud Drive — Powered by Hugging Face Datasets
 
-**Up to 100 GB of free private cloud storage (1 TB on Pro, multi-TB across datasets) with no database, no storage subscriptions, and true client-side AES-256-GCM encryption.**
+**Up to ~7 TB of free cloud storage (public encrypted datasets) or 100 GB free private storage (1 TB on Pro) — with zero external databases, no monthly storage fees, and true client-side AES-256-GCM encryption.**
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-3B82F6?style=for-the-badge)](LICENSE)
+[![Live App](https://img.shields.io/badge/Try_CloudFace-Live_Demo-3B82F6?style=for-the-badge&logo=vercel&logoColor=white)](https://cloudface.fvitu.qzz.io/)
+[![License: MIT](https://img.shields.io/badge/License-MIT-1E293B?style=for-the-badge)](LICENSE)
 [![Next.js 16](https://img.shields.io/badge/Next.js-16-090B10?style=for-the-badge&logo=nextdotjs&logoColor=white)](https://nextjs.org/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5-3178C6?style=for-the-badge&logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 [![Web Crypto E2EE](https://img.shields.io/badge/E2EE-AES--256--GCM-10B981?style=for-the-badge&logo=letsencrypt&logoColor=white)](#-zero-knowledge-security-model)
@@ -20,7 +21,7 @@
 
 <br />
 
-*Seamless across desktop and mobile — browse, search, preview, and organize end-to-end encrypted vaults stored inside your own private Hugging Face repository.*
+*Seamless across desktop and mobile — try it live at **[cloudface.fvitu.qzz.io](https://cloudface.fvitu.qzz.io/)** or self-host in minutes.*
 
 </div>
 
@@ -32,7 +33,7 @@ Most "free" cloud storage tiers cap you at 5–15 GB, lock your files behind pro
 
 **CloudFace flips the model:**
 
-- **Generous Free Cloud Storage, Zero Storage Bills** — Use your own Hugging Face account as the storage backend (**100 GiB free private storage**, **1 TiB on Hugging Face Pro**, and multi-terabyte capacity across datasets) with unlimited encrypted vaults.
+- **Up to ~7 TB of Free Cloud Storage** — Use your own Hugging Face account as your personal cloud backend: **100 GiB free on Private Datasets** (**1 TiB on HF Pro**), or switch any vault to a **Public Encrypted Dataset** to unlock **up to ~7 TB (6.9 TiB) of free storage** — with unlimited vaults across datasets and zero storage bills.
 - **No Database Required** — No PostgreSQL, MySQL, or Redis. Your encrypted index (`vault.enc`) and encrypted blobs live directly inside your Hugging Face Dataset repository.
 - **True Zero-Knowledge Privacy** — Your master password and derived `CryptoKey` never leave browser memory. Neither the CloudFace server nor Hugging Face ever sees your password, file contents, file names, or folder structure.
 - **Built for Speed & Large Files** — Client-side Web Workers encrypt files off the main thread and stream uploads directly to Hugging Face S3/LFS via presigned URLs with multipart checkpoints and streaming decryption.
@@ -84,7 +85,7 @@ CloudFace is architected so that **cryptographic trust stays strictly in your br
 flowchart LR
     A["Browser (Web Crypto API)"] -->|"1. PBKDF2-SHA256 (600k iters)"| B["Non-extractable AES-256-GCM Key (RAM only)"]
     B -->|"2. Encrypts vault.enc (CFM2) & blobs (CF02/CF03)"| C["Ciphertext + Auth Tags"]
-    C -->|"3. Next.js Stateless Proxy / Direct S3 LFS"| D["Private Hugging Face Dataset"]
+    C -->|"3. Next.js Stateless Proxy / Direct S3 LFS"| D["Hugging Face Dataset (Private or Public)"]
 ```
 
 1. **Key Derivation (`PBKDF2-SHA256`)** — New vaults derive a **256-bit `AES-GCM` `CryptoKey`** using **600,000 iterations** and a random 16+ byte salt. The key is created with `extractable: false` and lives strictly in browser memory — never sent to the server and never written to cookies, `localStorage`, or `sessionStorage`.
@@ -93,16 +94,20 @@ flowchart LR
 4. **Sealed Stateless Proxy** — Your Hugging Face access token is validated server-side and sealed with `AES-256-GCM` inside an `HttpOnly`, `SameSite=Strict` cookie (`__Host-` in HTTPS production). It is never exposed to client-side JavaScript.
 5. **Hardened Browser Isolation** — Strict Content-Security-Policy (`frame-ancestors 'none'`, `object-src 'none'`), sandboxed document rendering, zip-bomb/recursion bounds, CSRF `Origin` checks, and automatic preview-cache purge on vault lock.
 
-### Important Security Notes
-- **No password recovery exists.** Because CloudFace never stores or transmits your master password, losing it means your encrypted vault cannot be decrypted. Always back up your master password in a password manager.
-- **Metadata visibility on Hugging Face:** Hugging Face cannot read your file contents or file names, but it can observe your repository name/visibility, ciphertext blob sizes, transfer timestamps, and Git commit frequency. Commit-message verbosity is configurable (defaulting to minimal).
-- **Keep vaults private:** Always use a **Private** Dataset unless intentional public sharing is desired, and run CloudFace over **HTTPS** in production (`http://localhost:3000` for local development, as required by Web Crypto API).
+### Private vs. Public Vaults (~7 TB Capacity) & Security Notes
+- **Private Datasets (100 GiB free / 1 TiB Pro):** Ideal default when you want both your encrypted data and repository activity hidden.
+- **Public Datasets (up to ~7 TB / 6.9 TiB free):** Need terabytes of free cloud space? You can configure a vault as a **Public Dataset** on Hugging Face. Even if someone discovers the repository URL, **every file payload (`blobs/<uuid>.enc`) and the entire file/folder index (`vault.enc`) remain encrypted client-side with `AES-256-GCM`**. As long as you protect the vault with a **strong, unique master password** (such as the built-in 64-character generator), anyone inspecting the public repo can only see opaque UUID filenames, ciphertext byte sizes, timestamps, and minimal generic Git commits — never your files, filenames, or directory structure.
+- **No password recovery exists:** Because CloudFace never stores or transmits your master password, losing it means your encrypted vault cannot be decrypted. Always store your master password safely in a password manager.
+- **Always use HTTPS in production** (`http://localhost:3000` for local development, as required by the Web Crypto API).
 
 ---
 
 ## Quick Start
 
-### Prerequisites
+### Try It Live
+Skip local setup and connect directly to your own Hugging Face account at **[https://cloudface.fvitu.qzz.io/](https://cloudface.fvitu.qzz.io/)** — your master password and encryption keys stay strictly inside your browser.
+
+### Prerequisites for Self-Hosting
 - **Node.js 22.x** and `npm`
 - A **Hugging Face account** and an access token with **Write** permissions (`https://huggingface.co/settings/tokens`)
 - A modern browser with Web Crypto support (`http://localhost:3000` locally or **HTTPS** in production)
@@ -124,7 +129,7 @@ echo "CLOUDFACE_SESSION_SECRET=$(openssl rand -hex 32)" > .env.local
 npm run dev
 ```
 
-Open **[http://localhost:3000](http://localhost:3000)**, paste your Hugging Face token, pick or create a private Dataset repository, and initialize or unlock your encrypted vault.
+Open **[http://localhost:3000](http://localhost:3000)**, paste your Hugging Face token, pick or create a Dataset repository, and initialize or unlock your encrypted vault.
 
 ### Option 2 — Run with Docker
 
@@ -188,9 +193,10 @@ npm run build  # Strict TypeScript & Next.js production build
 
 ---
 
-## Contributing
+## Security & Contributing
 
-Contributions, bug reports, and security feedback are welcome! Please open an issue before submitting large architectural changes, and ensure `npm test && npm run lint && npm run build` passes locally before opening a pull request.
+- Found a security issue? Please review [`SECURITY.md`](SECURITY.md) for private reporting guidelines.
+- Contributions and bug reports are welcome! Please open an issue before submitting large architectural changes, and ensure `npm test && npm run lint && npm run build` passes locally before opening a pull request.
 
 ---
 
