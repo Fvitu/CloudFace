@@ -269,7 +269,7 @@ describe("CloudFace E2EE Web Crypto Engine", () => {
     expect(new TextDecoder().decode(decV2)).toBe("contenido de prueba");
     await expect(
       decryptFileChunked(key, encV2, blobId, undefined, "CF01")
-    ).rejects.toThrow(/Formato de cifrado inesperado/);
+    ).rejects.toThrow(/Unexpected encryption format|Formato de cifrado inesperado/);
 
     // Craft a legacy CF01 blob (header CF01 + chunkCount=1 + iv + len + cipher with AAD `${blobId}:0`)
     const iv = crypto.getRandomValues(new Uint8Array(12));
@@ -297,7 +297,7 @@ describe("CloudFace E2EE Web Crypto Engine", () => {
     expect(new TextDecoder().decode(decLegacy)).toBe("contenido de prueba");
     await expect(
       decryptFileChunked(key, cf01, blobId, undefined, "CF02")
-    ).rejects.toThrow(/Formato de cifrado inesperado/);
+    ).rejects.toThrow(/Unexpected encryption format|Formato de cifrado inesperado/);
 
     // New vaults require >= 600,000 iterations, while existing vaults accept >= 100,000
     const baseMeta = {

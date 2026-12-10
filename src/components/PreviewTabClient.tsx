@@ -362,10 +362,10 @@ function PreviewTabInner() {
                 />
                 <div>
                   <p className="text-sm font-medium text-[#F1F5F9]">
-                    Vista previa no disponible para este formato
+                    {m.preview.previewUnavailableTitle}
                   </p>
                   <p className="text-xs text-[#94A3B8] mt-1">
-                    Tamaño: {formatBytes(bytes.byteLength)}
+                    {m.preview.previewSizeOnly.replace("{size}", formatBytes(bytes.byteLength))}
                   </p>
                 </div>
                 <button

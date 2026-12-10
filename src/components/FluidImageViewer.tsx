@@ -9,6 +9,7 @@ import {
 } from "motion/react";
 import { RotateCcw, ZoomIn, ZoomOut } from "lucide-react";
 import { CustomSlider } from "./CustomControls";
+import { useI18n } from "./SettingsContext";
 
 interface FluidImageViewerProps {
   src: string;
@@ -28,6 +29,7 @@ export function FluidImageViewer({
   alt,
   onBackdropClick,
 }: FluidImageViewerProps) {
+  const { m } = useI18n();
   const containerRef = useRef<HTMLDivElement>(null);
   const targetZoomRef = useRef(1);
   const targetPanRef = useRef({ x: 0, y: 0 });
@@ -268,8 +270,8 @@ export function FluidImageViewer({
           <button
             type="button"
             onClick={resetZoom}
-            aria-label="Restablecer zoom"
-            title="Ajustar a pantalla"
+            aria-label={m.preview.resetZoom}
+            title={m.preview.fitToScreen}
             className="cf-press cf-btn mr-0.5 pr-2 border-r border-[#23293B] inline-flex items-center gap-1 text-[11px] font-medium text-blue-400 hover:text-blue-300 cursor-pointer"
           >
             <RotateCcw className="w-3 h-3 cf-icon-motion cf-icon-spin" />
@@ -280,8 +282,8 @@ export function FluidImageViewer({
         <button
           type="button"
           onClick={() => stepZoom(0.8)}
-          aria-label="Alejar imagen"
-          title="Alejar"
+          aria-label={m.preview.zoomOutImageAria}
+          title={m.preview.zoomOut}
           className="cf-press cf-btn p-1 rounded-full text-[#94A3B8] hover:text-[#F1F5F9] hover:bg-[#1C2233] cursor-pointer"
         >
           <ZoomOut className="w-3.5 h-3.5 cf-icon-motion cf-icon-pop" />
@@ -311,8 +313,8 @@ export function FluidImageViewer({
         <button
           type="button"
           onClick={() => stepZoom(1.25)}
-          aria-label="Acercar imagen"
-          title="Acercar"
+          aria-label={m.preview.zoomInImageAria}
+          title={m.preview.zoomIn}
           className="cf-press cf-btn p-1 rounded-full text-[#94A3B8] hover:text-[#F1F5F9] hover:bg-[#1C2233] cursor-pointer"
         >
           <ZoomIn className="w-3.5 h-3.5 cf-icon-motion cf-icon-pop" />

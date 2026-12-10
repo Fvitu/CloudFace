@@ -352,8 +352,8 @@ export function DocumentViewer({
               setFitWidth(false);
               setManualZoom(Math.max(50, displayPct - 10));
             }}
-            title="Alejar"
-            aria-label="Alejar"
+            title={m.preview.zoomOut}
+            aria-label={m.preview.zoomOut}
             className="cf-press cf-btn rounded-lg p-1.5 text-[#CBD5E1] hover:text-white hover:bg-[#1C2233] cursor-pointer"
           >
             <ZoomOut className="w-3.5 h-3.5" />
@@ -367,8 +367,8 @@ export function DocumentViewer({
               setFitWidth(false);
               setManualZoom(Math.min(180, displayPct + 10));
             }}
-            title="Acercar"
-            aria-label="Acercar"
+            title={m.preview.zoomIn}
+            aria-label={m.preview.zoomIn}
             className="cf-press cf-btn rounded-lg p-1.5 text-[#CBD5E1] hover:text-white hover:bg-[#1C2233] cursor-pointer"
           >
             <ZoomIn className="w-3.5 h-3.5" />
@@ -377,7 +377,7 @@ export function DocumentViewer({
           <button
             type="button"
             onClick={() => setFitWidth((f) => !f)}
-            title="Ajustar al ancho"
+            title={m.preview.fitToWidth}
             className={`cf-press cf-btn inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium cursor-pointer ${
               fitWidth
                 ? "bg-blue-600/25 text-blue-300 border border-blue-500/40"

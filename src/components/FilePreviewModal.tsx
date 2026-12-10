@@ -470,8 +470,8 @@ function FilePreviewSession({
               <button
                 type="button"
                 onClick={handleOpenNewTab}
-                title="Abrir en una pestaña nueva"
-                aria-label="Abrir en pestaña nueva"
+                title={m.preview.openInNewTabTitle}
+                aria-label={m.preview.openInNewTabAria}
                 className="cf-press cf-btn rounded-lg border border-[#23293B] bg-[#151926] hover:bg-[#1C2233] p-1.5 text-[#CBD5E1] hover:text-[#F1F5F9] cursor-pointer"
               >
                 <ExternalLink className="w-4 h-4 cf-icon-motion cf-icon-right" />
@@ -564,10 +564,10 @@ function FilePreviewSession({
                 />
                 <div className="space-y-1.5">
                   <p className="text-sm font-semibold text-[#F1F5F9]">
-                    Vista previa deshabilitada ({formatBytes(file.size)})
+                    {t(m.preview.previewDisabledTitle, { size: formatBytes(file.size) })}
                   </p>
                   <p className="text-xs text-[#94A3B8] leading-relaxed">
-                    Este archivo supera el límite seguro de memoria del navegador o es multiparte. Descárgalo en streaming directo a disco para descifrarlo sin consumir RAM.
+                    {m.preview.previewDisabledDesc}
                   </p>
                 </div>
                 {streamingDownloadPct !== null && (
@@ -769,11 +769,13 @@ function FilePreviewSession({
                 />
                 <div>
                   <p className="text-sm font-medium text-[#F1F5F9]">
-                    Vista previa no disponible para este formato
+                    {m.preview.previewUnavailableTitle}
                   </p>
                   <p className="text-xs text-[#94A3B8] mt-1">
-                    Tamaño original: {formatBytes(file.size)} · Cifrado:{" "}
-                    {formatBytes(file.encryptedSize)}
+                    {t(m.preview.previewUnavailableSizes, {
+                      original: formatBytes(file.size),
+                      encrypted: formatBytes(file.encryptedSize),
+                    })}
                   </p>
                 </div>
                 <button

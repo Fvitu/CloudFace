@@ -1,3 +1,4 @@
+import { getMessages, tFormat } from "@/lib/i18n";
 import {
   BlobCipherFormat,
   VaultFile,
@@ -28,9 +29,7 @@ const MANIFEST_AAD = "CLOUDFACE_MANIFEST_V1";
 function getSubtle(): SubtleCrypto {
   const cryptoObj = globalThis.crypto;
   if (!cryptoObj?.subtle) {
-    throw new Error(
-      "Web Crypto API (SubtleCrypto) no está disponible en este entorno. Usa HTTPS o localhost."
-    );
+    throw new Error(getMessages().crypto.webCryptoUnavailable);
   }
   return cryptoObj.subtle;
 }
@@ -87,7 +86,7 @@ export async function deriveMasterKey(
   iterations = DEFAULT_KDF_ITERATIONS
 ): Promise<CryptoKey> {
   if (!password || password.length < 1) {
-    throw new Error("La contraseña maestra no puede estar vacía.");
+    throw new Error(getMessages().crypto.emptyMasterPassword);
   }
   if (
     !Number.isInteger(iterations) ||
@@ -95,12 +94,17 @@ export async function deriveMasterKey(
     iterations > MAX_KDF_ITERATIONS
   ) {
     throw new Error(
-      `Parámetros KDF inválidos: iteraciones fuera de rango (${MIN_KDF_ITERATIONS}-${MAX_KDF_ITERATIONS}).`
+      tFormat(getMessages().crypto.invalidKdfIterations, {
+        min: MIN_KDF_ITERATIONS,
+        max: MAX_KDF_ITERATIONS,
+      })
     );
   }
   if (salt.byteLength < MIN_SALT_BYTES) {
     throw new Error(
-      `Parámetros KDF inválidos: salt demasiado corto (mínimo ${MIN_SALT_BYTES} bytes).`
+      tFormat(getMessages().crypto.invalidKdfSalt, {
+        min: MIN_SALT_BYTES,
+      })
     );
   }
   const subtle = getSubtle();
@@ -168,7 +172,7 @@ export async function decryptBytes(
   aad?: string
 ): Promise<Uint8Array> {
   if (payload.byteLength <= IV_LENGTH) {
-    throw new Error("Datos cifrados inválidos o corruptos.");
+    throw new Error(getMessages().crypto.invalidCiphertext);
   }
   const subtle = getSubtle();
   const iv = payload.subarray(0, IV_LENGTH);
@@ -318,25 +322,28 @@ export async function decryptFileChunked(
   expectedFormat?: BlobCipherFormat
 ): Promise<Uint8Array> {
   if (payload.byteLength < 8) {
-    throw new Error("Archivo cifrado corrupto (cabecera incompleta).");
+    throw new Error(getMessages().crypto.corruptHeader);
   }
 
   const isV1 = hasMagicPrefix(payload, MAGIC_BYTES_V1);
   const isV2 = hasMagicPrefix(payload, MAGIC_BYTES_V2);
   if (!isV1 && !isV2) {
-    throw new Error("Formato de cifrado no reconocido.");
+    throw new Error(getMessages().crypto.unrecognizedFormat);
   }
   const actualFormat: BlobCipherFormat = isV2 ? "CF02" : "CF01";
   if (expectedFormat !== undefined && actualFormat !== expectedFormat) {
     throw new Error(
-      `Formato de cifrado inesperado: se esperaba ${expectedFormat} pero el blob es ${actualFormat}.`
+      tFormat(getMessages().crypto.unexpectedFormat, {
+        expected: expectedFormat,
+        actual: actualFormat,
+      })
     );
   }
 
   const view = new DataView(payload.buffer, payload.byteOffset, payload.byteLength);
   const chunkCount = view.getUint32(4, false);
   if (chunkCount < 1) {
-    throw new Error("Archivo cifrado corrupto (sin bloques).");
+    throw new Error(getMessages().crypto.corruptNoChunks);
   }
 
   const subtle = getSubtle();
@@ -346,7 +353,7 @@ export async function decryptFileChunked(
 
   for (let i = 0; i < chunkCount; i++) {
     if (offset + IV_LENGTH + 4 > payload.byteLength) {
-      throw new Error("Archivo cifrado truncado.");
+      throw new Error(getMessages().crypto.truncatedFile);
     }
     const iv = payload.subarray(offset, offset + IV_LENGTH);
     const cipherLen = view.getUint32(offset + IV_LENGTH, false);
@@ -354,7 +361,7 @@ export async function decryptFileChunked(
     const cipherEnd = cipherStart + cipherLen;
 
     if (cipherEnd > payload.byteLength) {
-      throw new Error("Archivo cifrado truncado en bloque de datos.");
+      throw new Error(getMessages().crypto.truncatedChunk);
     }
 
     const isLast = i === chunkCount - 1 ? 1 : 0;
@@ -381,7 +388,7 @@ export async function decryptFileChunked(
   }
 
   if (offset !== payload.byteLength) {
-    throw new Error("Archivo cifrado contiene bytes inesperados al final.");
+    throw new Error(getMessages().crypto.trailingBytes);
   }
 
   const result = new Uint8Array(totalPlainSize);
@@ -430,7 +437,7 @@ export async function encryptPartCF03(
 ): Promise<EncryptedPartResult> {
   const { rootBlobId, partBlobId, partIndex, totalParts } = params;
   if (!Number.isInteger(partIndex) || partIndex < 0 || !Number.isInteger(totalParts) || totalParts < 1 || partIndex >= totalParts) {
-    throw new Error("Parámetros de parte CF03 inválidos.");
+    throw new Error(getMessages().crypto.invalidCf03Params);
   }
 
   const plainSize = input instanceof Uint8Array ? input.byteLength : input.size;
@@ -589,7 +596,7 @@ export async function* decryptEncryptedStream(
 
   try {
     if (!(await ensureBytes(8))) {
-      throw new Error("Archivo cifrado corrupto (cabecera incompleta).");
+      throw new Error(getMessages().crypto.corruptHeader);
     }
 
     const prefix = buffer.subarray(0, 4);
@@ -598,20 +605,23 @@ export async function* decryptEncryptedStream(
     const isV3 = hasMagicPrefix(prefix, MAGIC_BYTES_V3);
 
     if (!isV1 && !isV2 && !isV3) {
-      throw new Error("Formato de cifrado no reconocido.");
+      throw new Error(getMessages().crypto.unrecognizedFormat);
     }
 
     const actualFormat: BlobCipherFormat = isV3 ? "CF03" : isV2 ? "CF02" : "CF01";
     if (params.expectedFormat !== undefined && actualFormat !== params.expectedFormat) {
       throw new Error(
-        `Formato de cifrado inesperado: se esperaba ${params.expectedFormat} pero el blob es ${actualFormat}.`
+        tFormat(getMessages().crypto.unexpectedFormat, {
+          expected: params.expectedFormat,
+          actual: actualFormat,
+        })
       );
     }
 
     const headerBytes = isV3
       ? await (async () => {
           if (!(await ensureBytes(16))) {
-            throw new Error("Archivo cifrado CF03 corrupto (cabecera incompleta).");
+            throw new Error(getMessages().crypto.corruptCf03Header);
           }
           return consumeBytes(16);
         })()
@@ -624,7 +634,7 @@ export async function* decryptEncryptedStream(
     );
     const chunkCount = headerView.getUint32(4, false);
     if (chunkCount < 1) {
-      throw new Error("Archivo cifrado corrupto (sin bloques).");
+      throw new Error(getMessages().crypto.corruptNoChunks);
     }
 
     let partIndex = 0;
@@ -636,20 +646,20 @@ export async function* decryptEncryptedStream(
         params.expectedPartIndex !== undefined &&
         partIndex !== params.expectedPartIndex
       ) {
-        throw new Error("Índice de parte CF03 inesperado.");
+        throw new Error(getMessages().crypto.unexpectedCf03PartIndex);
       }
       if (
         params.expectedTotalParts !== undefined &&
         totalParts !== params.expectedTotalParts
       ) {
-        throw new Error("Total de partes CF03 inesperado.");
+        throw new Error(getMessages().crypto.unexpectedCf03PartTotal);
       }
     }
 
     for (let i = 0; i < chunkCount; i++) {
       params.signal?.throwIfAborted();
       if (!(await ensureBytes(IV_LENGTH + 4))) {
-        throw new Error("Archivo cifrado truncado.");
+        throw new Error(getMessages().crypto.truncatedFile);
       }
       const chunkMeta = consumeBytes(IV_LENGTH + 4);
       const iv = chunkMeta.subarray(0, IV_LENGTH);
@@ -660,7 +670,7 @@ export async function* decryptEncryptedStream(
       ).getUint32(0, false);
 
       if (!(await ensureBytes(cipherLen))) {
-        throw new Error("Archivo cifrado truncado en bloque de datos.");
+        throw new Error(getMessages().crypto.truncatedChunk);
       }
       const cipher = consumeBytes(cipherLen);
 
@@ -686,11 +696,11 @@ export async function* decryptEncryptedStream(
     if (!streamDone) {
       const extra = await reader.read();
       if (!extra.done && extra.value && extra.value.byteLength > 0) {
-        throw new Error("Archivo cifrado contiene bytes inesperados al final.");
+        throw new Error(getMessages().crypto.trailingBytes);
       }
     }
     if (buffer.byteLength > 0) {
-      throw new Error("Archivo cifrado contiene bytes inesperados al final.");
+      throw new Error(getMessages().crypto.trailingBytes);
     }
   } finally {
     await reader.cancel().catch(() => {});
@@ -767,9 +777,7 @@ async function gzipCompress(bytes: Uint8Array): Promise<Uint8Array | null> {
 
 async function gzipDecompress(bytes: Uint8Array): Promise<Uint8Array> {
   if (typeof DecompressionStream === "undefined") {
-    throw new Error(
-      "Tu navegador no soporta DecompressionStream (gzip) para abrir bóvedas comprimidas."
-    );
+    throw new Error(getMessages().crypto.gzipUnsupported);
   }
   const stream = createSliceReadableStream(bytes).pipeThrough(
     new DecompressionStream("gzip") as unknown as TransformStream<
@@ -782,7 +790,7 @@ async function gzipDecompress(bytes: Uint8Array): Promise<Uint8Array> {
 
 function validateManifestFast(parsed: unknown): VaultManifest {
   if (!parsed || typeof parsed !== "object") {
-    throw new Error("Índice de bóveda inválido.");
+    throw new Error(getMessages().crypto.invalidVaultIndex);
   }
   const obj = parsed as Record<string, unknown>;
   if (
@@ -792,7 +800,7 @@ function validateManifestFast(parsed: unknown): VaultManifest {
     !Array.isArray(obj.folders) ||
     !Array.isArray(obj.files)
   ) {
-    throw new Error("Índice de bóveda inválido o corrupto.");
+    throw new Error(getMessages().crypto.corruptVaultIndex);
   }
 
   if (
@@ -817,7 +825,7 @@ function validateManifestFast(parsed: unknown): VaultManifest {
       typeof item.createdAt !== "string" ||
       typeof item.updatedAt !== "string"
     ) {
-      throw new Error("Carpeta inválida en el índice de bóveda.");
+      throw new Error(getMessages().crypto.invalidFolderInIndex);
     }
     folders[i] = {
       id: item.id,
@@ -856,7 +864,7 @@ function validateManifestFast(parsed: unknown): VaultManifest {
       typeof item.createdAt !== "string" ||
       typeof item.updatedAt !== "string"
     ) {
-      throw new Error("Archivo inválido en el índice de bóveda.");
+      throw new Error(getMessages().crypto.invalidFileInIndex);
     }
     files[i] = {
       id: item.id,
@@ -958,9 +966,7 @@ export async function decryptManifest(
     const view = new DataView(payload.buffer, payload.byteOffset, payload.byteLength);
     const seq = view.getUint32(4, false);
     if (options?.minSeq !== undefined && seq < options.minSeq) {
-      throw new Error(
-        "Posible rollback detectado: la versión del índice de bóveda es anterior a la ya verificada."
-      );
+      throw new Error(getMessages().crypto.rollbackDetected);
     }
     const bindingId = options?.vaultId ?? options?.repoId ?? "";
     const aad = `CLOUDFACE_MANIFEST_V2:${bindingId}:${seq}`;
@@ -968,9 +974,7 @@ export async function decryptManifest(
     expectedSeq = seq;
   } else {
     if (options?.minSeq !== undefined) {
-      throw new Error(
-        "Posible downgrade detectado: el índice de bóveda usa formato heredado sin número de secuencia (CFM2 requerido)."
-      );
+      throw new Error(getMessages().crypto.downgradeDetected);
     }
     plainBytes = await decryptBytes(key, payload, MANIFEST_AAD);
   }
@@ -985,7 +989,7 @@ export async function decryptManifest(
     manifest.seq !== undefined &&
     manifest.seq !== expectedSeq
   ) {
-    throw new Error("Inconsistencia de secuencia en el índice de bóveda.");
+    throw new Error(getMessages().crypto.sequenceMismatch);
   }
   return manifest;
 }

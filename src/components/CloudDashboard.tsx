@@ -1521,7 +1521,7 @@ export function CloudDashboard({
         if (!encRes.ok) {
           const errData = await encRes.json().catch(() => ({}));
           throw new Error(
-            errData.error ?? "No se pudo descargar el índice cifrado."
+            errData.error ?? m.dashboard.errDownloadEncryptedIndex
           );
         }
         const encBytes = new Uint8Array(await encRes.arrayBuffer());
@@ -2128,7 +2128,7 @@ export function CloudDashboard({
             );
 
             if (cancelledUploadIdsRef.current.has(taskId)) {
-              throw new Error("Subida cancelada.");
+              throw new Error(m.dashboard.errUploadCancelled);
             }
 
             setUploadTasks((prev) =>
@@ -2236,24 +2236,24 @@ export function CloudDashboard({
                     return;
                   }
                   reject(
-                    new Error("La subida se interrumpió antes de completarse.")
+                    new Error(m.dashboard.errUploadInterrupted)
                   );
                   return;
                 }
                 try {
                   const data = JSON.parse(xhr.responseText);
                   reject(
-                    new Error(data.error ?? "Fallo al subir blob cifrado.")
+                    new Error(data.error ?? m.dashboard.errUploadBlobFailed)
                   );
                 } catch {
-                  reject(new Error("Fallo al subir blob cifrado."));
+                  reject(new Error(m.dashboard.errUploadBlobFailed));
                 }
               };
               xhr.onerror = () => {
-                reject(new Error("Error de red al subir blob cifrado."));
+                reject(new Error(m.dashboard.errUploadBlobNetwork));
               };
               xhr.onabort = () => {
-                reject(new Error("Subida cancelada."));
+                reject(new Error(m.dashboard.errUploadCancelled));
               };
               xhr.send(encryptedBlob);
             });
@@ -3638,11 +3638,11 @@ export function CloudDashboard({
                   {datasetsLoading && datasets.length === 0 ? (
                     <div className="px-3 py-2 text-xs text-[#94A3B8] flex items-center gap-2">
                       <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-400" />
-                      <span>Cargando unidades...</span>
+                      <span>{m.dashboard.loadingDrives}</span>
                     </div>
                   ) : datasets.length === 0 ? (
                     <p className="px-3 py-1.5 text-[11px] text-[#94A3B8]">
-                      Sin unidades encontradas
+                      {m.dashboard.noDrivesFound}
                     </p>
                   ) : (
                     datasets.map((ds) => {
@@ -3662,7 +3662,7 @@ export function CloudDashboard({
                             type="button"
                             disabled={isSwitching}
                             onClick={() => void handleSelectDataset(ds)}
-                            title={`${ds.id} (${ds.private ? "Privado" : "Público"} · ${formatBytes(ds.usedBytes)} · ${isUnlockedInMemory ? "Desbloqueada en memoria" : "Requiere desbloqueo"})`}
+                            title={`${ds.id} (${ds.private ? m.common.privateLabel : m.common.publicLabel} · ${formatBytes(ds.usedBytes)} · ${isUnlockedInMemory ? m.dashboard.unlockedInMemory : m.dashboard.requiresUnlock})`}
                             className="cf-press flex-1 min-w-0 flex items-center justify-between gap-2 px-2.5 py-2 text-xs cursor-pointer text-left"
                           >
                             <span className="flex items-center gap-2 min-w-0">
@@ -3957,7 +3957,7 @@ export function CloudDashboard({
             <button
               type="button"
               onClick={() => setMobileNavOpen(true)}
-              aria-label="Abrir menú"
+              aria-label={m.dashboard.openMenuAria}
               className="cf-press cf-btn order-1 sm:order-none lg:hidden p-2 rounded-lg text-[#94A3B8] hover:text-[#F1F5F9] hover:bg-[#151926] cursor-pointer shrink-0"
             >
               <Menu className="w-5 h-5 cf-icon-motion cf-icon-pop" />
@@ -4280,8 +4280,8 @@ export function CloudDashboard({
                 onClick={() =>
                   setSortDir((d) => (d === "asc" ? "desc" : "asc"))
                 }
-                aria-label="Cambiar dirección de orden"
-                title={sortDir === "asc" ? "Orden ascendente" : "Orden descendente"}
+                aria-label={m.dashboard.toggleSortDirAria}
+                title={sortDir === "asc" ? m.dashboard.sortAscending : m.dashboard.sortDescending}
                 className="cf-press cf-btn rounded-lg border border-[#23293B] bg-[#151926] hover:bg-[#1C2233] p-1.5 text-[#CBD5E1] cursor-pointer"
               >
                 {sortDir === "asc" ? (
@@ -4450,7 +4450,7 @@ export function CloudDashboard({
                                       </p>
                                       {folder.desktopSynced && (
                                         <span
-                                          title="Sincronizada con CloudFace Desktop"
+                                          title={m.dashboard.syncedWithDesktop}
                                           className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-medium bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 shrink-0"
                                         >
                                           <Monitor className="w-2.5 h-2.5" />
@@ -4474,7 +4474,7 @@ export function CloudDashboard({
                                     onToggle={() =>
                                       handleToggleStar("folder", folder.id)
                                     }
-                                    ariaLabel="Marcar favorito"
+                                    ariaLabel={m.dashboard.starAria}
                                     className={`p-1.5 rounded-lg transition-opacity ${
                                       folder.starred
                                         ? "text-amber-400 opacity-100"
@@ -4495,7 +4495,7 @@ export function CloudDashboard({
                                         currentColor: folder.color,
                                       });
                                     }}
-                                    aria-label="Editar carpeta"
+                                    aria-label={m.dashboard.editFolderAria}
                                     className="cf-press cf-btn p-1.5 rounded-lg text-[#94A3B8] opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto focus-visible:opacity-100 focus-visible:pointer-events-auto hover:text-[#F1F5F9] transition-opacity cursor-pointer"
                                   >
                                     <Pencil className="w-3.5 h-3.5 cf-icon-motion cf-icon-tilt" />
@@ -4825,7 +4825,7 @@ export function CloudDashboard({
                                   </span>
                                   {folder.desktopSynced && (
                                     <span
-                                      title="Sincronizada con CloudFace Desktop"
+                                      title={m.dashboard.syncedWithDesktop}
                                       className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-medium bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 shrink-0"
                                     >
                                       <Monitor className="w-2.5 h-2.5" />
@@ -4851,7 +4851,7 @@ export function CloudDashboard({
                                     onToggle={() =>
                                       handleToggleStar("folder", folder.id)
                                     }
-                                    ariaLabel="Marcar favorito"
+                                    ariaLabel={m.dashboard.starAria}
                                     iconClassName="w-4 h-4"
                                     className={`p-1.5 rounded-lg ${
                                       folder.starred
@@ -4873,7 +4873,7 @@ export function CloudDashboard({
                                         currentColor: folder.color,
                                       });
                                     }}
-                                    aria-label="Editar carpeta"
+                                    aria-label={m.dashboard.editFolderAria}
                                     className="cf-press cf-btn p-1.5 rounded-lg text-[#94A3B8] hover:text-[#F1F5F9] cursor-pointer"
                                   >
                                     <Pencil className="w-4 h-4 cf-icon-motion cf-icon-tilt" />
@@ -5431,7 +5431,7 @@ export function CloudDashboard({
                 (modal.type === "rename" && modal.kind === "folder")) && (
                 <div className="space-y-2.5">
                   <div className="flex items-center justify-between">
-                    <p className="text-xs text-[#94A3B8]">Color de carpeta</p>
+                    <p className="text-xs text-[#94A3B8]">{m.dashboard.folderColorLabel}</p>
                     <span className="text-[11px] font-mono text-[#94A3B8]">
                       {FOLDER_COLORS.find(
                         (c) =>
@@ -5463,7 +5463,7 @@ export function CloudDashboard({
                     })}
                     {/* Custom color picker swatch */}
                     <label
-                      title="Color personalizado"
+                      title={m.dashboard.customColorTitle}
                       className="cf-press relative w-7 h-7 rounded-full border border-dashed border-[#475569] bg-[#151926] hover:border-[#94A3B8] flex items-center justify-center cursor-pointer overflow-hidden"
                     >
                       <Palette className="w-3.5 h-3.5 text-[#CBD5E1]" />
@@ -5471,7 +5471,7 @@ export function CloudDashboard({
                         type="color"
                         value={folderColorInput}
                         onChange={(e) => setFolderColorInput(e.target.value)}
-                        aria-label="Elegir color personalizado"
+                        aria-label={m.dashboard.chooseCustomColorAria}
                         className="sr-only"
                       />
                     </label>
@@ -6086,7 +6086,7 @@ export function CloudDashboard({
                   onClick={() => setModal({ type: "none" })}
                   className="cf-press rounded-xl border border-[#23293B] px-3.5 py-2 text-xs font-medium text-[#CBD5E1] hover:bg-[#151926] cursor-pointer"
                 >
-                  Cancelar
+                  {m.common.cancel}
                 </button>
                 <button
                   type="submit"
@@ -6095,7 +6095,7 @@ export function CloudDashboard({
                 >
                   {datasetBusy && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                   <span>
-                    {datasetBusy ? "Creando e inicializando..." : "Crear y abrir"}
+                    {datasetBusy ? m.dashboard.modalCreatingInit : m.dashboard.modalCreateAndOpen}
                   </span>
                 </button>
               </div>
@@ -6121,7 +6121,7 @@ export function CloudDashboard({
             <motion.form
               role="dialog"
               aria-modal="true"
-              aria-label="Desbloquear dataset"
+              aria-label={m.dashboard.unlockDatasetAria}
               initial={{ opacity: 0, transform: "scale(0.96)" }}
               animate={{ opacity: 1, transform: "scale(1)" }}
               exit={{ opacity: 0, transform: "scale(0.96)" }}
@@ -6445,7 +6445,7 @@ export function CloudDashboard({
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />
                   )}
                   <span>
-                    {datasetBusy ? "Eliminando..." : "Eliminar permanentemente"}
+                    {datasetBusy ? m.dashboard.modalDeletingBtn : m.dashboard.modalDeleteDatasetPermBtn}
                   </span>
                 </button>
               </div>
@@ -7061,8 +7061,8 @@ export function CloudDashboard({
               <button
                 type="button"
                 onClick={() => setSelectedIds(new Set())}
-                aria-label="Deseleccionar todo"
-                title="Deseleccionar (Esc)"
+                aria-label={m.dashboard.deselectAllAria}
+                title={m.dashboard.deselectEscTitle}
                 className="cf-press cf-btn p-1.5 sm:p-1 text-[#94A3B8] hover:text-[#F1F5F9] cursor-pointer"
               >
                 <X className="w-4 h-4 cf-icon-motion cf-icon-pop" />

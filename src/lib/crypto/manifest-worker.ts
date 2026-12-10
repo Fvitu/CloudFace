@@ -1,3 +1,4 @@
+import { getMessages } from "@/lib/i18n";
 import { VaultManifest } from "@/lib/vault/types";
 import { decryptManifest, encryptManifest } from "./e2ee";
 
@@ -78,7 +79,7 @@ ctx.onmessage = async (event: MessageEvent<ManifestWorkerRequest>) => {
       "message" in err &&
       typeof err.message === "string"
         ? err.message
-        : "Error procesando el índice cifrado.";
+        : getMessages().crypto.manifestProcessError;
     ctx.postMessage({
       id: req.id,
       ok: false,

@@ -1,5 +1,6 @@
 "use client";
 
+import { getMessages } from "@/lib/i18n";
 import { VaultManifest } from "@/lib/vault/types";
 import { decryptManifest, encryptManifest } from "./e2ee";
 import type {
@@ -66,7 +67,7 @@ function getManifestWorker(): Worker | null {
       workerDisabled = true;
       workerInstance = null;
       worker.terminate();
-      rejectAllPending(new Error("Web Worker falló; usando hilo principal."));
+      rejectAllPending(new Error(getMessages().crypto.workerFallback));
     };
     workerInstance = worker;
     return worker;
@@ -127,7 +128,7 @@ export async function decryptManifestOffMainThread(
       [copy.buffer]
     );
     if (!res.ok || !res.manifest) {
-      throw new Error("Respuesta inválida del worker de descifrado.");
+      throw new Error(getMessages().crypto.invalidDecryptWorkerResponse);
     }
     return res.manifest;
   } catch (err) {
@@ -171,7 +172,7 @@ export async function encryptManifestOffMainThread(
       []
     );
     if (!res.ok || !res.buffer) {
-      throw new Error("Respuesta inválida del worker de cifrado.");
+      throw new Error(getMessages().crypto.invalidEncryptWorkerResponse);
     }
     return new Uint8Array(res.buffer);
   } catch (err) {

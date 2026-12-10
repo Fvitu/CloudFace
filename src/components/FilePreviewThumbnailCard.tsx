@@ -390,7 +390,7 @@ export function FilePreviewThumbnailCard({
             onToggleSelect(selKey);
           }}
           onDoubleClick={(e) => e.stopPropagation()}
-          aria-label="Seleccionar archivo"
+          aria-label={m.preview.selectFileAria}
           className={`cf-press absolute top-2.5 right-2.5 z-10 w-5 h-5 rounded-md border flex items-center justify-center backdrop-blur-sm cursor-pointer ${
             isSelected
               ? "bg-blue-600 border-blue-400 text-white opacity-100"
@@ -427,7 +427,7 @@ export function FilePreviewThumbnailCard({
           <StarButton
             starred={file.starred}
             onToggle={() => onToggleStar(file.id)}
-            ariaLabel="Favorito"
+            ariaLabel={m.dashboard.starAria}
             className={`p-1 rounded-lg transition-opacity opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto focus-visible:opacity-100 focus-visible:pointer-events-auto hover:bg-[#1C2233] ${
               file.starred
                 ? "text-amber-400"
@@ -437,7 +437,7 @@ export function FilePreviewThumbnailCard({
           <button
             type="button"
             onClick={() => onDownload(file)}
-            aria-label="Descargar descifrado"
+            aria-label={m.preview.downloadDecryptedAria}
             className="cf-press cf-btn p-1 rounded-lg opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto focus-visible:opacity-100 focus-visible:pointer-events-auto hover:text-[#F1F5F9] hover:bg-[#1C2233] transition-opacity cursor-pointer"
           >
             <Download className="w-3.5 h-3.5 cf-icon-motion cf-icon-down" />
@@ -445,7 +445,7 @@ export function FilePreviewThumbnailCard({
           <button
             type="button"
             onClick={() => onRename(file)}
-            aria-label="Renombrar"
+            aria-label={m.common.rename}
             className="cf-press cf-btn p-1 rounded-lg opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto focus-visible:opacity-100 focus-visible:pointer-events-auto hover:text-[#F1F5F9] hover:bg-[#1C2233] transition-opacity cursor-pointer"
           >
             <Pencil className="w-3.5 h-3.5 cf-icon-motion cf-icon-tilt" />

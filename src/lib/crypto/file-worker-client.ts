@@ -1,3 +1,4 @@
+import { getMessages } from "@/lib/i18n";
 import {
   decryptFileChunked,
   encryptBlobCF02WithSha256,
@@ -67,7 +68,7 @@ function getFileWorker(): Worker | null {
             encryptedSize: msg.encryptedSize,
           });
         } else {
-          entry.reject(new Error("Respuesta inesperada del worker de archivos."));
+          entry.reject(new Error(getMessages().crypto.unexpectedFileWorkerResponse));
         }
       } else {
         const err = new DOMException(msg.errorMessage, msg.errorName);
@@ -78,7 +79,7 @@ function getFileWorker(): Worker | null {
       workerDisabled = true;
       workerInstance = null;
       for (const [, entry] of pending) {
-        entry.reject(new Error("El worker de archivos falló."));
+        entry.reject(new Error(getMessages().crypto.fileWorkerFailed));
       }
       pending.clear();
     };

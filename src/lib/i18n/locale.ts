@@ -30,7 +30,7 @@ export function getActiveLocale(): SupportedLocale {
     return activeLocaleOverride;
   }
   if (typeof window === "undefined") {
-    return "en";
+    return detectDeviceLocale();
   }
   try {
     const raw = window.localStorage.getItem("cloudface_app_settings_v1");

@@ -58,7 +58,7 @@ function CloudFaceShell() {
           signal: AbortSignal.timeout(8000),
         });
         if (!res.ok) {
-          throw new Error("Session check failed");
+          throw new Error(m.app.sessionCheckFailed);
         }
         const data: HfSessionInfo = await res.json();
         if (active) {

@@ -491,7 +491,7 @@ export function VideoPlayer({ src, title, className = "" }: VideoPlayerProps) {
           ref={progressRef}
           role="slider"
           tabIndex={0}
-          aria-label="Progreso del video"
+          aria-label={m.preview.videoProgressAria}
           aria-valuemin={0}
           aria-valuemax={Math.round(duration)}
           aria-valuenow={Math.round(currentTime)}
@@ -563,8 +563,8 @@ export function VideoPlayer({ src, title, className = "" }: VideoPlayerProps) {
             <button
               type="button"
               onClick={() => skipBy(-10)}
-              aria-label="Retroceder 10 segundos (J)"
-              title="Retroceder 10 s (J)"
+              aria-label={m.preview.rewind10sAria}
+              title={m.preview.rewind10sTitle}
               className="cf-press cf-btn hidden sm:inline-flex items-center justify-center rounded-lg p-1.5 text-[#CBD5E1] hover:text-white hover:bg-[#1C2233]/90 cursor-pointer"
             >
               <SkipSecondsIcon direction="backward" seconds={10} className="w-5 h-5" />
@@ -573,8 +573,8 @@ export function VideoPlayer({ src, title, className = "" }: VideoPlayerProps) {
             <button
               type="button"
               onClick={() => skipBy(10)}
-              aria-label="Adelantar 10 segundos (L)"
-              title="Adelantar 10 s (L)"
+              aria-label={m.preview.forward10sAria}
+              title={m.preview.forward10sTitle}
               className="cf-press cf-btn hidden sm:inline-flex items-center justify-center rounded-lg p-1.5 text-[#CBD5E1] hover:text-white hover:bg-[#1C2233]/90 cursor-pointer"
             >
               <SkipSecondsIcon direction="forward" seconds={10} className="w-5 h-5" />
@@ -672,8 +672,8 @@ export function VideoPlayer({ src, title, className = "" }: VideoPlayerProps) {
               <button
                 type="button"
                 onClick={togglePictureInPicture}
-                aria-label="Imagen en imagen"
-                title="Imagen en imagen"
+                aria-label={m.preview.pictureInPicture}
+                title={m.preview.pictureInPicture}
                 className={`cf-press cf-btn hidden sm:inline-flex rounded-lg p-1.5 cursor-pointer ${
                   isPip
                     ? "bg-blue-500/20 text-blue-300"

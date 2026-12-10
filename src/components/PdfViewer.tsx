@@ -586,8 +586,8 @@ export function PdfViewer({
               <button
                 type="button"
                 onClick={() => setZoom(1)}
-                aria-label="Restablecer zoom del PDF"
-                title="Restablecer zoom (100%)"
+                aria-label={m.preview.resetPdfZoomAria}
+                title={m.preview.resetPdfZoomTitle}
                 className="cf-press cf-btn mr-0.5 pr-2 border-r border-[#23293B] inline-flex items-center gap-1 text-[11px] font-medium text-blue-400 hover:text-blue-300 cursor-pointer"
               >
                 <RotateCcw className="w-3 h-3" />
@@ -599,8 +599,8 @@ export function PdfViewer({
               type="button"
               onClick={() => setZoom((z) => clampZoom(z - ZOOM_STEP))}
               disabled={loading || zoom <= MIN_ZOOM}
-              aria-label="Alejar PDF"
-              title="Alejar"
+              aria-label={m.preview.zoomOutPdfAria}
+              title={m.preview.zoomOut}
               className="cf-press cf-btn rounded-lg p-1 text-[#CBD5E1] hover:text-white hover:bg-[#1C2233] disabled:opacity-35 cursor-pointer"
             >
               <ZoomOut className="w-3.5 h-3.5" />
@@ -614,8 +614,8 @@ export function PdfViewer({
               type="button"
               onClick={() => setZoom((z) => clampZoom(z + ZOOM_STEP))}
               disabled={loading || zoom >= MAX_ZOOM}
-              aria-label="Acercar PDF"
-              title="Acercar"
+              aria-label={m.preview.zoomInPdfAria}
+              title={m.preview.zoomIn}
               className="cf-press cf-btn rounded-lg p-1 text-[#CBD5E1] hover:text-white hover:bg-[#1C2233] disabled:opacity-35 cursor-pointer"
             >
               <ZoomIn className="w-3.5 h-3.5" />
