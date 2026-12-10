@@ -159,7 +159,7 @@ docker run --rm -p 3000:3000 \
 | `HF_OAUTH_REDIRECT_URI` | Optional explicit OAuth callback URL override (useful behind reverse proxies). | `<origin>/api/hf/oauth/callback` |
 
 ### Setting up Hugging Face OAuth 2.0 (Optional)
-1. Create an OAuth App at [`https://huggingface.co/settings/applications/new`](https://huggingface.co/settings/applications/new):
+1. Create an OAuth App from [`https://huggingface.co/settings/connected-applications`](https://huggingface.co/settings/connected-applications) (**Create App**):
    - **Application Name**: e.g. `CloudFace`
    - **Public app**: Leave **unchecked** (CloudFace exchanges the authorization code server-side using `HF_OAUTH_CLIENT_SECRET`).
    - **Homepage URL**: `http://localhost:3000` (local) or `https://<your-domain>` (production)
