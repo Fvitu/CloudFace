@@ -437,4 +437,31 @@ describe("CloudFace E2EE Web Crypto Engine", () => {
       })()
     ).rejects.toThrow();
   });
+
+  it("binds CFM2 manifest AAD to immutable vaultId across repo renames", async () => {
+    const salt = generateSalt(16);
+    const key = await deriveMasterKey("VaultRenamePass#2026", salt, 100_000);
+    const vaultId = crypto.randomUUID();
+    const manifest = createEmptyManifest();
+    manifest.seq = 3;
+
+    const encrypted = await encryptManifest(key, manifest, {
+      vaultId,
+      repoId: "alice/old-vault-name",
+    });
+
+    const decryptedAfterRename = await decryptManifest(key, encrypted, {
+      vaultId,
+      repoId: "alice/new-vault-name",
+      minSeq: 3,
+    });
+    expect(decryptedAfterRename.seq).toBe(3);
+
+    await expect(
+      decryptManifest(key, encrypted, {
+        vaultId: crypto.randomUUID(),
+        repoId: "alice/new-vault-name",
+      })
+    ).rejects.toThrow();
+  });
 });

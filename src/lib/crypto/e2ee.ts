@@ -908,7 +908,7 @@ export function extractManifestSeq(payload: Uint8Array): number | null {
 export async function encryptManifest(
   key: CryptoKey,
   manifest: VaultManifest,
-  options?: { repoId?: string }
+  options?: { repoId?: string; vaultId?: string }
 ): Promise<Uint8Array> {
   const seq = typeof manifest.seq === "number" && manifest.seq >= 0 ? manifest.seq : 1;
   const normalizedManifest: VaultManifest =
@@ -932,8 +932,9 @@ export async function encryptManifest(
     }
   }
 
-  if (options?.repoId) {
-    const aad = `CLOUDFACE_MANIFEST_V2:${options.repoId}:${seq}`;
+  const bindingId = options?.vaultId ?? options?.repoId;
+  if (bindingId) {
+    const aad = `CLOUDFACE_MANIFEST_V2:${bindingId}:${seq}`;
     const encrypted = await encryptBytes(key, payloadToEncrypt, aad);
     const out = new Uint8Array(8 + encrypted.byteLength);
     out.set(MANIFEST_V2_MAGIC, 0);
@@ -948,7 +949,7 @@ export async function encryptManifest(
 export async function decryptManifest(
   key: CryptoKey,
   payload: Uint8Array,
-  options?: { repoId?: string; minSeq?: number }
+  options?: { repoId?: string; vaultId?: string; minSeq?: number }
 ): Promise<VaultManifest> {
   let plainBytes: Uint8Array;
   let expectedSeq: number | null = null;
@@ -961,7 +962,8 @@ export async function decryptManifest(
         "Posible rollback detectado: la versión del índice de bóveda es anterior a la ya verificada."
       );
     }
-    const aad = `CLOUDFACE_MANIFEST_V2:${options?.repoId ?? ""}:${seq}`;
+    const bindingId = options?.vaultId ?? options?.repoId ?? "";
+    const aad = `CLOUDFACE_MANIFEST_V2:${bindingId}:${seq}`;
     plainBytes = await decryptBytes(key, payload.subarray(8), aad);
     expectedSeq = seq;
   } else {

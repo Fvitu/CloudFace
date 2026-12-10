@@ -4,11 +4,14 @@ import { toFriendlyApiErrorResponse } from "@/lib/server/api-error";
 import {
   createUserDataset,
   deleteUserDataset,
+  downloadRepoFile,
   listCloudFaceDatasets,
   renameUserDataset,
   updateDatasetVisibility,
+  uploadRepoFiles,
 } from "@/lib/server/hf-client";
 import { getHfSession, setHfSessionCookie } from "@/lib/server/session";
+import { VaultMetaSchema } from "@/lib/vault/types";
 
 const CreateDatasetSchema = z.object({
   name: z.string().min(1, "Nombre de dataset requerido").max(96),
@@ -174,6 +177,47 @@ export async function PATCH(request: Request) {
           repoId: result.toRepoId,
           iat: session.iat,
         });
+      }
+
+      // Best-effort: if this is a legacy vault without an immutable vaultId,
+      // record the previous repoId in vault.meta.json so locked vaults can
+      // still be unlocked seamlessly after a rename.
+      try {
+        const metaBlob = await downloadRepoFile(
+          session.token,
+          result.toRepoId,
+          "vault.meta.json"
+        );
+        if (metaBlob) {
+          const parsedMeta = VaultMetaSchema.safeParse(
+            JSON.parse(await metaBlob.text())
+          );
+          if (parsedMeta.success && !parsedMeta.data.vaultId) {
+            const existingPrev = parsedMeta.data.previousRepoIds ?? [];
+            if (!existingPrev.includes(result.fromRepoId)) {
+              const nextPrev = [...existingPrev, result.fromRepoId].slice(-20);
+              const updatedMeta = {
+                ...parsedMeta.data,
+                previousRepoIds: nextPrev,
+              };
+              await uploadRepoFiles(
+                session.token,
+                result.toRepoId,
+                [
+                  {
+                    path: "vault.meta.json",
+                    content: new Blob([JSON.stringify(updatedMeta, null, 2)], {
+                      type: "application/json",
+                    }),
+                  },
+                ],
+                "CloudFace: record previous repository name"
+              );
+            }
+          }
+        }
+      } catch {
+        // Ignore metadata update failures; the rename itself succeeded
       }
 
       return NextResponse.json(

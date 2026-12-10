@@ -5,6 +5,12 @@ import dynamic from "next/dynamic";
 import { MotionConfig, motion } from "motion/react";
 import { Cloud } from "lucide-react";
 import { HfSessionInfo, VaultManifest, VaultMeta } from "@/lib/vault/types";
+import {
+  clearStoredMinSeq,
+  getStoredMinSeq,
+  recordVerifiedManifestSeq,
+} from "@/lib/vault/seq-store";
+import { ensureUnlockedVaultHasVaultId } from "@/lib/vault/unlock-migration";
 import { SettingsProvider, useI18n } from "./SettingsContext";
 import { SonnerToaster } from "./SonnerToaster";
 import { VaultSetupScreen } from "./VaultSetupScreen";
@@ -281,6 +287,39 @@ function CloudFaceShell() {
         unlockedVaultsRef.current.delete(oldRepoId);
         unlockedVaultsRef.current.set(newRepoId, existing);
         syncUnlockedIds();
+
+        const oldSeq = getStoredMinSeq(oldRepoId);
+        if (oldSeq !== undefined) {
+          recordVerifiedManifestSeq(existing.meta.vaultId ?? newRepoId, oldSeq);
+          clearStoredMinSeq(oldRepoId);
+        }
+
+        if (!existing.meta.vaultId) {
+          void ensureUnlockedVaultHasVaultId({
+            key: existing.key,
+            manifest: existing.manifest,
+            meta: existing.meta,
+            repoId: newRepoId,
+          }).then((updatedMeta) => {
+            if (!updatedMeta.vaultId) return;
+            const current = unlockedVaultsRef.current.get(newRepoId);
+            if (current && current.instanceId === existing.instanceId) {
+              unlockedVaultsRef.current.set(newRepoId, {
+                ...current,
+                meta: updatedMeta,
+              });
+            }
+            setState((prev) => {
+              if (
+                prev.status !== "unlocked" ||
+                prev.session.repoId !== newRepoId
+              ) {
+                return prev;
+              }
+              return { ...prev, meta: updatedMeta };
+            });
+          });
+        }
       }
       setState((prev) => {
         if (prev.status !== "unlocked" || prev.session.repoId !== oldRepoId) {

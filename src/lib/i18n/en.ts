@@ -215,6 +215,11 @@ export const en = {
     errWrongPassword:
       "Incorrect master password. Could not verify AES-GCM tag.",
     errUnlockVault: "Error unlocking vault.",
+    renamedRepoToggle: "Did you rename this repository on Hugging Face?",
+    renamedRepoLabel: "Previous repository name (optional)",
+    renamedRepoPlaceholder: "e.g. my-previous-vault",
+    renamedRepoHint:
+      "Only needed once for older vaults renamed outside CloudFace.",
   },
   settings: {
     modalTitle: "CloudFace Settings",

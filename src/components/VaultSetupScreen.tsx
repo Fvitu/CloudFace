@@ -30,15 +30,13 @@ import {
   generateSalt,
   toBase64,
 } from "@/lib/crypto/e2ee";
-import {
-  decryptManifestOffMainThread,
-  encryptManifestOffMainThread,
-} from "@/lib/crypto/manifest-client";
+import { encryptManifestOffMainThread } from "@/lib/crypto/manifest-client";
 import {
   generateSecurePassword,
   getPasswordStrength,
 } from "@/lib/vault/formatters";
 import {
+  getManifestSeqKey,
   HfDatasetSummary,
   HfSessionInfo,
   NewVaultMetaSchema,
@@ -50,10 +48,8 @@ import {
 import { getFriendlyErrorMessage } from "@/lib/errors";
 import { getMessages } from "@/lib/i18n";
 import { toast } from "@/lib/toast";
-import {
-  getStoredMinSeq,
-  recordVerifiedManifestSeq,
-} from "@/lib/vault/seq-store";
+import { recordVerifiedManifestSeq } from "@/lib/vault/seq-store";
+import { decryptVaultManifestWithFallback } from "@/lib/vault/unlock-migration";
 import { CustomSelect } from "./CustomSelect";
 import { useI18n } from "./SettingsContext";
 
@@ -189,6 +185,8 @@ export function VaultSetupScreen({
   const [showPassword, setShowPassword] = useState(false);
   const [unlocking, setUnlocking] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [showRenamedRepoHelp, setShowRenamedRepoHelp] = useState(false);
+  const [previousRepoName, setPreviousRepoName] = useState("");
 
   const hasWebCrypto = useSyncExternalStore(
     () => () => {},
@@ -311,6 +309,8 @@ export function VaultSetupScreen({
       }
       setPassword("");
       setConfirmPassword("");
+      setPreviousRepoName("");
+      setShowRenamedRepoHelp(false);
       onSessionChange({
         connected: true,
         username: data.username,
@@ -453,22 +453,27 @@ export function VaultSetupScreen({
         const [key, encBytes] = await Promise.all([keyPromise, encPromise]);
         setUnlockStage("decrypting");
 
-        const storedMinSeq = getStoredMinSeq(session.repoId);
-        const manifest = await decryptManifestOffMainThread(key, encBytes, {
-          repoId: session.repoId,
-          minSeq: storedMinSeq,
-        });
-        recordVerifiedManifestSeq(session.repoId, manifest.seq);
+        const { manifest, meta: resolvedMeta } =
+          await decryptVaultManifestWithFallback({
+            key,
+            encBytes,
+            meta: validatedMeta,
+            repoId: session.repoId ?? "",
+            username: session.username,
+            extraPreviousRepoName: previousRepoName,
+          });
         remoteVaultEncRef.current = null;
         encPrefetchRef.current = null;
         setPassword("");
+        setPreviousRepoName("");
+        setShowRenamedRepoHelp(false);
         toast.success(m.setup.toastVaultUnlocked, {
           description: t(m.setup.toastVaultUnlockedDesc, {
             files: manifest.files.length,
             folders: manifest.folders.length,
           }),
         });
-        onUnlocked({ key, meta: remoteMeta, manifest });
+        onUnlocked({ key, meta: resolvedMeta, manifest });
       } else {
         // Initialize brand new E2EE vault
         const salt = generateSalt(16);
@@ -478,10 +483,12 @@ export function VaultSetupScreen({
           iterations: DEFAULT_KDF_ITERATIONS,
           salt: toBase64(salt),
           createdAt: new Date().toISOString(),
+          vaultId: globalThis.crypto.randomUUID(),
         });
         const key = await deriveMasterKey(password, salt, meta.iterations);
         const manifest = createEmptyManifest();
         const encrypted = await encryptManifestOffMainThread(key, manifest, {
+          vaultId: meta.vaultId,
           repoId: session.repoId,
         });
 
@@ -508,7 +515,10 @@ export function VaultSetupScreen({
           throw new Error(data.error ?? m.setup.errInitVault);
         }
 
-        recordVerifiedManifestSeq(session.repoId, manifest.seq);
+        recordVerifiedManifestSeq(
+          getManifestSeqKey(meta, session.repoId),
+          manifest.seq
+        );
 
         setPassword("");
         setConfirmPassword("");
@@ -520,6 +530,9 @@ export function VaultSetupScreen({
     } catch (err: unknown) {
       if (err instanceof DOMException && err.name === "OperationError") {
         setErrorMsg(m.setup.errWrongPassword);
+        if (vaultExists && remoteMeta && !remoteMeta.vaultId) {
+          setShowRenamedRepoHelp(true);
+        }
       } else {
         setErrorMsg(
           getFriendlyErrorMessage(err, m.setup.errUnlockVault, locale)
@@ -946,6 +959,34 @@ export function VaultSetupScreen({
                       className="rounded-xl border border-red-500/30 bg-red-500/10 px-3.5 py-2.5 text-xs text-red-300"
                     >
                       {errorMsg}
+                    </div>
+                  )}
+
+                  {vaultExists && !remoteMeta?.vaultId && showRenamedRepoHelp && (
+                    <div className="rounded-xl border border-[#23293B] bg-[#090B10]/80 p-3 space-y-2">
+                      <p className="text-[11px] font-medium text-[#CBD5E1]">
+                        {m.setup.renamedRepoToggle}
+                      </p>
+                      <div className="space-y-1">
+                        <label
+                          htmlFor="previous-repo-name"
+                          className="block text-[11px] text-[#94A3B8]"
+                        >
+                          {m.setup.renamedRepoLabel}
+                        </label>
+                        <input
+                          id="previous-repo-name"
+                          type="text"
+                          value={previousRepoName}
+                          onChange={(e) => setPreviousRepoName(e.target.value)}
+                          placeholder={m.setup.renamedRepoPlaceholder}
+                          autoComplete="off"
+                          className="w-full rounded-lg border border-[#23293B] bg-[#10131C] px-3 py-2 text-xs text-[#F1F5F9] placeholder:text-[#475569] focus:border-blue-500 focus:outline-none transition-colors font-mono"
+                        />
+                      </div>
+                      <p className="text-[10px] text-[#64748B]">
+                        {m.setup.renamedRepoHint}
+                      </p>
                     </div>
                   )}
 

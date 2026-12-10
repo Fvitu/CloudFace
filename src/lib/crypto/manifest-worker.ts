@@ -8,6 +8,7 @@ export type ManifestWorkerRequest =
       key: CryptoKey;
       buffer: ArrayBuffer;
       repoId?: string;
+      vaultId?: string;
       minSeq?: number;
     }
   | {
@@ -16,6 +17,7 @@ export type ManifestWorkerRequest =
       key: CryptoKey;
       manifest: VaultManifest;
       repoId?: string;
+      vaultId?: string;
     };
 
 export type ManifestWorkerResponse =
@@ -47,7 +49,7 @@ ctx.onmessage = async (event: MessageEvent<ManifestWorkerRequest>) => {
       const manifest = await decryptManifest(
         req.key,
         new Uint8Array(req.buffer),
-        { repoId: req.repoId, minSeq: req.minSeq }
+        { repoId: req.repoId, vaultId: req.vaultId, minSeq: req.minSeq }
       );
       ctx.postMessage({ id: req.id, ok: true, manifest });
       return;
@@ -55,6 +57,7 @@ ctx.onmessage = async (event: MessageEvent<ManifestWorkerRequest>) => {
 
     const encrypted = await encryptManifest(req.key, req.manifest, {
       repoId: req.repoId,
+      vaultId: req.vaultId,
     });
     const buffer =
       encrypted.byteOffset === 0 &&

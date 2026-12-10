@@ -217,6 +217,11 @@ export const es: TranslationMessages = {
     errWrongPassword:
       "Contraseña maestra incorrecta. No se pudo verificar la firma AES-GCM.",
     errUnlockVault: "Error al desbloquear la bóveda.",
+    renamedRepoToggle: "¿Renombraste este repositorio en Hugging Face?",
+    renamedRepoLabel: "Nombre anterior del repositorio (opcional)",
+    renamedRepoPlaceholder: "ej. mi-boveda-anterior",
+    renamedRepoHint:
+      "Solo necesario una vez para bóvedas antiguas renombradas fuera de CloudFace.",
   },
   settings: {
     modalTitle: "Ajustes de CloudFace",

@@ -11,9 +11,25 @@ export const VaultMetaSchema = z.object({
   iterations: z.number().int().min(100_000).max(2_000_000),
   salt: z.string().min(16),
   createdAt: z.string(),
+  vaultId: z.string().uuid().optional(),
+  previousRepoIds: z.array(z.string().min(1).max(160)).max(20).optional(),
 });
 
 export type VaultMeta = z.infer<typeof VaultMetaSchema>;
+
+export function getManifestBindingId(
+  meta: Pick<VaultMeta, "vaultId"> | undefined,
+  repoId?: string
+): string | undefined {
+  return meta?.vaultId ?? repoId;
+}
+
+export function getManifestSeqKey(
+  meta: Pick<VaultMeta, "vaultId"> | undefined,
+  repoId?: string
+): string | undefined {
+  return meta?.vaultId ?? repoId;
+}
 
 export const MIN_NEW_VAULT_KDF_ITERATIONS = 600_000;
 

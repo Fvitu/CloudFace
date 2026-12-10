@@ -149,7 +149,9 @@ import {
   VaultMeta,
   VaultMetaSchema,
   ViewMode,
+  getManifestSeqKey,
 } from "@/lib/vault/types";
+import { decryptVaultManifestWithFallback } from "@/lib/vault/unlock-migration";
 import { CustomSelect, CustomSelectOption } from "./CustomSelect";
 import { FileIcon } from "./FileIcon";
 import dynamic from "next/dynamic";
@@ -721,7 +723,7 @@ export function CloudDashboard({
             const encryptedPending = await encryptManifestOffMainThread(
               masterKey,
               latestOptimistic,
-              { repoId: targetRepoId }
+              { vaultId: vaultMeta?.vaultId, repoId: targetRepoId }
             );
             if (
               saveGen === pendingSaveGenRef.current &&
@@ -780,13 +782,20 @@ export function CloudDashboard({
               );
               const remoteSeq = extractManifestSeq(remoteEncBytes);
               if (remoteSeq !== null && remoteSeq > baseSeq) {
-                const storedMinSeq = getStoredMinSeq(session.repoId);
+                const seqKey = getManifestSeqKey(vaultMeta, session.repoId);
+                const storedMinSeq =
+                  getStoredMinSeq(vaultMeta?.vaultId) ??
+                  getStoredMinSeq(session.repoId);
                 const remoteLatest = await decryptManifestOffMainThread(
                   masterKey,
                   remoteEncBytes,
-                  { repoId: session.repoId, minSeq: storedMinSeq }
+                  {
+                    vaultId: vaultMeta?.vaultId,
+                    repoId: session.repoId,
+                    minSeq: storedMinSeq,
+                  }
                 );
-                recordVerifiedManifestSeq(session.repoId, remoteLatest.seq);
+                recordVerifiedManifestSeq(seqKey, remoteLatest.seq);
                 lastSyncedManifestRef.current = {
                   seq: remoteLatest.seq ?? remoteSeq,
                   updatedAt: remoteLatest.updatedAt,
@@ -807,7 +816,7 @@ export function CloudDashboard({
           const encrypted = await encryptManifestOffMainThread(
             masterKey,
             manifestToSave,
-            { repoId: session.repoId }
+            { vaultId: vaultMeta?.vaultId, repoId: session.repoId }
           );
           const formData = new FormData();
           formData.append(
@@ -965,16 +974,19 @@ export function CloudDashboard({
         lastVaultEtagRef.current = newEtag;
       }
       const encBytes = new Uint8Array(await res.arrayBuffer());
-      const storedMinSeq = getStoredMinSeq(session.repoId);
+      const seqKey = getManifestSeqKey(vaultMeta, session.repoId);
+      const storedMinSeq =
+        getStoredMinSeq(vaultMeta?.vaultId) ?? getStoredMinSeq(session.repoId);
       const effectiveMinSeq =
         storedMinSeq !== undefined
           ? Math.max(manifestRef.current.seq ?? 0, storedMinSeq)
           : manifestRef.current.seq;
       const decrypted = await decryptManifestOffMainThread(masterKey, encBytes, {
+        vaultId: vaultMeta?.vaultId,
         repoId: session.repoId,
         minSeq: effectiveMinSeq,
       });
-      recordVerifiedManifestSeq(session.repoId, decrypted.seq);
+      recordVerifiedManifestSeq(seqKey, decrypted.seq);
       lastSyncedManifestRef.current = {
         seq: decrypted.seq ?? 0,
         updatedAt: decrypted.updatedAt,
@@ -1219,11 +1231,24 @@ export function CloudDashboard({
           decryptedPending = await decryptManifestOffMainThread(
             masterKey,
             pending.encryptedManifest,
-            { repoId: targetRepoId }
+            { vaultId: vaultMeta?.vaultId, repoId: targetRepoId }
           );
         } catch {
-          await clearPendingManifest(targetRepoId);
-          return;
+          if (vaultMeta?.vaultId) {
+            try {
+              decryptedPending = await decryptManifestOffMainThread(
+                masterKey,
+                pending.encryptedManifest,
+                { repoId: targetRepoId }
+              );
+            } catch {
+              await clearPendingManifest(targetRepoId);
+              return;
+            }
+          } else {
+            await clearPendingManifest(targetRepoId);
+            return;
+          }
         }
         if (!active) return;
 
@@ -1395,10 +1420,12 @@ export function CloudDashboard({
         iterations: DEFAULT_KDF_ITERATIONS,
         salt: toBase64(salt),
         createdAt: new Date().toISOString(),
+        vaultId: globalThis.crypto.randomUUID(),
       });
       const key = await deriveMasterKey(datasetPassword, salt, meta.iterations);
       const emptyManifest = createEmptyManifest();
       const encrypted = await encryptManifestOffMainThread(key, emptyManifest, {
+        vaultId: meta.vaultId,
         repoId: created.id,
       });
 
@@ -1498,19 +1525,21 @@ export function CloudDashboard({
           );
         }
         const encBytes = new Uint8Array(await encRes.arrayBuffer());
-        const decryptedManifest = await decryptManifestOffMainThread(
-          key,
-          encBytes,
-          { repoId: target.id, minSeq: getStoredMinSeq(target.id) }
-        );
-        recordVerifiedManifestSeq(target.id, decryptedManifest.seq);
+        const { manifest: decryptedManifest, meta: resolvedMeta } =
+          await decryptVaultManifestWithFallback({
+            key,
+            encBytes,
+            meta: unlockTargetMeta,
+            repoId: target.id,
+            username: session.username,
+          });
 
         previewCache.clear();
         await onActivateVault({
           repoId: target.id,
           repoPrivate: target.private,
           key,
-          meta: unlockTargetMeta,
+          meta: resolvedMeta,
           manifest: decryptedManifest,
         });
       } else {
@@ -1521,6 +1550,7 @@ export function CloudDashboard({
           iterations: DEFAULT_KDF_ITERATIONS,
           salt: toBase64(salt),
           createdAt: new Date().toISOString(),
+          vaultId: globalThis.crypto.randomUUID(),
         });
         const key = await deriveMasterKey(
           datasetPassword,
@@ -1531,7 +1561,7 @@ export function CloudDashboard({
         const encrypted = await encryptManifestOffMainThread(
           key,
           emptyManifest,
-          { repoId: target.id }
+          { vaultId: meta.vaultId, repoId: target.id }
         );
 
         const formData = new FormData();
@@ -1559,7 +1589,10 @@ export function CloudDashboard({
             data.error ?? m.dashboard.errInitVault
           );
         }
-        recordVerifiedManifestSeq(target.id, emptyManifest.seq);
+        recordVerifiedManifestSeq(
+          getManifestSeqKey(meta, target.id),
+          emptyManifest.seq
+        );
 
         previewCache.clear();
         await onActivateVault({
@@ -1648,9 +1681,13 @@ export function CloudDashboard({
           );
         }
         const encBytes = new Uint8Array(await encRes.arrayBuffer());
-        await decryptManifestOffMainThread(key, encBytes, {
+        await decryptVaultManifestWithFallback({
+          key,
+          encBytes,
+          meta,
           repoId: target.id,
-          minSeq: getStoredMinSeq(target.id),
+          username: session.username,
+          skipMigration: true,
         });
       }
 

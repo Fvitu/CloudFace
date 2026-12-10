@@ -102,7 +102,7 @@ function runWorkerRequest(
 export async function decryptManifestOffMainThread(
   key: CryptoKey,
   payload: Uint8Array,
-  options?: { repoId?: string; minSeq?: number }
+  options?: { repoId?: string; vaultId?: string; minSeq?: number }
 ): Promise<VaultManifest> {
   const worker = getManifestWorker();
   if (!worker) {
@@ -121,6 +121,7 @@ export async function decryptManifestOffMainThread(
         key,
         buffer: copy.buffer,
         repoId: options?.repoId,
+        vaultId: options?.vaultId,
         minSeq: options?.minSeq,
       },
       [copy.buffer]
@@ -148,7 +149,7 @@ export async function decryptManifestOffMainThread(
 export async function encryptManifestOffMainThread(
   key: CryptoKey,
   manifest: VaultManifest,
-  options?: { repoId?: string }
+  options?: { repoId?: string; vaultId?: string }
 ): Promise<Uint8Array> {
   const worker = getManifestWorker();
   if (!worker) {
@@ -159,7 +160,14 @@ export async function encryptManifestOffMainThread(
   try {
     const res = await runWorkerRequest(
       worker,
-      { id, type: "encrypt", key, manifest, repoId: options?.repoId },
+      {
+        id,
+        type: "encrypt",
+        key,
+        manifest,
+        repoId: options?.repoId,
+        vaultId: options?.vaultId,
+      },
       []
     );
     if (!res.ok || !res.buffer) {
