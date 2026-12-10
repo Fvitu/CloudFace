@@ -431,6 +431,7 @@ export const en = {
     loadingFile: "Loading file...",
     emptyFileSnippet: "(Empty file)",
     noThumbnail: "No thumbnail",
+    decrypting: "Decrypting...",
     archive: {
       errExtractTitle: "Error extracting file",
       errExtractDesc: "Could not extract the item from the archive.",

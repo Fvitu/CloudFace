@@ -305,7 +305,7 @@ export function FilePreviewThumbnailCard({
                 className="w-7 h-7 opacity-60"
               />
               <span className="text-[10px] font-mono text-[#94A3B8]">
-                Descifrando...
+                {m.preview.decrypting}
               </span>
             </div>
           ) : cached && category === "image" && cached.objectUrl ? (

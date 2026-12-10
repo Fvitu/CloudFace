@@ -433,6 +433,7 @@ export const es: TranslationMessages = {
     loadingFile: "Cargando archivo...",
     emptyFileSnippet: "(Archivo vacío)",
     noThumbnail: "Sin miniatura",
+    decrypting: "Descifrando...",
     archive: {
       errExtractTitle: "Error al extraer archivo",
       errExtractDesc: "No se pudo extraer el elemento del comprimido.",
